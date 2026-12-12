@@ -32,4 +32,4 @@ import { Chat, ChatSession, Launcher, Livery, VoiceButton } from '@foreman-ts/em
 - `VoiceButton` and `SpeechIndicator` take a `VoiceSession` of `@foreman-ts/voice`.
 
 Each component has a harness in `@foreman-ts/test-support` and Jig stories in `test-app`. The
-[guide](https://joegaudet.com/foreman/guide/) has a page for each part.
+[guide](https://ember-workbench.dev/foreman/guide/) has a page for each part.

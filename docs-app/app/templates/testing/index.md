@@ -142,7 +142,7 @@ pnpm test:guide
 
 Each component has Jig stories in `test-app/app/stories/`. Each story runs its play function and
 an axe audit in the light and the dark theme. See them live at
-[joegaudet.com/foreman/stories](https://joegaudet.com/foreman/stories/).
+[ember-workbench.dev/foreman/stories](https://ember-workbench.dev/foreman/stories/).
 
 ## Live tests
 

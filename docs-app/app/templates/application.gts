@@ -4,7 +4,7 @@ import type RouterService from '@ember/routing/router-service'
 import { PageNav } from 'kolay/components'
 import { title } from '../titles.ts'
 
-const SITE = 'https://joegaudet.com/foreman/'
+const SITE = 'https://ember-workbench.dev/foreman/'
 
 /** On phones the contents start collapsed, so the page is not pushed below the fold. */
 const WIDE = typeof matchMedia === 'function' && matchMedia('(min-width: 861px)').matches
@@ -58,7 +58,7 @@ export default class Application extends Component {
       <footer class='guide-footer'>
         <p>
           Foreman is part of
-          <a href='https://joegaudet.com/ember-workbench/'>Ember Workbench</a>. MIT licence.
+          <a href='https://ember-workbench.dev/'>Ember Workbench</a>. MIT licence.
         </p>
       </footer>
     {{/if}}

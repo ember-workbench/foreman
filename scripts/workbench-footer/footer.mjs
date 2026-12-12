@@ -39,6 +39,13 @@ const START = '<!-- workbench-footer: written by scripts/workbench-footer/footer
 const END = '<!-- /workbench-footer -->'
 const CSS_LINK = 'workbench-footer.css'
 
+// The sections of the Workbench page, in its order. Each tool in family.json has one `kind`.
+export const KINDS = [
+  ['library', 'Libraries'],
+  ['app', 'Apps'],
+  ['tooling', 'Tooling'],
+]
+
 // The links of a site, in this order. A site shows only the links that it has.
 export const ORDER = [
   'Home',
@@ -97,14 +104,23 @@ export function renderFooter(config, family, { up = '', page = 'index.html' } = 
 
   const holder = family.holder
   const more = (config.holders ?? []).map(h => ` <span>and ${esc(h)}</span>`).join('')
-  const tools = family.tools.map(t => {
+  const item = t => {
     const current = t.slug === config.slug ? ' aria-current="page"' : ''
     return `<li><a href="${t.url}"${current}><img src="${family.workbench.url}images/logos/${t.slug}.svg" alt="" width="16" height="16">${esc(t.name)}</a></li>`
-  })
+  }
+  for (const t of family.tools)
+    if (!KINDS.some(([kind]) => kind === t.kind)) throw new Error(`family.json: "${t.slug}" needs a kind: library, app or tooling`)
+  // One labelled row for each kind that has a tool.
+  const rows = KINDS.map(([kind, label]) => [kind, label, family.tools.filter(t => t.kind === kind)])
+    .filter(([, , of]) => of.length)
+    .map(
+      ([kind, label, of]) =>
+        `<div class="wb-kind"><span>${label}</span>\n<ul class="wb-tools" data-kind="${kind}">\n${of.map(item).join('\n')}\n</ul>\n</div>`,
+    )
   const badge = text =>
     `<a href="${family.workbench.url}"><img src="${family.workbench.url}images/logo.svg" alt="" width="16" height="16"> ${text}</a>`
   const lead = config.hub
-    ? '<strong>The tools on the bench</strong>'
+    ? '<strong>The Ember Workbench tools</strong>'
     : badge(tool ? 'Part of Ember Workbench' : 'More from Ember Workbench')
 
   return `<footer class="wb-footer">
@@ -117,9 +133,9 @@ ${shown.map(([label, href]) => `<li><a href="${at(href)}">${esc(label)}</a></li>
 </div>
 ${config.notice ? `<p class="wb-notice">${config.notice}</p>\n` : ''}<div class="wb-family">
 ${lead}
-<ul class="wb-tools">
-${tools.join('\n')}
-</ul>
+<div class="wb-kinds">
+${rows.join('\n')}
+</div>
 </div>
 </div>
 </footer>`

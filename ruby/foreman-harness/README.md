@@ -1,6 +1,6 @@
 # foreman-harness
 
-The Ruby core of [Foreman](https://joegaudet.com/foreman/): the protocol, the JSON:API
+The Ruby core of [Foreman](https://ember-workbench.dev/foreman/): the protocol, the JSON:API
 resources and their checks, a Rack app for the HTTP API, and the bridge to Dovetail. Install
 it with `bundle add foreman-harness`. For Rails, use `foreman-rails`.
 

@@ -24,7 +24,7 @@ test = [
 ]
 
 [project.urls]
-Homepage = "https://joegaudet.com/foreman/"
+Homepage = "https://ember-workbench.dev/foreman/"
 Source = "https://github.com/joegaudet/foreman/tree/main/python/foreman-fastapi"
 Issues = "https://github.com/joegaudet/foreman/issues"
 

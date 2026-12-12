@@ -9,7 +9,7 @@ Gem::Specification.new do |spec|
   spec.email = ["joe@joegaudet.com"]
 
   spec.summary = "The Ruby core of Foreman: the protocol, the JSON:API resources and the Dovetail bridge, for Rack."
-  spec.homepage = "https://joegaudet.com/foreman/"
+  spec.homepage = "https://ember-workbench.dev/foreman/"
   spec.license = "MIT"
   spec.required_ruby_version = ">= 3.3"
 

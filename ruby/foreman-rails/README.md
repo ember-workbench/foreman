@@ -1,6 +1,6 @@
 # foreman-rails
 
-The Rails engine of [Foreman](https://joegaudet.com/foreman/): the JSON:API of the protocol on
+The Rails engine of [Foreman](https://ember-workbench.dev/foreman/): the JSON:API of the protocol on
 ActiveRecord, the session events over ActionCable through Dovetail, and a Pundit-style policy
 hook. Install it with `bundle add foreman-rails`. It uses `foreman-harness` for the rules of the API.
 

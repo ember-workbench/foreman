@@ -25,12 +25,12 @@ To own the source of a component, copy it into the app: `npx @foreman-ts/cli add
 `npx foreman`, which is a different npm package). `npx @foreman-ts/cli list` shows the
 components.
 
-Guide: https://joegaudet.com/foreman/guide/
-Stories: https://joegaudet.com/foreman/stories/
-Live demo: https://joegaudet.com/foreman/guide/demo
-Providers: https://joegaudet.com/foreman/guide/providers/anthropic.md (also openai, ollama, webllm)
-Agents: https://joegaudet.com/foreman/guide/agents/ag-ui.md (also a2a, mcp, agent-sdks, cli-agents)
-Copy the source: https://joegaudet.com/foreman/guide/getting-started/copy.md
+Guide: https://ember-workbench.dev/foreman/guide/
+Stories: https://ember-workbench.dev/foreman/stories/
+Live demo: https://ember-workbench.dev/foreman/guide/demo
+Providers: https://ember-workbench.dev/foreman/guide/providers/anthropic.md (also openai, ollama, webllm)
+Agents: https://ember-workbench.dev/foreman/guide/agents/ag-ui.md (also a2a, mcp, agent-sdks, cli-agents)
+Copy the source: https://ember-workbench.dev/foreman/guide/getting-started/copy.md
 Source: https://github.com/joegaudet/foreman
 
 ## Rules for writing code with Foreman

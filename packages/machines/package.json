@@ -9,7 +9,7 @@
     "url": "git+https://github.com/joegaudet/foreman.git",
     "directory": "packages/machines"
   },
-  "homepage": "https://joegaudet.com/foreman/",
+  "homepage": "https://ember-workbench.dev/foreman/",
   "bugs": "https://github.com/joegaudet/foreman/issues",
   "keywords": [
     "ember",

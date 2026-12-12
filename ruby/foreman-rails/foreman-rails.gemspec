@@ -10,7 +10,7 @@ Gem::Specification.new do |spec|
 
   spec.summary = "The Rails engine of Foreman: the JSON:API on ActiveRecord, the session events over ActionCable " \
                  "through Dovetail, and a Pundit-style policy hook."
-  spec.homepage = "https://joegaudet.com/foreman/"
+  spec.homepage = "https://ember-workbench.dev/foreman/"
   spec.license = "MIT"
   spec.required_ruby_version = ">= 3.3"
 

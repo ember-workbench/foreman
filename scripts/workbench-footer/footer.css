@@ -148,6 +148,29 @@
   gap: 0.3rem 0.9rem;
 }
 
+/* The tools in three rows, one for each section of the Workbench page: a label, then the gems. */
+.wb-kinds {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.5rem 1rem;
+  width: 100%;
+}
+
+.wb-kind {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+}
+
+.wb-kind > span {
+  color: var(--wb-ink);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
 .wb-footer .wb-tools a {
   color: var(--wb-muted);
 }
@@ -163,6 +186,11 @@
 }
 
 @media (max-width: 600px) {
+  .wb-kind {
+    grid-template-columns: 1fr;
+    gap: 0.35rem;
+  }
+
   .wb-tools {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(6.25rem, 1fr));

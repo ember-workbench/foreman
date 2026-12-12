@@ -9,7 +9,7 @@
     "url": "git+https://github.com/joegaudet/foreman.git",
     "directory": "packages/provider-webllm"
   },
-  "homepage": "https://joegaudet.com/foreman/",
+  "homepage": "https://ember-workbench.dev/foreman/",
   "bugs": "https://github.com/joegaudet/foreman/issues",
   "keywords": [
     "ember",
