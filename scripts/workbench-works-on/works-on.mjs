@@ -33,14 +33,18 @@
 //   version   the latest version on the registry, or null when it is not released.
 //             --registries writes it. A 0.0.0 claim stub or a Go pseudo-version is not a release
 //   path      the folder of the package in the repo; --check fails when it is not there
-//   install   the install command
+//   install   the install command. A package with no release shows it with no Copy button
+//   shell     optional: false when install is a line for a build file (Gradle, Maven), not a
+//             shell command. The rack then shows it with no "$" prompt
 //   note      one sentence: what the package does for this host
 //   guide     optional: the path of the guide page from the site root, or a URL
-//   snippet   optional: { "language": "ruby", "code": "..." }, shown as text
+//   snippet   optional: { "language": "ruby", "code": "..." }, shown as text. A site that colours
+//             its code when it builds (Shiki) leaves it out: --check compares the plain text
 //
 // The script writes the rack between the markers, a link to workbench-works-on.css in the head,
 // the script workbench-works-on.js before </body>, and copies of rack.css and rack.js at
 // <root>/workbench-works-on.css and <root>/workbench-works-on.js.
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, resolve } from 'node:path'
@@ -170,6 +174,7 @@ export function validate(config, hosts, root = null) {
       if (e.registry && !REGISTRIES[e.registry])
         problems.push(`${at}: unknown registry "${e.registry}": use ${Object.keys(REGISTRIES).join(', ')}`)
       if (!('version' in e)) problems.push(`${at}: needs "version" (null when it is not released)`)
+      if ('shell' in e && e.shell !== false) problems.push(`${at}: "shell" is false or not there`)
       if (root && e.path && !existsSync(join(root, e.path)))
         problems.push(`${at}: names ${e.path}, which is not in the repo`)
     }
@@ -216,19 +221,24 @@ ${shelf.entries
   const panels = all.map(e => {
     const host = byId.get(e.host)
     const reg = REGISTRIES[e.registry]
-    const lang = host.language ? ` <span class="wo-lang">${esc(host.language)}</span>` : ''
+    // "Node Node": the language of a runtime can be its name.
+    const lang = host.language && host.language !== host.name ? ` <span class="wo-lang">${esc(host.language)}</span>` : ''
     const links = []
     if (e.version) links.push(`<a href="${reg.url(e.package)}"><code>${esc(e.package)}</code> on ${reg.name}</a>`)
     if (e.guide) links.push(`<a href="${absolute(e.guide) ? e.guide : `${up}${e.guide}`}">Guide: ${esc(host.name)}</a>`)
     links.push(`<a href="${config.repo}/tree/${branch}/${e.path}">Source</a>`)
+    // A package with no release: the command does not work yet, so it has no Copy button.
+    const copy = e.version
+      ? `<button type="button" class="wo-copy" data-copy="${esc(e.install)}" hidden>Copy</button>`
+      : '<span class="wo-later">After the release</span>'
     const snippet = e.snippet
-      ? `\n<pre class="wo-snippet"><code class="language-${esc(e.snippet.language)}">${esc(e.snippet.code)}</code></pre>`
+      ? `\n<pre class="wo-snippet" tabindex="0"><code class="language-${esc(e.snippet.language)}">${esc(e.snippet.code)}</code></pre>`
       : ''
     return `<section class="wo-panel" id="servers-${e.host}" data-host="${e.host}" data-palette-section="Works on › ${esc(host.name)}" aria-labelledby="servers-${e.host}-title">
 <div class="wo-panel-head">${gem(e.host, 44)}<div><h3 id="servers-${e.host}-title">${esc(host.name)}${lang}</h3>
 <p>${esc(e.note)}</p></div>
 ${status(e)}</div>
-<div class="wo-install"><code>${esc(e.install)}</code><button type="button" class="wo-copy" data-copy="${esc(e.install)}" hidden>Copy</button></div>${snippet}
+<div class="wo-install${e.shell === false ? ' is-line' : ''}"><code>${esc(e.install)}</code>${copy}</div>${snippet}
 <ul class="wo-links">
 ${links.map(l => `<li>${l}</li>`).join('\n')}
 </ul>
@@ -398,7 +408,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (!problems.length) console.log('workbench-works-on: ok')
     process.exit(problems.length ? 1 : 0)
   }
-  if (args[0] === '--from') await copyKit(root, args[1] ?? SOURCE)
+  if (args[0] === '--from') {
+    await copyKit(root, args[1] ?? SOURCE)
+    // This script can be the old copy, so the new copy writes the racks.
+    execFileSync(process.execPath, [join(kitDir(root), 'works-on.mjs')], { cwd: root, stdio: 'inherit' })
+    process.exit(0)
+  }
   if (args[0] === '--registries')
     for (const r of await registries(root)) {
       const change = r.was === r.version ? '' : `  (was ${r.was ?? 'not released'})`

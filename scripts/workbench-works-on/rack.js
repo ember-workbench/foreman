@@ -2,10 +2,11 @@
 // joegaudet.github.io). Do not edit this copy.
 //
 // It shows one panel at a time. A gem selects its host, and the address gets #servers-<host>, so
-// a link (from the command palette, a chat or a page) opens that panel. Copy copies the install
-// command. With no script, the rack still works: the first panel shows, and a gem shows its panel
-// through :target. On a phone the panels are under the rack, so the script scrolls to the panel
-// when its head is not in view.
+// a link (from the command palette, a chat or a page) opens that panel. The address of the heading
+// of a panel (#servers-<host>-title) opens it too. Copy copies the install command. With no script,
+// the rack still works: the first panel shows, and a gem shows its panel through :target. On a
+// phone the panels are under the rack, so the script scrolls to the panel when its head is not in
+// view.
 ;(() => {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
   for (const wo of document.querySelectorAll('[data-works-on]')) {
@@ -25,7 +26,8 @@
       panel.scrollIntoView({ block: 'start', behavior: smooth && !reduce.matches ? 'smooth' : 'auto' })
     }
     const fromHash = () => {
-      const match = /^#servers-(.+)$/.exec(decodeURIComponent(location.hash))
+      // A search index can link the heading of a panel: #servers-<host>-title.
+      const match = /^#servers-(.+?)(?:-title)?$/.exec(decodeURIComponent(location.hash))
       if (!match || !open(match[1])) return false
       wo.scrollIntoView({ block: 'start' })
       reveal(match[1], false)

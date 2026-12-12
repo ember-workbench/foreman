@@ -572,7 +572,7 @@ await composer.canSend.should.equal(true)</code></pre>
 <p>The Rails engine, with the JSON:API on Active Record, the session events over ActionCable and an agent runtime.</p></div>
 <span class="wo-status is-ok">On RubyGems · 0.1.0</span></div>
 <div class="wo-install"><code>bundle add foreman-rails</code><button type="button" class="wo-copy" data-copy="bundle add foreman-rails" hidden>Copy</button></div>
-<pre class="wo-snippet"><code class="language-ruby"># config/initializers/foreman.rb
+<pre class="wo-snippet" tabindex="0"><code class="language-ruby"># config/initializers/foreman.rb
 Foreman::Rails.configure do |config|
   config.authenticate = -&gt;(token) { User.find_by(api_token: token) } # the principal, or nil
   config.policy = ForemanPolicy
@@ -592,7 +592,7 @@ mount ActionCable.server =&gt; &quot;/cable&quot;</code></pre>
 <p>The FastAPI router, with the JSON:API on SQLAlchemy, the session events over SSE and WebSocket, and an agent runtime.</p></div>
 <span class="wo-status is-ok">On PyPI · 0.1.0</span></div>
 <div class="wo-install"><code>pip install foreman-fastapi</code><button type="button" class="wo-copy" data-copy="pip install foreman-fastapi" hidden>Copy</button></div>
-<pre class="wo-snippet"><code class="language-python">from foreman_fastapi import Foreman
+<pre class="wo-snippet" tabindex="0"><code class="language-python">from foreman_fastapi import Foreman
 from foreman_fastapi.sql_store import SqlStore
 
 store = SqlStore(create_engine(&quot;postgresql+psycopg://localhost/app&quot;))
@@ -611,11 +611,11 @@ app.include_router(foreman.router)</code></pre>
 </ul>
 </section>
 <section class="wo-panel" id="servers-node" data-host="node" data-palette-section="Works on › Node" aria-labelledby="servers-node-title">
-<div class="wo-panel-head"><img src="https://ember-workbench.dev/images/hosts/node.svg" alt="" width="44" height="44" loading="lazy" decoding="async"><div><h3 id="servers-node-title">Node <span class="wo-lang">Node</span></h3>
+<div class="wo-panel-head"><img src="https://ember-workbench.dev/images/hosts/node.svg" alt="" width="44" height="44" loading="lazy" decoding="async"><div><h3 id="servers-node-title">Node</h3>
 <p>The Node server on Hono, with the JSON:API, the Dovetail bridge, the vault and the agent loop.</p></div>
 <span class="wo-status is-ok">On npm · 0.2.0</span></div>
 <div class="wo-install"><code>pnpm add @foreman-ts/server</code><button type="button" class="wo-copy" data-copy="pnpm add @foreman-ts/server" hidden>Copy</button></div>
-<pre class="wo-snippet"><code class="language-typescript">import { createForemanServer, listen, loopAgents, Vault } from '@foreman-ts/server'
+<pre class="wo-snippet" tabindex="0"><code class="language-typescript">import { createForemanServer, listen, loopAgents, Vault } from '@foreman-ts/server'
 
 const server = createForemanServer({
   authenticate: async token =&gt; users.findByToken(token),
@@ -636,7 +636,7 @@ const { url, close } = await listen(server, { port: 4000 })</code></pre>
 <p>Streams the Anthropic Messages API, with cache breakpoints and thinking blocks, in Node and in a browser.</p></div>
 <span class="wo-status is-ok">On npm · 0.2.0</span></div>
 <div class="wo-install"><code>pnpm add @foreman-ts/provider-anthropic</code><button type="button" class="wo-copy" data-copy="pnpm add @foreman-ts/provider-anthropic" hidden>Copy</button></div>
-<pre class="wo-snippet"><code class="language-typescript">import { AnthropicProvider } from '@foreman-ts/provider-anthropic'
+<pre class="wo-snippet" tabindex="0"><code class="language-typescript">import { AnthropicProvider } from '@foreman-ts/provider-anthropic'
 
 const provider = new AnthropicProvider({ apiKey: process.env.ANTHROPIC_API_KEY })
 for await (const chunk of provider.stream({ model: 'claude-sonnet-4-5', messages })) {
@@ -653,7 +653,7 @@ for await (const chunk of provider.stream({ model: 'claude-sonnet-4-5', messages
 <p>Streams the chat completions API of OpenAI and of each OpenAI-compatible server, and gives embeddings.</p></div>
 <span class="wo-status is-ok">On npm · 0.2.0</span></div>
 <div class="wo-install"><code>pnpm add @foreman-ts/provider-openai</code><button type="button" class="wo-copy" data-copy="pnpm add @foreman-ts/provider-openai" hidden>Copy</button></div>
-<pre class="wo-snippet"><code class="language-typescript">import { OPENAI_COMPATIBLE_BASE_URLS, OpenAIProvider } from '@foreman-ts/provider-openai'
+<pre class="wo-snippet" tabindex="0"><code class="language-typescript">import { OPENAI_COMPATIBLE_BASE_URLS, OpenAIProvider } from '@foreman-ts/provider-openai'
 
 const openai = new OpenAIProvider({ apiKey: process.env.OPENAI_API_KEY })
 const vllm = new OpenAIProvider({ name: 'vllm', baseURL: OPENAI_COMPATIBLE_BASE_URLS.vllm })</code></pre>
@@ -668,7 +668,7 @@ const vllm = new OpenAIProvider({ name: 'vllm', baseURL: OPENAI_COMPATIBLE_BASE_
 <p>Streams the native Ollama API, manages the local models, and gives embeddings.</p></div>
 <span class="wo-status is-ok">On npm · 0.2.0</span></div>
 <div class="wo-install"><code>pnpm add @foreman-ts/provider-ollama</code><button type="button" class="wo-copy" data-copy="pnpm add @foreman-ts/provider-ollama" hidden>Copy</button></div>
-<pre class="wo-snippet"><code class="language-typescript">import { OllamaProvider } from '@foreman-ts/provider-ollama'
+<pre class="wo-snippet" tabindex="0"><code class="language-typescript">import { OllamaProvider } from '@foreman-ts/provider-ollama'
 
 const ollama = new OllamaProvider({ keepAlive: '10m', options: { num_ctx: 8192 } })
 
@@ -687,7 +687,7 @@ for await (const chunk of ollama.stream({ model: 'qwen3:8b', messages })) {
 <p>Runs an open-weight model in the browser on WebGPU, with WebLLM.</p></div>
 <span class="wo-status is-ok">On npm · 0.2.0</span></div>
 <div class="wo-install"><code>pnpm add @foreman-ts/provider-webllm @mlc-ai/web-llm</code><button type="button" class="wo-copy" data-copy="pnpm add @foreman-ts/provider-webllm @mlc-ai/web-llm" hidden>Copy</button></div>
-<pre class="wo-snippet"><code class="language-typescript">import { CreateMLCEngine } from '@mlc-ai/web-llm'
+<pre class="wo-snippet" tabindex="0"><code class="language-typescript">import { CreateMLCEngine } from '@mlc-ai/web-llm'
 import { LoopAgent } from '@foreman-ts/core'
 import { WebLLMProvider } from '@foreman-ts/provider-webllm'
 
@@ -708,7 +708,7 @@ const agent = new LoopAgent({ name: 'local', provider, model })</code></pre>
 <p>Keeps the skills and their versions in Postgres, through pg.</p></div>
 <span class="wo-status is-ok">On npm · 0.2.0</span></div>
 <div class="wo-install"><code>pnpm add @foreman-ts/store-sql pg</code><button type="button" class="wo-copy" data-copy="pnpm add @foreman-ts/store-sql pg" hidden>Copy</button></div>
-<pre class="wo-snippet"><code class="language-typescript">import pg from 'pg'
+<pre class="wo-snippet" tabindex="0"><code class="language-typescript">import pg from 'pg'
 import { pgClient, sqlSkillStore } from '@foreman-ts/store-sql'
 
 const postgres = await sqlSkillStore({ client: pgClient(new pg.Pool({ connectionString })) })
@@ -725,7 +725,7 @@ await postgres.versions('house-style') // [{ version: 1, updatedAt }]</code></pr
 <p>Keeps the skills and their versions in SQLite, through better-sqlite3, or in PGlite.</p></div>
 <span class="wo-status is-ok">On npm · 0.2.0</span></div>
 <div class="wo-install"><code>pnpm add @foreman-ts/store-sql better-sqlite3</code><button type="button" class="wo-copy" data-copy="pnpm add @foreman-ts/store-sql better-sqlite3" hidden>Copy</button></div>
-<pre class="wo-snippet"><code class="language-typescript">import Database from 'better-sqlite3'
+<pre class="wo-snippet" tabindex="0"><code class="language-typescript">import Database from 'better-sqlite3'
 import { PGlite } from '@electric-sql/pglite'
 import { pgliteClient, sqlSkillStore, sqliteClient } from '@foreman-ts/store-sql'
 

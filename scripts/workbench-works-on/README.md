@@ -1,7 +1,7 @@
 # The Ember Workbench "Works on" rack
 
 A Workbench tool with server packages shows them in a Works on rack, at the top of its
-`#servers` section. The rack has one gem for each host that a package plugs into: a framework,
+`#servers` section (or of the section that has the server packages as its subject). The rack has one gem for each host that a package plugs into: a framework,
 a job runner, a store or a service. The gems are in labelled shelves. A gem opens the panel of
 its host: the package, the registry and the version, the install command, a sample and links.
 BRAND.md section 11 has the rules of the section.
@@ -16,6 +16,10 @@ This folder is the source. Each Workbench repo with server packages has a copy a
 | `works-on.mjs` | The renderer, the check, the copy of the kit and the registry check.              |
 | `rack.css`     | The styles of the rack. Each site gets a copy as `workbench-works-on.css`.        |
 | `rack.js`      | One panel at a time, the `#servers-<host>` links and Copy. The copy is `workbench-works-on.js`. |
+
+A link to `#servers-<host>` opens the panel of that host. A link to the heading of a panel,
+`#servers-<host>-title`, opens it too: a search index of the site (the Scribe palette) links the
+heading.
 
 The gem of each host is at `https://ember-workbench.dev/images/hosts/<id>.svg`.
 `ember-workbench/_src/gems/build.mjs` draws them from `hosts.json`.
@@ -38,6 +42,13 @@ The gem of each host is at `https://ember-workbench.dev/images/hosts/<id>.svg`.
 5. Add a test that runs `check()`, as the test of the footer does. Add
    `scripts/workbench-works-on/` and the two copies (`workbench-works-on.css` and
    `workbench-works-on.js`) to `.prettierignore` and to the lint ignores.
+
+## Limits
+
+- A snippet is plain text, in `<pre class="wo-snippet"><code class="language-x">`. A site that
+  colours its code with Prism in the browser colours it too. A site that colours its code when it
+  builds (Shiki) leaves `snippet` out, because `--check` compares the page with the plain text.
+- The install command wraps at the end of its box. Copy copies it whole.
 
 ## Release a package
 

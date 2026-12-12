@@ -567,7 +567,6 @@
       ],
       "aliases": [
         "local",
-        "offline",
         "webllm"
       ]
     },

@@ -273,23 +273,36 @@
   margin: 16px 0 0;
   padding: 8px 8px 8px 14px;
   border: 1px solid var(--wo-line);
-  border-radius: 999px;
+  /* Not a pill: a long command wraps to a second line. */
+  border-radius: 1rem;
   background: var(--wo-surface-2);
 }
 
 .wo-install code {
   min-width: 0;
-  overflow-x: auto;
   padding: 0;
   background: none;
   color: var(--wo-ink);
   font-size: 0.875rem;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .wo-install code::before {
   content: '$ ';
   color: var(--wo-tint);
+}
+
+/* A line for a build file (Gradle, Maven): not a shell command. */
+.wo-install.is-line code::before {
+  content: none;
+}
+
+/* A package with no release: the command works after the release. */
+.wo-later {
+  flex: none;
+  color: var(--wo-text);
+  font: 600 0.75rem/1.4 system-ui, sans-serif;
 }
 
 .wo-copy {
