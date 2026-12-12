@@ -1,0 +1,388 @@
+/* The Ember Workbench "Works on" rack. Written by the Works on kit (ember-workbench/works-on/ in
+   joegaudet.github.io). Do not edit this copy.
+   It has its own tokens. The kit sets --wo-accent (the tint of the site) on .wo from the accent
+   of workbench-works-on.json. A site can also set --wo-accent on :root. */
+
+.wo {
+  --wo-ink: light-dark(#18181b, #f4f4f5);
+  --wo-text: light-dark(#3f3f46, #d4d4d8);
+  --wo-muted: light-dark(#5f5f69, #a1a1aa);
+  --wo-line: light-dark(#e4e4e7, #2e2e38);
+  --wo-line-strong: light-dark(#cfcfd6, #45454f);
+  --wo-surface: light-dark(#ffffff, #111118);
+  --wo-surface-2: light-dark(#f7f7f8, #17171f);
+  --wo-ok: light-dark(#15803d, #4ade80);
+  --wo-tint: var(--wo-accent, light-dark(#be123c, #fb7185));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin: 1.5rem 0;
+  scroll-margin-top: 5rem;
+  color: var(--wo-text);
+  font-size: 1rem;
+  line-height: 1.5;
+  text-align: left;
+}
+
+:root[data-theme='light'] .wo,
+.light .wo {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] .wo,
+.dark .wo {
+  color-scheme: dark;
+}
+
+.wo * {
+  box-sizing: border-box;
+}
+
+@media (min-width: 992px) {
+  .wo {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.wo-panels {
+  min-width: 0;
+}
+
+/* The rack is a nav. A host stylesheet can style nav, nav ul and nav li a (Pico does), so the
+   rules of the rack set each property that those rules change, with a selector that wins. */
+.wo-rack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: normal;
+  gap: 18px;
+  overflow: visible;
+  margin: 0;
+  padding: 20px;
+  border: 1px solid var(--wo-line);
+  border-radius: 20px;
+  background: var(--wo-surface-2);
+}
+
+.wo-shelf-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--wo-line);
+  color: var(--wo-tint);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.wo-rack .wo-gems {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.25rem, 1fr));
+  align-items: stretch;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wo-rack .wo-gems li {
+  display: block;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wo-rack .wo-gems li::before {
+  content: none;
+  float: none;
+}
+
+.wo-rack .wo-gem {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  margin: 0;
+  padding: 10px 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  color: var(--wo-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+}
+
+/* A column has room for the longest host name ("OpenTelemetry"). It is in rem, as the name is, so
+   a site that scales its root font size (Pico does) scales both. A wider font breaks the word. */
+.wo-name {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.wo-gem img {
+  display: block;
+  width: 48px;
+  height: 48px;
+  margin: 0;
+  transition: transform 0.15s;
+}
+
+.wo-gem:hover {
+  color: var(--wo-ink);
+}
+
+.wo-gem:hover img {
+  transform: translateY(-2px);
+}
+
+.wo-gem[aria-current='true'] {
+  border-color: color-mix(in oklab, var(--wo-tint) 70%, transparent);
+  background: color-mix(in oklab, var(--wo-tint) 12%, transparent);
+  color: var(--wo-ink);
+}
+
+.wo-gem:focus-visible {
+  outline: 2px solid var(--wo-tint);
+  outline-offset: 2px;
+}
+
+.wo-gem.is-next img {
+  opacity: 0.5;
+  filter: saturate(0.55);
+}
+
+.wo-next {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  padding: 0 6px;
+  border: 1px solid var(--wo-line-strong);
+  border-radius: 999px;
+  background: var(--wo-surface);
+  color: var(--wo-muted);
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 16px;
+}
+
+.wo-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* One panel at a time. With no script: the first panel, or the panel of the address (:target).
+   The script sets data-ready on .wo and is-open on the panel of the selected gem. */
+.wo-panel {
+  display: none;
+  scroll-margin-top: 5rem;
+  padding: 20px;
+  border: 1px solid var(--wo-line);
+  border-radius: 14px;
+  background: var(--wo-surface);
+}
+
+.wo-panels > .wo-panel:first-child,
+.wo-panels > .wo-panel:target {
+  display: block;
+}
+
+.wo-panels:has(> .wo-panel:target) > .wo-panel:not(:target) {
+  display: none;
+}
+
+.wo[data-ready] .wo-panels > .wo-panel {
+  display: none;
+}
+
+.wo[data-ready] .wo-panels > .wo-panel.is-open {
+  display: block;
+}
+
+.wo-panel-head {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 4px 14px;
+  align-items: start;
+}
+
+.wo-panel-head img {
+  display: block;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+}
+
+.wo-panel h3 {
+  margin: 0;
+  color: var(--wo-ink);
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+
+.wo-lang {
+  margin-inline-start: 6px;
+  color: var(--wo-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.wo-panel-head p {
+  margin: 2px 0 0;
+  color: var(--wo-text);
+  font-size: 0.9375rem;
+}
+
+.wo-status {
+  grid-column: 2;
+  justify-self: start;
+  margin-top: 6px;
+  padding: 1px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wo-status.is-ok {
+  border: 1px solid color-mix(in oklab, var(--wo-ok) 55%, transparent);
+  color: var(--wo-ok);
+}
+
+.wo-status.is-next {
+  border: 1px solid var(--wo-line-strong);
+  color: var(--wo-muted);
+}
+
+.wo-install {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px 0 0;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--wo-line);
+  border-radius: 999px;
+  background: var(--wo-surface-2);
+}
+
+.wo-install code {
+  min-width: 0;
+  overflow-x: auto;
+  padding: 0;
+  background: none;
+  color: var(--wo-ink);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.wo-install code::before {
+  content: '$ ';
+  color: var(--wo-tint);
+}
+
+.wo-copy {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 4px 12px;
+  border: 1px solid var(--wo-line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--wo-text);
+  font: 600 0.75rem/1.4 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.wo-copy:hover {
+  border-color: var(--wo-tint);
+  color: var(--wo-ink);
+}
+
+.wo-copy:focus-visible {
+  outline: 2px solid var(--wo-tint);
+  outline-offset: 2px;
+}
+
+.wo-copy[hidden] {
+  display: none;
+}
+
+.wo-snippet {
+  max-width: 100%;
+  margin: 12px 0 0;
+  overflow-x: auto;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.wo-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.wo-links li {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wo-links a {
+  color: var(--wo-tint);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.wo-links a:hover {
+  text-decoration: underline;
+}
+
+.wo-links code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+}
+
+@media (max-width: 575px) {
+  .wo-rack,
+  .wo-panel {
+    padding: 14px;
+  }
+
+  .wo-rack .wo-gems {
+    grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+    gap: 4px;
+  }
+
+  .wo-rack .wo-gem {
+    padding-inline: 2px;
+  }
+
+  .wo-gem img {
+    width: 42px;
+    height: 42px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wo-gem img {
+    transition: none;
+  }
+}

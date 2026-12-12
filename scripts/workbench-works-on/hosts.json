@@ -1,0 +1,886 @@
+{
+  "version": 1,
+  "note": "The hosts of the Works on racks. The source is ember-workbench/works-on/hosts.json in joegaudet.github.io. _src/gems/build.mjs draws one gem for each host into images/hosts/<id>.svg.",
+  "kinds": {
+    "framework": "Framework",
+    "runtime": "Runtime",
+    "job-runner": "Job runner",
+    "database": "Database",
+    "orm": "Query layer",
+    "search-engine": "Search engine",
+    "browser": "Browser",
+    "identity": "Identity provider",
+    "platform": "Platform",
+    "cloud": "Cloud",
+    "secret-store": "Secret store",
+    "policy-engine": "Policy engine",
+    "telemetry": "Telemetry",
+    "flags": "Feature flags",
+    "realtime": "Realtime service",
+    "model-provider": "Model provider"
+  },
+  "hosts": [
+    {
+      "id": "rails",
+      "name": "Rails",
+      "kind": "framework",
+      "language": "Ruby",
+      "glyph": "mono",
+      "monogram": "Ra",
+      "colors": [
+        "#ef4444",
+        "#991b1b"
+      ],
+      "aliases": [
+        "ruby on rails",
+        "ror",
+        "ruby"
+      ]
+    },
+    {
+      "id": "django",
+      "name": "Django",
+      "kind": "framework",
+      "language": "Python",
+      "glyph": "mono",
+      "monogram": "Dj",
+      "colors": [
+        "#16a34a",
+        "#14532d"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "fastapi",
+      "name": "FastAPI",
+      "kind": "framework",
+      "language": "Python",
+      "glyph": "mono",
+      "monogram": "Fa",
+      "colors": [
+        "#14b8a6",
+        "#115e59"
+      ],
+      "aliases": [
+        "starlette",
+        "asgi"
+      ]
+    },
+    {
+      "id": "flask",
+      "name": "Flask",
+      "kind": "framework",
+      "language": "Python",
+      "glyph": "mono",
+      "monogram": "Fl",
+      "colors": [
+        "#64748b",
+        "#1e293b"
+      ],
+      "aliases": [
+        "wsgi"
+      ]
+    },
+    {
+      "id": "laravel",
+      "name": "Laravel",
+      "kind": "framework",
+      "language": "PHP",
+      "glyph": "mono",
+      "monogram": "La",
+      "colors": [
+        "#f97316",
+        "#b91c1c"
+      ],
+      "aliases": [
+        "php"
+      ]
+    },
+    {
+      "id": "symfony",
+      "name": "Symfony",
+      "kind": "framework",
+      "language": "PHP",
+      "glyph": "mono",
+      "monogram": "Sy",
+      "colors": [
+        "#52525b",
+        "#18181b"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "node",
+      "name": "Node",
+      "kind": "runtime",
+      "language": "Node",
+      "glyph": "mono",
+      "monogram": "Nd",
+      "colors": [
+        "#65a30d",
+        "#365314"
+      ],
+      "aliases": [
+        "node.js",
+        "nodejs"
+      ]
+    },
+    {
+      "id": "express",
+      "name": "Express",
+      "kind": "framework",
+      "language": "Node",
+      "glyph": "mono",
+      "monogram": "Ex",
+      "colors": [
+        "#71717a",
+        "#27272a"
+      ],
+      "aliases": [
+        "express.js",
+        "expressjs"
+      ]
+    },
+    {
+      "id": "fastify",
+      "name": "Fastify",
+      "kind": "framework",
+      "language": "Node",
+      "glyph": "mono",
+      "monogram": "Fy",
+      "colors": [
+        "#475569",
+        "#0f172a"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "hono",
+      "name": "Hono",
+      "kind": "framework",
+      "language": "Node",
+      "glyph": "mono",
+      "monogram": "Ho",
+      "colors": [
+        "#fb923c",
+        "#c2410c"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "koa",
+      "name": "Koa",
+      "kind": "framework",
+      "language": "Node",
+      "glyph": "mono",
+      "monogram": "Ko",
+      "colors": [
+        "#78716c",
+        "#292524"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "nestjs",
+      "name": "NestJS",
+      "kind": "framework",
+      "language": "Node",
+      "glyph": "mono",
+      "monogram": "Ne",
+      "colors": [
+        "#f43f5e",
+        "#9f1239"
+      ],
+      "aliases": [
+        "nest"
+      ]
+    },
+    {
+      "id": "nextjs",
+      "name": "Next.js",
+      "kind": "framework",
+      "language": "Node",
+      "glyph": "mono",
+      "monogram": "Nj",
+      "colors": [
+        "#3f3f46",
+        "#09090b"
+      ],
+      "aliases": [
+        "next",
+        "nextjs"
+      ]
+    },
+    {
+      "id": "remix",
+      "name": "Remix",
+      "kind": "framework",
+      "language": "Node",
+      "glyph": "mono",
+      "monogram": "Rm",
+      "colors": [
+        "#60a5fa",
+        "#1d4ed8"
+      ],
+      "aliases": [
+        "react router"
+      ]
+    },
+    {
+      "id": "vite",
+      "name": "Vite",
+      "kind": "runtime",
+      "language": "Node",
+      "glyph": "mono",
+      "monogram": "Vi",
+      "colors": [
+        "#a78bfa",
+        "#6d28d9"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "edge",
+      "name": "Edge runtimes",
+      "kind": "runtime",
+      "language": "Node",
+      "glyph": "mono",
+      "monogram": "Ed",
+      "colors": [
+        "#fdba74",
+        "#ea580c"
+      ],
+      "aliases": [
+        "edge",
+        "cloudflare workers",
+        "workers",
+        "vercel edge"
+      ]
+    },
+    {
+      "id": "spring",
+      "name": "Spring Boot",
+      "kind": "framework",
+      "language": "Java",
+      "glyph": "mono",
+      "monogram": "Sb",
+      "colors": [
+        "#84cc16",
+        "#3f6212"
+      ],
+      "aliases": [
+        "spring",
+        "java"
+      ]
+    },
+    {
+      "id": "aspnet",
+      "name": "ASP.NET Core",
+      "kind": "framework",
+      "language": ".NET",
+      "glyph": "mono",
+      "monogram": ".N",
+      "colors": [
+        "#8b5cf6",
+        "#4c1d95"
+      ],
+      "aliases": [
+        "asp.net",
+        ".net",
+        "dotnet",
+        "c#"
+      ]
+    },
+    {
+      "id": "go",
+      "name": "Go",
+      "kind": "framework",
+      "language": "Go",
+      "glyph": "mono",
+      "monogram": "Go",
+      "colors": [
+        "#22d3ee",
+        "#0e7490"
+      ],
+      "aliases": [
+        "golang",
+        "net/http",
+        "echo",
+        "gin"
+      ]
+    },
+    {
+      "id": "sidekiq",
+      "name": "Sidekiq",
+      "kind": "job-runner",
+      "language": "Ruby",
+      "glyph": "queue",
+      "colors": [
+        "#e11d48",
+        "#881337"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "celery",
+      "name": "Celery",
+      "kind": "job-runner",
+      "language": "Python",
+      "glyph": "queue",
+      "colors": [
+        "#a3e635",
+        "#4d7c0f"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "postgres",
+      "name": "Postgres",
+      "kind": "database",
+      "language": null,
+      "glyph": "db",
+      "colors": [
+        "#3b82f6",
+        "#1e40af"
+      ],
+      "aliases": [
+        "postgresql",
+        "pg"
+      ]
+    },
+    {
+      "id": "postgrest",
+      "name": "PostgREST",
+      "kind": "database",
+      "language": null,
+      "glyph": "db",
+      "colors": [
+        "#0ea5e9",
+        "#075985"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "mysql",
+      "name": "MySQL",
+      "kind": "database",
+      "language": null,
+      "glyph": "db",
+      "colors": [
+        "#0891b2",
+        "#164e63"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "sqlite",
+      "name": "SQLite",
+      "kind": "database",
+      "language": null,
+      "glyph": "db",
+      "colors": [
+        "#7dd3fc",
+        "#0369a1"
+      ],
+      "aliases": [
+        "pglite"
+      ]
+    },
+    {
+      "id": "neon",
+      "name": "Neon",
+      "kind": "database",
+      "language": null,
+      "glyph": "db",
+      "colors": [
+        "#34d399",
+        "#047857"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "redis",
+      "name": "Redis",
+      "kind": "database",
+      "language": null,
+      "glyph": "db",
+      "colors": [
+        "#f87171",
+        "#b91c1c"
+      ],
+      "aliases": [
+        "valkey"
+      ]
+    },
+    {
+      "id": "activerecord",
+      "name": "Active Record",
+      "kind": "orm",
+      "language": "Ruby",
+      "glyph": "db",
+      "colors": [
+        "#dc2626",
+        "#7f1d1d"
+      ],
+      "aliases": [
+        "activerecord"
+      ]
+    },
+    {
+      "id": "efcore",
+      "name": "Entity Framework Core",
+      "kind": "orm",
+      "language": ".NET",
+      "glyph": "db",
+      "colors": [
+        "#a855f7",
+        "#581c87"
+      ],
+      "aliases": [
+        "ef core",
+        "entity framework"
+      ]
+    },
+    {
+      "id": "sqlalchemy",
+      "name": "SQLAlchemy",
+      "kind": "orm",
+      "language": "Python",
+      "glyph": "db",
+      "colors": [
+        "#b91c1c",
+        "#450a0a"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "prisma",
+      "name": "Prisma",
+      "kind": "orm",
+      "language": "Node",
+      "glyph": "db",
+      "colors": [
+        "#6366f1",
+        "#312e81"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "kysely",
+      "name": "Kysely",
+      "kind": "orm",
+      "language": "Node",
+      "glyph": "db",
+      "colors": [
+        "#0284c7",
+        "#0c4a6e"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "drizzle",
+      "name": "Drizzle",
+      "kind": "orm",
+      "language": "Node",
+      "glyph": "db",
+      "colors": [
+        "#d9f99d",
+        "#65a30d"
+      ],
+      "aliases": [
+        "drizzle orm"
+      ]
+    },
+    {
+      "id": "meilisearch",
+      "name": "Meilisearch",
+      "kind": "search-engine",
+      "language": null,
+      "glyph": "lens",
+      "colors": [
+        "#ec4899",
+        "#9d174d"
+      ],
+      "aliases": [
+        "meili"
+      ]
+    },
+    {
+      "id": "typesense",
+      "name": "Typesense",
+      "kind": "search-engine",
+      "language": null,
+      "glyph": "lens",
+      "colors": [
+        "#d946ef",
+        "#86198f"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "elasticsearch",
+      "name": "Elasticsearch",
+      "kind": "search-engine",
+      "language": null,
+      "glyph": "lens",
+      "colors": [
+        "#eab308",
+        "#a16207"
+      ],
+      "aliases": [
+        "elastic"
+      ]
+    },
+    {
+      "id": "algolia",
+      "name": "Algolia",
+      "kind": "search-engine",
+      "language": null,
+      "glyph": "lens",
+      "colors": [
+        "#818cf8",
+        "#4338ca"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "pinecone",
+      "name": "Pinecone",
+      "kind": "search-engine",
+      "language": null,
+      "glyph": "lens",
+      "colors": [
+        "#10b981",
+        "#065f46"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "browser",
+      "name": "In the browser",
+      "kind": "browser",
+      "language": null,
+      "glyph": "window",
+      "colors": [
+        "#94a3b8",
+        "#475569"
+      ],
+      "aliases": [
+        "local",
+        "offline",
+        "webllm"
+      ]
+    },
+    {
+      "id": "auth0",
+      "name": "Auth0",
+      "kind": "identity",
+      "language": null,
+      "glyph": "badge",
+      "colors": [
+        "#ea580c",
+        "#431407"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "clerk",
+      "name": "Clerk",
+      "kind": "identity",
+      "language": null,
+      "glyph": "badge",
+      "colors": [
+        "#7c3aed",
+        "#3b0764"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "workos",
+      "name": "WorkOS",
+      "kind": "identity",
+      "language": null,
+      "glyph": "badge",
+      "colors": [
+        "#4f46e5",
+        "#1e1b4b"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "oidc",
+      "name": "OpenID Connect",
+      "kind": "identity",
+      "language": null,
+      "glyph": "badge",
+      "colors": [
+        "#a8a29e",
+        "#57534e"
+      ],
+      "aliases": [
+        "oidc",
+        "openid"
+      ]
+    },
+    {
+      "id": "firebase",
+      "name": "Firebase",
+      "kind": "platform",
+      "language": null,
+      "glyph": "cloud",
+      "colors": [
+        "#fbbf24",
+        "#c2410c"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "supabase",
+      "name": "Supabase",
+      "kind": "platform",
+      "language": null,
+      "glyph": "cloud",
+      "colors": [
+        "#4ade80",
+        "#15803d"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "aws",
+      "name": "AWS",
+      "kind": "cloud",
+      "language": null,
+      "glyph": "cloud",
+      "colors": [
+        "#f59e0b",
+        "#78350f"
+      ],
+      "aliases": [
+        "amazon web services",
+        "secrets manager"
+      ]
+    },
+    {
+      "id": "gcp",
+      "name": "Google Cloud",
+      "kind": "cloud",
+      "language": null,
+      "glyph": "cloud",
+      "colors": [
+        "#60a5fa",
+        "#1e3a8a"
+      ],
+      "aliases": [
+        "gcp",
+        "secret manager"
+      ]
+    },
+    {
+      "id": "azure",
+      "name": "Azure",
+      "kind": "cloud",
+      "language": null,
+      "glyph": "cloud",
+      "colors": [
+        "#0ea5e9",
+        "#1e3a8a"
+      ],
+      "aliases": [
+        "key vault"
+      ]
+    },
+    {
+      "id": "vault",
+      "name": "Vault",
+      "kind": "secret-store",
+      "language": null,
+      "glyph": "key",
+      "colors": [
+        "#facc15",
+        "#713f12"
+      ],
+      "aliases": [
+        "hashicorp vault"
+      ]
+    },
+    {
+      "id": "1password",
+      "name": "1Password",
+      "kind": "secret-store",
+      "language": null,
+      "glyph": "key",
+      "colors": [
+        "#3b82f6",
+        "#172554"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "casbin",
+      "name": "Casbin",
+      "kind": "policy-engine",
+      "language": null,
+      "glyph": "shield",
+      "colors": [
+        "#2563eb",
+        "#1e3a8a"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "opa",
+      "name": "Open Policy Agent",
+      "kind": "policy-engine",
+      "language": null,
+      "glyph": "shield",
+      "colors": [
+        "#64748b",
+        "#334155"
+      ],
+      "aliases": [
+        "opa",
+        "rego"
+      ]
+    },
+    {
+      "id": "cerbos",
+      "name": "Cerbos",
+      "kind": "policy-engine",
+      "language": null,
+      "glyph": "shield",
+      "colors": [
+        "#fdba74",
+        "#9a3412"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "openfga",
+      "name": "OpenFGA",
+      "kind": "policy-engine",
+      "language": null,
+      "glyph": "shield",
+      "colors": [
+        "#0ea5e9",
+        "#0c4a6e"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "otel",
+      "name": "OpenTelemetry",
+      "kind": "telemetry",
+      "language": null,
+      "glyph": "pulse",
+      "colors": [
+        "#6366f1",
+        "#1e3a8a"
+      ],
+      "aliases": [
+        "otel",
+        "tracing"
+      ]
+    },
+    {
+      "id": "openfeature",
+      "name": "OpenFeature",
+      "kind": "flags",
+      "language": null,
+      "glyph": "flag",
+      "colors": [
+        "#8b5cf6",
+        "#2e1065"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "flipper",
+      "name": "Flipper",
+      "kind": "flags",
+      "language": "Ruby",
+      "glyph": "flag",
+      "colors": [
+        "#06b6d4",
+        "#164e63"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "hocuspocus",
+      "name": "Hocuspocus",
+      "kind": "realtime",
+      "language": null,
+      "glyph": "waves",
+      "colors": [
+        "#f472b6",
+        "#9d174d"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "liveblocks",
+      "name": "Liveblocks",
+      "kind": "realtime",
+      "language": null,
+      "glyph": "waves",
+      "colors": [
+        "#a855f7",
+        "#3b0764"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "partykit",
+      "name": "PartyKit",
+      "kind": "realtime",
+      "language": null,
+      "glyph": "waves",
+      "colors": [
+        "#fda4af",
+        "#be123c"
+      ],
+      "aliases": []
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "kind": "model-provider",
+      "language": null,
+      "glyph": "spark",
+      "colors": [
+        "#d97757",
+        "#7c2d12"
+      ],
+      "aliases": [
+        "claude"
+      ]
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "kind": "model-provider",
+      "language": null,
+      "glyph": "spark",
+      "colors": [
+        "#10a37f",
+        "#064e3b"
+      ],
+      "aliases": [
+        "gpt"
+      ]
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "kind": "model-provider",
+      "language": null,
+      "glyph": "spark",
+      "colors": [
+        "#a1a1aa",
+        "#3f3f46"
+      ],
+      "aliases": []
+    }
+  ]
+}

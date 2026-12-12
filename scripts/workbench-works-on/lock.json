@@ -1,0 +1,11 @@
+{
+  "source": "https://raw.githubusercontent.com/joegaudet/joegaudet.github.io/master/ember-workbench/works-on/",
+  "files": {
+    "hosts.json": "124e20e631f761041abb6c906aeacf984ba3264ad34d7506a5f50ca09acfe934",
+    "works-on.mjs": "98cd0c8a65ce0d1f5c1dc499b4b5702420399a28d6b74925868db2723b9c7bb9",
+    "rack.css": "b7830e89a12e1f32435321dcbd9e7406aac6d2013c59eed4d865879cee1076cd",
+    "rack.js": "f7bbb9ec474bdef6ada71538dd89ae59715154d89eb895d6af657064d498b963",
+    "README.md": "baaa1a5e989e22980b3288582b46e3b27642b5f4221bedaf93313d20e5aeaa08"
+  },
+  "version": 1
+}

@@ -1,0 +1,162 @@
+{
+  "tool": "foreman",
+  "name": "Foreman",
+  "repo": "https://github.com/joegaudet/foreman",
+  "branch": "main",
+  "accent": [
+    "#1e40af",
+    "#60a5fa"
+  ],
+  "shelves": [
+    {
+      "label": "Servers",
+      "entries": [
+        {
+          "host": "rails",
+          "package": "foreman-rails",
+          "registry": "rubygems",
+          "version": "0.1.0",
+          "path": "ruby/foreman-rails",
+          "install": "bundle add foreman-rails",
+          "note": "The Rails engine, with the JSON:API on Active Record, the session events over ActionCable and an agent runtime.",
+          "guide": "guide/servers/rails.md",
+          "snippet": {
+            "language": "ruby",
+            "code": "# config/initializers/foreman.rb\nForeman::Rails.configure do |config|\n  config.authenticate = ->(token) { User.find_by(api_token: token) } # the principal, or nil\n  config.policy = ForemanPolicy\nend\n\n# config/routes.rb\nmount Foreman::Rails::Engine => \"/foreman\"\nmount ActionCable.server => \"/cable\""
+          }
+        },
+        {
+          "host": "fastapi",
+          "package": "foreman-fastapi",
+          "registry": "pypi",
+          "version": "0.1.0",
+          "path": "python/foreman-fastapi",
+          "install": "pip install foreman-fastapi",
+          "note": "The FastAPI router, with the JSON:API on SQLAlchemy, the session events over SSE and WebSocket, and an agent runtime.",
+          "guide": "guide/servers/fastapi.md",
+          "snippet": {
+            "language": "python",
+            "code": "from foreman_fastapi import Foreman\nfrom foreman_fastapi.sql_store import SqlStore\n\nstore = SqlStore(create_engine(\"postgresql+psycopg://localhost/app\"))\nstore.create_tables()\n\nforeman = Foreman(\n    authenticate=lambda token: users.get(token),  # the principal, or None\n    authorize=lambda principal, action, resource: True,  # the policy hook\n    store=store,\n)\napp.include_router(foreman.router)"
+          }
+        },
+        {
+          "host": "node",
+          "package": "@foreman-ts/server",
+          "registry": "npm",
+          "version": "0.2.0",
+          "path": "packages/server",
+          "install": "pnpm add @foreman-ts/server",
+          "note": "The Node server on Hono, with the JSON:API, the Dovetail bridge, the vault and the agent loop.",
+          "guide": "guide/servers/node.md",
+          "snippet": {
+            "language": "typescript",
+            "code": "import { createForemanServer, listen, loopAgents, Vault } from '@foreman-ts/server'\n\nconst server = createForemanServer({\n  authenticate: async token => users.findByToken(token),\n  authorize: async (principal, action, resource) => can(principal, action, resource),\n  agents: loopAgents({ vault, createProvider }),\n  tools: { add: ({ a, b }) => Number(a) + Number(b) },\n  vault: new Vault({ key: hostKey }), // 32 bytes\n})\nconst { url, close } = await listen(server, { port: 4000 })"
+          }
+        }
+      ]
+    },
+    {
+      "label": "Model providers",
+      "entries": [
+        {
+          "host": "anthropic",
+          "package": "@foreman-ts/provider-anthropic",
+          "registry": "npm",
+          "version": "0.2.0",
+          "path": "packages/provider-anthropic",
+          "install": "pnpm add @foreman-ts/provider-anthropic",
+          "note": "Streams the Anthropic Messages API, with cache breakpoints and thinking blocks, in Node and in a browser.",
+          "guide": "guide/providers/anthropic.md",
+          "snippet": {
+            "language": "typescript",
+            "code": "import { AnthropicProvider } from '@foreman-ts/provider-anthropic'\n\nconst provider = new AnthropicProvider({ apiKey: process.env.ANTHROPIC_API_KEY })\nfor await (const chunk of provider.stream({ model: 'claude-sonnet-4-5', messages })) {\n  // thinking-delta, thinking-signature, text-delta, tool-call, usage, finish, error\n}"
+          }
+        },
+        {
+          "host": "openai",
+          "package": "@foreman-ts/provider-openai",
+          "registry": "npm",
+          "version": "0.2.0",
+          "path": "packages/provider-openai",
+          "install": "pnpm add @foreman-ts/provider-openai",
+          "note": "Streams the chat completions API of OpenAI and of each OpenAI-compatible server, and gives embeddings.",
+          "guide": "guide/providers/openai.md",
+          "snippet": {
+            "language": "typescript",
+            "code": "import { OPENAI_COMPATIBLE_BASE_URLS, OpenAIProvider } from '@foreman-ts/provider-openai'\n\nconst openai = new OpenAIProvider({ apiKey: process.env.OPENAI_API_KEY })\nconst vllm = new OpenAIProvider({ name: 'vllm', baseURL: OPENAI_COMPATIBLE_BASE_URLS.vllm })"
+          }
+        },
+        {
+          "host": "ollama",
+          "package": "@foreman-ts/provider-ollama",
+          "registry": "npm",
+          "version": "0.2.0",
+          "path": "packages/provider-ollama",
+          "install": "pnpm add @foreman-ts/provider-ollama",
+          "note": "Streams the native Ollama API, manages the local models, and gives embeddings.",
+          "guide": "guide/providers/ollama.md",
+          "snippet": {
+            "language": "typescript",
+            "code": "import { OllamaProvider } from '@foreman-ts/provider-ollama'\n\nconst ollama = new OllamaProvider({ keepAlive: '10m', options: { num_ctx: 8192 } })\n\nfor await (const progress of ollama.pull('qwen3:8b')) console.log(progress.status)\nfor await (const chunk of ollama.stream({ model: 'qwen3:8b', messages })) {\n  // text-delta, tool-call, usage, finish, error\n}"
+          }
+        },
+        {
+          "host": "browser",
+          "package": "@foreman-ts/provider-webllm",
+          "registry": "npm",
+          "version": "0.2.0",
+          "path": "packages/provider-webllm",
+          "install": "pnpm add @foreman-ts/provider-webllm @mlc-ai/web-llm",
+          "note": "Runs an open-weight model in the browser on WebGPU, with WebLLM.",
+          "guide": "guide/providers/webllm.md",
+          "snippet": {
+            "language": "typescript",
+            "code": "import { CreateMLCEngine } from '@mlc-ai/web-llm'\nimport { LoopAgent } from '@foreman-ts/core'\nimport { WebLLMProvider } from '@foreman-ts/provider-webllm'\n\nconst model = 'Llama-3.1-8B-Instruct-q4f16_1-MLC'\nconst provider = new WebLLMProvider({\n  // A loader runs on the first request only.\n  engine: () => CreateMLCEngine(model, { initProgressCallback: report => show(report.text) }),\n})\nconst agent = new LoopAgent({ name: 'local', provider, model })"
+          }
+        }
+      ]
+    },
+    {
+      "label": "Skill stores",
+      "entries": [
+        {
+          "host": "postgres",
+          "package": "@foreman-ts/store-sql",
+          "registry": "npm",
+          "version": "0.2.0",
+          "path": "packages/store-sql",
+          "install": "pnpm add @foreman-ts/store-sql pg",
+          "note": "Keeps the skills and their versions in Postgres, through pg.",
+          "guide": "guide/features/skills-and-stores.md#the-stores",
+          "snippet": {
+            "language": "typescript",
+            "code": "import pg from 'pg'\nimport { pgClient, sqlSkillStore } from '@foreman-ts/store-sql'\n\nconst postgres = await sqlSkillStore({ client: pgClient(new pg.Pool({ connectionString })) })\nawait postgres.put({ name: 'house-style', description: 'Our style.', body: '...' })\nawait postgres.versions('house-style') // [{ version: 1, updatedAt }]"
+          }
+        },
+        {
+          "host": "sqlite",
+          "package": "@foreman-ts/store-sql",
+          "registry": "npm",
+          "version": "0.2.0",
+          "path": "packages/store-sql",
+          "install": "pnpm add @foreman-ts/store-sql better-sqlite3",
+          "note": "Keeps the skills and their versions in SQLite, through better-sqlite3, or in PGlite.",
+          "guide": "guide/features/skills-and-stores.md#the-stores",
+          "snippet": {
+            "language": "typescript",
+            "code": "import Database from 'better-sqlite3'\nimport { PGlite } from '@electric-sql/pglite'\nimport { pgliteClient, sqlSkillStore, sqliteClient } from '@foreman-ts/store-sql'\n\nconst sqlite = await sqlSkillStore({ client: sqliteClient(new Database('skills.db')) })\nconst pglite = await sqlSkillStore({ client: pgliteClient(await PGlite.create()) })"
+          }
+        }
+      ]
+    }
+  ],
+  "targets": [
+    {
+      "type": "html",
+      "root": "docs/site",
+      "pages": [
+        "index.html"
+      ]
+    }
+  ]
+}
