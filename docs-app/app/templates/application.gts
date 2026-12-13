@@ -33,7 +33,7 @@ export default class Application extends Component {
         <nav aria-label='Site'>
           <a href={{SITE}}>Home</a>
           <a href='{{SITE}}stories/'>Stories</a>
-          <a href='https://github.com/joegaudet/foreman'>GitHub</a>
+          <a href='https://github.com/ember-workbench/foreman'>GitHub</a>
         </nav>
       </header>
 

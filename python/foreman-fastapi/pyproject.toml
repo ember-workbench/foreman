@@ -25,8 +25,8 @@ test = [
 
 [project.urls]
 Homepage = "https://joegaudet.com/foreman/"
-Source = "https://github.com/joegaudet/foreman/tree/main/python/foreman-fastapi"
-Issues = "https://github.com/joegaudet/foreman/issues"
+Source = "https://github.com/ember-workbench/foreman/tree/main/python/foreman-fastapi"
+Issues = "https://github.com/ember-workbench/foreman/issues"
 
 [tool.setuptools]
 packages = ["foreman_fastapi"]

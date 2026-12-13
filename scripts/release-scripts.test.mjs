@@ -87,12 +87,12 @@ test('the ship script releases the branch and then the site, and changes nothing
   assert.ok(release >= 0, 'the ship script runs the release of feat/joe/foreman-v1')
   assert.ok(site > release, 'the ship script updates the site after the release')
   assert.ok(out.includes('joegaudet/joegaudet.github.io'), 'the ship script merges the site PR')
-  assert.ok(out.includes('joegaudet/jig'), 'the ship script merges the Jig PR')
+  assert.ok(out.includes('ember-workbench/jig'), 'the ship script merges the Jig PR')
 })
 
 test('the ship script marks the draft PRs ready before it merges them, as joegaudet', () => {
   const out = dryRun(SHIP)
-  for (const repo of ['joegaudet/joegaudet.github.io', 'joegaudet/jig']) {
+  for (const repo of ['joegaudet/joegaudet.github.io', 'ember-workbench/jig']) {
     const ready = out.indexOf(`gh pr ready feat/joe/foreman --repo ${repo}`)
     const merge = out.indexOf(`gh pr merge feat/joe/foreman --repo ${repo}`)
     assert.ok(ready >= 0 && merge > ready, repo)
@@ -167,7 +167,7 @@ test('a real run of the ship script merges only the Workbench PRs that are still
         'case "$*" in',
         '  "auth token --user joegaudet") echo fake ;;',
         '  "pr view feat/joe/foreman --repo joegaudet/joegaudet.github.io"*) echo MERGED ;;',
-        '  "pr view feat/joe/foreman --repo joegaudet/jig"*) echo OPEN ;;',
+        '  "pr view feat/joe/foreman --repo ember-workbench/jig"*) echo OPEN ;;',
         'esac',
       ].join('\n'),
       { mode: 0o755 },

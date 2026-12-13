@@ -2,7 +2,7 @@
 
 The Node server, the Rails engine, the FastAPI package and the clients use one protocol. The
 source is `@foreman-ts/protocol`. The full text, with each field, route and error code, is
-[docs/protocol.md](https://github.com/joegaudet/foreman/blob/main/docs/protocol.md).
+[docs/protocol.md](https://github.com/ember-workbench/foreman/blob/main/docs/protocol.md).
 
 ## Two channels
 

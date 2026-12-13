@@ -1,8 +1,8 @@
 # Brief of the cloud coordinator
 
 A recurring cloud task runs this brief. Each fire is one coordinator session. The session works
-in `joegaudet/foreman`. The site repo `joegaudet/joegaudet.github.io` and the Jig repo
-`joegaudet/jig` are also checked out, for wave 6 only.
+in `ember-workbench/foreman`. The site repo `joegaudet/joegaudet.github.io` and the Jig repo
+`ember-workbench/jig` are also checked out, for wave 6 only.
 
 ## 1. Read first
 
@@ -49,7 +49,7 @@ Later waves update its body with a table of the waves and their gate counts.
 
 ## 4. Wave 6: the other repos
 
-Wave 6 also works in `joegaudet/joegaudet.github.io` (base branch `master`) and `joegaudet/jig`
+Wave 6 also works in `joegaudet/joegaudet.github.io` (base branch `master`) and `ember-workbench/jig`
 (base branch `main`). In each one, make branch `feat/joe/foreman` and one draft PR. Do the
 items of "Brand" and "Deliverables outside the repo" in the plan. Run the gates of each repo:
 in the site repo, `cd _tests && npx playwright test && node check-links.mjs`, and

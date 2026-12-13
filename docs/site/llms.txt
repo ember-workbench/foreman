@@ -31,7 +31,7 @@ Live demo: https://joegaudet.com/foreman/guide/demo
 Providers: https://joegaudet.com/foreman/guide/providers/anthropic.md (also openai, ollama, webllm)
 Agents: https://joegaudet.com/foreman/guide/agents/ag-ui.md (also a2a, mcp, agent-sdks, cli-agents)
 Copy the source: https://joegaudet.com/foreman/guide/getting-started/copy.md
-Source: https://github.com/joegaudet/foreman
+Source: https://github.com/ember-workbench/foreman
 
 ## Rules for writing code with Foreman
 
