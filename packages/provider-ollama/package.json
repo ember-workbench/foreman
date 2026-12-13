@@ -6,11 +6,11 @@
   "author": "Joe Gaudet <joe@joegaudet.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/joegaudet/foreman.git",
+    "url": "git+https://github.com/ember-workbench/foreman.git",
     "directory": "packages/provider-ollama"
   },
   "homepage": "https://joegaudet.com/foreman/",
-  "bugs": "https://github.com/joegaudet/foreman/issues",
+  "bugs": "https://github.com/ember-workbench/foreman/issues",
   "keywords": [
     "ember",
     "agents",
