@@ -24,7 +24,7 @@ import type {
   ResourceType,
 } from '@foreman-ts/protocol'
 import { ResourceError, checkWrite, isRegistryKind } from '@foreman-ts/registry'
-import type { RelationshipFilter, Resources } from '@foreman-ts/registry'
+import type { RecordOf, RelationshipFilter, Resources } from '@foreman-ts/registry'
 import { bearerToken } from './auth'
 import type { Action, Authenticate, Authorize, Principal } from './auth'
 import { SpanKind, SpanStatusCode } from '@opentelemetry/api'
@@ -183,6 +183,18 @@ function serverMade(type: ResourceType): never {
 
 function handlersFor(type: ResourceType, options: HttpOptions): TypeHandlers {
   const { resources, runtime } = options
+  /**
+   * Sends a turn or a message that a route made or changed to the feed of its session, when
+   * the principal can read the session.
+   */
+  const publish = async (
+    record: RecordOf<'turn'> | RecordOf<'message'>,
+    sessionId: string,
+    principal: Principal,
+  ): Promise<void> => {
+    if (!(await options.authorize(principal, 'read', { type: 'session', id: sessionId }))) return
+    runtime.publish(record, sessionId)
+  }
   const defaults: TypeHandlers = {
     create: body => resources.create(type, body),
     update: (id, body) => resources.update(type, id, body),
@@ -264,6 +276,7 @@ function handlersFor(type: ResourceType, options: HttpOptions): TypeHandlers {
             await runtime.checkBudget(sessionId)
           }
           const turn = await resources.create('turn', body)
+          await publish(turn, sessionId, principal)
           if (turn.attributes.author === 'agent') {
             const mode = turn.attributes.mode
             if (mode !== undefined && mode !== null) await runtime.changeMode(sessionId, mode)
@@ -273,7 +286,9 @@ function handlersFor(type: ResourceType, options: HttpOptions): TypeHandlers {
             })
             return resources.find('turn', turn.id)
           }
-          return resources.patch('turn', turn.id, { state: 'done' })
+          const done = await resources.patch('turn', turn.id, { state: 'done' })
+          await publish(done, sessionId, principal)
+          return done
         },
         update: () => {
           throw new ResourceError('invalid', 'A turn does not change.', '/data/attributes')
@@ -307,7 +322,11 @@ function handlersFor(type: ResourceType, options: HttpOptions): TypeHandlers {
               'A client adds only user messages.',
               '/data/attributes/role',
             )
-          return resources.create('message', body)
+          const message = await resources.create('message', body)
+          const sessionId = linkageOf(turn, 'session')
+          if (sessionId !== null && !Array.isArray(sessionId))
+            await publish(message, sessionId.id, principal)
+          return message
         },
         update: () => {
           throw new ResourceError(

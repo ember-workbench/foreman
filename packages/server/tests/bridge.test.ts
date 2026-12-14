@@ -262,3 +262,104 @@ describe('the Dovetail bridge', () => {
     ])
   })
 })
+
+/** The type and id of each resource that the store feed of `messages` upserts, in order. */
+function upserts(messages: ServerMessage[]): { type: string; id: string }[] {
+  return messages.flatMap(message =>
+    message.type === 'feed'
+      ? message.ops.flatMap(op =>
+          op.op === 'upsert' && !Array.isArray(op.document.data) && op.document.data !== null
+            ? [{ type: op.document.data.type, id: op.document.data.id }]
+            : [],
+        )
+      : [],
+  )
+}
+
+/** The user turn, the user message and the agent turn of a browser client (the JSON:API). */
+async function userThenAgent(server: TestServer, session: string, agent: string) {
+  const userTurn = idOf(
+    await send(server, 'POST', '/foreman/turns', {
+      body: {
+        data: {
+          type: 'turn',
+          attributes: { author: 'user', authorId: 'alice' },
+          relationships: { session: { data: { type: 'session', id: session } } },
+        },
+      },
+    }),
+  )
+  const message = idOf(
+    await send(server, 'POST', '/foreman/messages', {
+      body: {
+        data: {
+          type: 'message',
+          attributes: { role: 'user', parts: [{ type: 'text', text: 'Hi' }] },
+          relationships: { turn: { data: { type: 'turn', id: userTurn } } },
+        },
+      },
+    }),
+  )
+  const agentTurnId = idOf(
+    await send(server, 'POST', '/foreman/turns', {
+      body: {
+        data: {
+          type: 'turn',
+          attributes: { author: 'agent', authorId: agent },
+          relationships: {
+            session: { data: { type: 'session', id: session } },
+            parent: { data: { type: 'turn', id: userTurn } },
+          },
+        },
+      },
+    }),
+  )
+  await server.runtime.settled(agentTurnId)
+  return { userTurn, message, agentTurn: agentTurnId }
+}
+
+describe('the resources that the JSON:API creates', () => {
+  async function setUp(server: TestServer) {
+    const session = idOf(
+      await send(server, 'POST', '/foreman/sessions', {
+        body: { data: { type: 'session', attributes: { mode: 'strict' } } },
+      }),
+    )
+    const agent = idOf(
+      await send(server, 'POST', '/foreman/agents', {
+        body: { data: { type: 'agent', attributes: { name: 'Helper', kind: 'loop' } } },
+      }),
+    )
+    const alice = await client(server, 'alice')
+    alice.transport.send({ type: 'join', id: 'j1', room: sessionRoom(session) })
+    expect(await alice.answer('j1')).toMatchObject({ type: 'ack' })
+    return { session, agent, alice }
+  }
+
+  it('go to the feed of the session: the user turn and the user message come before the agent turn', async () => {
+    const server = testServer({ runTurn: async run => run.text('Hello') })
+    const { session, agent, alice } = await setUp(server)
+    const ids = await userThenAgent(server, session, agent)
+    await until(() => upserts(alice.messages).some(item => item.id === ids.agentTurn))
+    const seen = upserts(alice.messages)
+    const at = (type: string, id: string) =>
+      seen.findIndex(item => item.type === type && item.id === id)
+    expect(at('turn', ids.userTurn)).toBeGreaterThanOrEqual(0)
+    expect(at('message', ids.message)).toBeGreaterThan(at('turn', ids.userTurn))
+    expect(at('turn', ids.agentTurn)).toBeGreaterThan(at('message', ids.message))
+  })
+
+  it('do not go to the feed of a session that the principal cannot read', async () => {
+    const server = testServer({
+      runTurn: async run => run.text('Hello'),
+      authorize: (_principal, action, resource) =>
+        !(action === 'read' && resource.type === 'session'),
+    })
+    const { session, agent, alice } = await setUp(server)
+    const ids = await userThenAgent(server, session, agent)
+    await until(() => upserts(alice.messages).some(item => item.id === ids.agentTurn))
+    const seen = upserts(alice.messages).map(item => item.id)
+    expect(seen).not.toContain(ids.userTurn)
+    expect(seen).not.toContain(ids.message)
+  })
+})

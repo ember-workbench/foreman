@@ -415,3 +415,64 @@ describe('ForemanFeed.connection', () => {
     })
   })
 })
+
+/**
+ * A fetch like the JSON:API of the server: it gives back the resource of each POST with an id
+ * and its relationships. A user turn is `done`, and an agent turn is `pending`.
+ */
+function echoFetch() {
+  let n = 0
+  return async (_url: string, init: RequestInit = {}) => {
+    const body = typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : null
+    const data = (body as { data: Record<string, unknown> }).data
+    n += 1
+    const type = String(data['type'])
+    const attributes = { ...(data['attributes'] as Record<string, unknown>) }
+    if (type === 'turn') attributes['state'] = attributes['author'] === 'user' ? 'done' : 'pending'
+    const resource = { ...data, id: `${type}-${n}`, attributes }
+    return new Response(JSON.stringify({ data: resource }), { status: 201 })
+  }
+}
+
+describe('ForemanConnection and the documents of a create', () => {
+  it('gives the document of each create to the sink of the session, with no wait for the feed', async () => {
+    const feed = new ForemanFeed()
+    const a = recorder()
+    const b = recorder()
+    const connection = feed.connection({
+      session: 's1',
+      user: 'ana',
+      client: fakeClient(),
+      fetch: echoFetch(),
+    })
+    const stop = connection.connect(a.sink)
+    feed.attach('s2', b.sink)
+    await connection.send({
+      type: 'message',
+      text: 'Hello',
+      parent: null,
+      agents: ['planner'],
+      attachments: [],
+    })
+    expect(a.got.resources.map(r => (r as { type: string; id: string }).id)).toEqual([
+      'turn-1',
+      'message-2',
+      'turn-3',
+    ])
+    expect(b.got.resources).toEqual([])
+    stop()
+  })
+
+  it('gives nothing to the sink when the server refuses the create', async () => {
+    const feed = new ForemanFeed()
+    const a = recorder()
+    const { fetch } = fakeFetch(422)
+    const connection = feed.connection({ session: 's1', user: 'ana', client: fakeClient(), fetch })
+    const stop = connection.connect(a.sink)
+    await expect(
+      connection.send({ type: 'message', text: 'Hi', parent: null, agents: [], attachments: [] }),
+    ).rejects.toThrow('No.')
+    expect(a.got.resources).toEqual([])
+    stop()
+  })
+})

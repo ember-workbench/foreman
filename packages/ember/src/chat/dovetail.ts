@@ -10,6 +10,8 @@
 //   SyncClient opens and closes the offline queue of the composer.
 // - The commands. A message is a user turn, its message and an agent turn (ADR 0027). An
 //   answer is a PATCH of the approval. A tool result is a Dovetail write of a `foreman-event`.
+//   The document of each successful create also goes to the chat session, so the new turn
+//   shows with no wait for the feed.
 //
 // This file uses only the shape of the SyncClient, so the package needs no dependency on
 // @dovetail-ts/core.
@@ -122,6 +124,14 @@ export class ForemanFeed {
     }
     sinks.add(sink)
     return () => sinks.delete(sink)
+  }
+
+  /**
+   * Gives the resources of a JSON:API document (the answer of a create) to the sinks of their
+   * session, as the feed does. A resource that also comes on the feed changes the same turn.
+   */
+  deliver(document: FeedDocument): void {
+    this.#route({ op: 'upsert', document })
   }
 
   /** The chat connection of one session. */
@@ -318,6 +328,8 @@ class ForemanConnection implements ChatConnection {
     const data = isObject(document) ? document['data'] : undefined
     const id = isObject(data) ? data['id'] : undefined
     if (typeof id !== 'string') throw new Error(`The server gave no id for the new ${type}.`)
+    // A second defense: the turn shows with no wait for the feed of the server.
+    if (isObject(document)) this.#feed.deliver(document)
     return id
   }
 

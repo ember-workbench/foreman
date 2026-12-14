@@ -1387,6 +1387,14 @@ export class SessionRuntime {
     this.#options.bridge.emit(sessionId, { type: 'machine', ...target, args })
   }
 
+  /**
+   * Sends a record that the HTTP API made or changed to the room of its session, on the same
+   * path as the records of the runtime. A browser client then sees the user turns and messages.
+   */
+  publish(record: AnyRecord, sessionId: string): void {
+    this.#publish(record, sessionId)
+  }
+
   /** Sends a changed record of a session to the room of the session. */
   #publish(record: AnyRecord, sessionId: string): void {
     this.#options.bridge.publishRecord(sessionId, record)
