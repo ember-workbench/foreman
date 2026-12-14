@@ -184,7 +184,7 @@ files in `docs/wave7/` have the details of each scope.
   `--dry-run` only. They were not run. No `setup-dovetail.sh` or `ship-scribe.sh` was
   available as a model (ADR 0095). Foreman has no release workflow, so the workflow name
   `release.yml` for trusted publishing is a guess. Please check both scripts.
-- Wave 6: the maintainer must still add `joegaudet/foreman:~/dev/foreman` to `repos.txt` of the
+- Wave 6: the maintainer must still add `ember-workbench/foreman:~/dev/foreman` to `repos.txt` of the
   `release-workbench` skill, and copy `scripts/ship-foreman.sh` to `~/dev/ship-foreman.sh`.
 - Wave 6: the live demo was never run against a real provider. It has no multi-agent turns,
   history operations, gen-UI parts or approvals (it refuses them with a message). The docs

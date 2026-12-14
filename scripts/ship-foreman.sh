@@ -50,7 +50,7 @@ say "Release Foreman"
 run "cd $FOREMAN && bash ~/.claude/skills/oss-release/release.sh --merge feat/joe/foreman-v1"
 
 say "Merge the Workbench PRs"
-for repo in joegaudet/joegaudet.github.io joegaudet/jig; do
+for repo in joegaudet/joegaudet.github.io ember-workbench/jig; do
   # Merge only a PR that is open. The site PR (joegaudet.github.io#31) merged before the first
   # release, and `gh pr ready` stops the script on a merged PR.
   state=OPEN
