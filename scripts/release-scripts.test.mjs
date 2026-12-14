@@ -183,10 +183,10 @@ test('a real run of the ship script merges only the Workbench PRs that are still
       calls,
       /pr (ready|merge) feat\/joe\/foreman --repo joegaudet\/joegaudet\.github\.io/,
     )
-    assert.match(calls, /pr ready feat\/joe\/foreman --repo joegaudet\/jig/)
+    assert.match(calls, /pr ready feat\/joe\/foreman --repo ember-workbench\/jig/)
     assert.match(
       calls,
-      /pr merge feat\/joe\/foreman --repo joegaudet\/jig --squash --delete-branch/,
+      /pr merge feat\/joe\/foreman --repo ember-workbench\/jig --squash --delete-branch/,
     )
     assert.match(output, /stub release-workbench\/release-workbench\.sh --no-release/)
   } finally {
