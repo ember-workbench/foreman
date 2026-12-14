@@ -12,8 +12,8 @@ A foreman directs the crew at the bench. The crew here is the agents.
 Foreman is released. The first release is 0.1.0. The `@foreman-ts/*` packages are on npm, the
 gems `foreman-harness` and `foreman-rails` are on RubyGems.org, and `foreman-fastapi` is on PyPI.
 [Installation](installation.md) gives the install commands. The
-[plan](https://github.com/joegaudet/foreman/blob/main/docs/plan.md) has each decision, and
-[the progress file](https://github.com/joegaudet/foreman/blob/main/docs/progress.md) lists
+[plan](https://github.com/ember-workbench/foreman/blob/main/docs/plan.md) has each decision, and
+[the progress file](https://github.com/ember-workbench/foreman/blob/main/docs/progress.md) lists
 what is not done. Each page of this guide tells you when a part is not done.
 
 ## The parts

@@ -122,6 +122,6 @@ const stdio = new StdioAgent({
 - The limits of your plan apply. A long agent loop can use all of the usage of a period.
 - `ClaudeAgent` gives a cost for each turn. The SDK calculates it from the tokens. Anthropic
   does not charge it to a Pro or Max login.
-- The demo [`examples/local-claude`](https://github.com/joegaudet/foreman/tree/main/examples/local-claude)
+- The demo [`examples/local-claude`](https://github.com/ember-workbench/foreman/tree/main/examples/local-claude)
   has these files. In the repo, run `pnpm server` and `FOREMAN_TOKEN=dev pnpm chat` in that
   folder.

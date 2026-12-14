@@ -1,7 +1,7 @@
 {
   "tool": "foreman",
   "name": "Foreman",
-  "repo": "https://github.com/joegaudet/foreman",
+  "repo": "https://github.com/ember-workbench/foreman",
   "branch": "main",
   "accent": [
     "#1e40af",

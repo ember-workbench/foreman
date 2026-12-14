@@ -15,7 +15,7 @@ Switchyard machines hold the state. Dovetail carries the realtime traffic.
 
 Foreman is released. The first release is 0.1.0. The `@foreman-ts/*` packages are on npm. The
 gems `foreman-harness` and `foreman-rails` are on RubyGems.org, and `foreman-fastapi` is on
-PyPI. [The releases](https://github.com/joegaudet/foreman/releases) list each version. The plan is
+PyPI. [The releases](https://github.com/ember-workbench/foreman/releases) list each version. The plan is
 in [docs/plan.md](docs/plan.md), the decisions are in [docs/adr/](docs/adr/), and
 [docs/progress.md](docs/progress.md) lists what is not done. Some examples: the HTTP API has no
 stop route, liveries are JSON only, and the Rails and FastAPI servers have no agent loop.
