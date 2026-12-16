@@ -6,7 +6,7 @@ in `joegaudet/foreman`. The site repo `joegaudet/joegaudet.github.io` and the Ji
 
 ## 1. Read first
 
-`CLAUDE.md`, `docs/agents.md`, `docs/plan.md` (all of it, also "Changes to the plan"),
+`AGENTS.md`, `docs/agents.md`, `docs/plan.md` (all of it, also "Changes to the plan"),
 `docs/progress.md`, `docs/gate.md`, `docs/protocol.md` and `docs/adr/`. Read them on branch
 `feat/joe/foreman-v1`.
 

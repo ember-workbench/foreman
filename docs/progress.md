@@ -37,8 +37,8 @@ files in `docs/wave7/` have the details of each scope.
 ### Before wave 7
 
 - Wave 1: run `node scripts/vendor-link.mjs` before `pnpm install` on each machine. CI does
-  this. The agent asked to add this step to the gate section of `CLAUDE.md`. The coordinator
-  did not change `CLAUDE.md`. Please agree or refuse.
+  this. The agent asked to add this step to the gate section of `AGENTS.md`. The coordinator
+  did not change `AGENTS.md`. Please agree or refuse.
 - Wave 1: the cloud machine had Node 22 and no Volta. The coordinator installed Node 24.11.1
   and pnpm 10.28.0 in `/opt/node24` for the run.
 - Wave 1: names in the plan changed (ADR 0012): Jig is `@jig-ts/*` 0.2.0 (npm `jig` is a
