@@ -129,22 +129,26 @@ export const MAX_NAME_LENGTH = 256
 const isName = (value: unknown) =>
   typeof value === 'string' && value.length > 0 && value.length <= MAX_NAME_LENGTH
 
+const isNames = (value: unknown) => Array.isArray(value) && value.length > 0 && value.every(isName)
+
+/** The check and the problem of each argument type that is not a list of choices. */
+const ARGUMENT_CHECKS: Record<
+  Exclude<ArgumentType, { oneOf: readonly string[] }>,
+  { valid: (value: unknown) => boolean; problem: string }
+> = {
+  name: { valid: isName, problem: 'must be a name' },
+  'name?': { valid: isName, problem: 'must be a name' },
+  names: { valid: isNames, problem: 'must be a list of one or more names' },
+  text: { valid: value => typeof value === 'string', problem: 'must be a string' },
+}
+
 function checkArgument(type: ArgumentType, value: unknown, path: string): string | null {
   if (typeof type === 'object')
     return typeof value === 'string' && type.oneOf.includes(value)
       ? null
       : `${path} must be one of ${type.oneOf.join(', ')}`
-  switch (type) {
-    case 'name':
-    case 'name?':
-      return isName(value) ? null : `${path} must be a name`
-    case 'names':
-      return Array.isArray(value) && value.length > 0 && value.every(isName)
-        ? null
-        : `${path} must be a list of one or more names`
-    case 'text':
-      return typeof value === 'string' ? null : `${path} must be a string`
-  }
+  const check = ARGUMENT_CHECKS[type]
+  return check.valid(value) ? null : `${path} ${check.problem}`
 }
 
 /**
