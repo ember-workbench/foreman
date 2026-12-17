@@ -224,6 +224,48 @@ describe('LangGraphAgent', () => {
     const { result } = await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
     expect(result.messages[0].message.content).toEqual([{ type: 'text', text: 'Hello there.' }])
   })
+  describe('the messages of the stream', () => {
+    const sse = (...parts: { event: string; data: unknown }[]) =>
+      parts.map(part => `event: ${part.event}\ndata: ${JSON.stringify(part.data)}\n\n`).join('')
+    const message = (fields: object) => ({
+      event: 'messages',
+      data: [{ content: '', id: 'm1', type: 'AIMessageChunk', ...fields }, {}],
+    })
+    const run = async (body: string) => {
+      const recorded = new RecordedFetch([{ body, headers: SSE }])
+      const agent = new LangGraphAgent({
+        name: 'graph',
+        client: clientOf(recorded.fetch),
+        assistantId: 'agent',
+      })
+      return collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
+    }
+
+    it('fails the turn with a default message when the error has none', async () => {
+      const { result } = await run(sse({ event: 'error', data: { error: 'ValueError' } }))
+      expect(result.error).toBe('The LangGraph run failed.')
+    })
+
+    it('gives a tool call that came whole, and a failed tool result', async () => {
+      const { events } = await run(
+        sse(
+          message({ tool_calls: [{ id: 'c1', name: 'lookup', args: { q: 1 } }] }),
+          message({ type: 'tool', tool_call_id: 'c1', content: 'No.', status: 'error' }),
+          { event: 'messages', data: 'not a message' },
+          { event: 'messages', data: [null, {}] },
+        ),
+      )
+      expect(events.filter(e => e.type === 'tool-call')).toEqual([
+        expect.objectContaining({ toolCall: 'c1', name: 'lookup', arguments: { q: 1 } }),
+      ])
+      expect(events.filter(e => e.type === 'tool-result')).toEqual([
+        expect.objectContaining({
+          toolCall: 'c1',
+          outcome: expect.objectContaining({ ok: false, error: 'No.' }),
+        }),
+      ])
+    })
+  })
 })
 
 describe('toLangGraphMessages', () => {
