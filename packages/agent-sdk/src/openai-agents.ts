@@ -81,42 +81,47 @@ async function withTools(agent: SdkAgent, bridge: Bridge): Promise<SdkAgent> {
   return agent.clone({ tools: [...agent.tools, ...tools] })
 }
 
+/** The input items of one assistant message: its text, then its tool calls. */
+function assistantItems(message: ProviderMessage): AgentInputItem[] {
+  const text = textOf(message)
+  const items: AgentInputItem[] = []
+  if (text !== '')
+    items.push({ role: 'assistant', status: 'completed', content: [{ type: 'output_text', text }] })
+  for (const part of message.content)
+    if (part.type === 'tool-call')
+      items.push({
+        type: 'function_call',
+        callId: part.id,
+        name: part.name,
+        arguments: JSON.stringify(part.arguments),
+        status: 'completed',
+      })
+  return items
+}
+
+/** The input items of one user message: the tool results, then the text. */
+function userItems(message: ProviderMessage, names: Map<string, string>): AgentInputItem[] {
+  const text = textOf(message)
+  const items: AgentInputItem[] = []
+  for (const part of message.content)
+    if (part.type === 'tool-result')
+      items.push({
+        type: 'function_call_result',
+        callId: part.id,
+        name: names.get(part.id) ?? 'unknown',
+        status: part.isError ? 'incomplete' : 'completed',
+        output: part.result,
+      })
+  if (text !== '') items.push({ role: 'user', content: text })
+  return items
+}
+
 /** The Foreman history as input items of the OpenAI Agents SDK. */
 export function toAgentInputItems(history: readonly ProviderMessage[]): AgentInputItem[] {
   const names = toolNames(history)
-  const items: AgentInputItem[] = []
-  for (const message of history) {
-    const text = textOf(message)
-    if (message.role === 'assistant') {
-      if (text !== '')
-        items.push({
-          role: 'assistant',
-          status: 'completed',
-          content: [{ type: 'output_text', text }],
-        })
-      for (const part of message.content)
-        if (part.type === 'tool-call')
-          items.push({
-            type: 'function_call',
-            callId: part.id,
-            name: part.name,
-            arguments: JSON.stringify(part.arguments),
-            status: 'completed',
-          })
-      continue
-    }
-    for (const part of message.content)
-      if (part.type === 'tool-result')
-        items.push({
-          type: 'function_call_result',
-          callId: part.id,
-          name: names.get(part.id) ?? 'unknown',
-          status: part.isError ? 'incomplete' : 'completed',
-          output: part.result,
-        })
-    if (text !== '') items.push({ role: 'user', content: text })
-  }
-  return items
+  return history.flatMap(message =>
+    message.role === 'assistant' ? assistantItems(message) : userItems(message, names),
+  )
 }
 
 async function defaultRunner(): Promise<OpenAIAgentsRunner> {
@@ -156,25 +161,40 @@ export class OpenAIAgentsAgent implements Agent {
 type RunEvent =
   Awaited<ReturnType<OpenAIAgentsRunner['run']>> extends AsyncIterable<infer E> ? E : never
 
-/** The events of one run event. A call of a Foreman tool runs in the bridge. */
-function* eventsOf(turn: AgentTurn, event: RunEvent): Generator<AgentEvent> {
-  if (event.type === 'raw_model_stream_event') {
-    const data = event.data
-    if (data.type === 'output_text_delta') yield* turn.text(data.delta)
-    if (data.type === 'response_done') {
-      const usage = data.response.usage
-      const details = Array.isArray(usage.inputTokensDetails)
-        ? usage.inputTokensDetails[0]
-        : usage.inputTokensDetails
-      yield* turn.usage({
-        inputTokens: usage.inputTokens,
-        outputTokens: usage.outputTokens,
-        cacheReadTokens: typeof details?.cached_tokens === 'number' ? details.cached_tokens : 0,
-      })
-    }
-    return
-  }
-  if (event.type !== 'run_item_stream_event') return
+type RawModelEvent = Extract<RunEvent, { type: 'raw_model_stream_event' }>['data']
+
+/** The usage event of the end of a model response. */
+function responseUsageEvents(
+  turn: AgentTurn,
+  usage: Extract<RawModelEvent, { type: 'response_done' }>['response']['usage'],
+): AgentEvent[] {
+  const details = Array.isArray(usage.inputTokensDetails)
+    ? usage.inputTokensDetails[0]
+    : usage.inputTokensDetails
+  return turn.usage({
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: typeof details?.cached_tokens === 'number' ? details.cached_tokens : 0,
+  })
+}
+
+/** The events of a raw model event: the text and the usage. */
+function* modelEvents(turn: AgentTurn, data: RawModelEvent): Generator<AgentEvent> {
+  if (data.type === 'output_text_delta') yield* turn.text(data.delta)
+  if (data.type === 'response_done') yield* responseUsageEvents(turn, data.response.usage)
+}
+
+/** The text of the output of a tool. */
+function outputText(output: unknown): ReturnType<typeof toJson> {
+  if (typeof output === 'string') return output
+  return isRecord(output) ? toJson(output) : resultText(output)
+}
+
+/** The events of a run item: a call that is not a Foreman tool, and the output of a call. */
+function* itemEvents(
+  turn: AgentTurn,
+  event: Extract<RunEvent, { type: 'run_item_stream_event' }>,
+): Generator<AgentEvent> {
   const item = event.item
   if (event.name === 'tool_called' && item.type === 'tool_call_item') {
     const raw = item.rawItem
@@ -183,17 +203,13 @@ function* eventsOf(turn: AgentTurn, event: RunEvent): Generator<AgentEvent> {
   }
   if (event.name === 'tool_output' && item.type === 'tool_call_output_item') {
     const raw = item.rawItem
-    if (raw.type === 'function_call_result') {
-      const output = item.output
-      yield* turn.toolResult(raw.callId, {
-        ok: true,
-        value:
-          typeof output === 'string'
-            ? output
-            : isRecord(output)
-              ? toJson(output)
-              : resultText(output),
-      })
-    }
+    if (raw.type === 'function_call_result')
+      yield* turn.toolResult(raw.callId, { ok: true, value: outputText(item.output) })
   }
+}
+
+/** The events of one run event. A call of a Foreman tool runs in the bridge. */
+function* eventsOf(turn: AgentTurn, event: RunEvent): Generator<AgentEvent> {
+  if (event.type === 'raw_model_stream_event') yield* modelEvents(turn, event.data)
+  if (event.type === 'run_item_stream_event') yield* itemEvents(turn, event)
 }

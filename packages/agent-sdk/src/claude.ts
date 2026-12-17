@@ -96,6 +96,95 @@ function usageOf(usage: unknown) {
   }
 }
 
+/** The state that the handling of the messages of one turn shares. */
+interface MessageState {
+  turn: AgentTurn
+  pending: Map<string, string[]>
+  /** The ids of the messages that came as stream events. */
+  streamed: Set<string>
+  current: string | null
+}
+
+type MessageOf<T extends SDKMessage['type']> = Extract<SDKMessage, { type: T }>
+
+/** The text of a stream event. A message that streamed is not given again as a whole. */
+function* streamEvents(state: MessageState, message: MessageOf<'stream_event'>) {
+  const event = message.event
+  if (event.type === 'message_start') state.current = event.message.id
+  if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
+    if (state.current !== null) state.streamed.add(state.current)
+    yield* state.turn.text(event.delta.text)
+  }
+}
+
+/** The events of one block of an assistant message. */
+function* blockEvents(
+  state: MessageState,
+  block: MessageOf<'assistant'>['message']['content'][number],
+  streamed: boolean,
+): Generator<AgentEvent> {
+  if (block.type === 'text' && !streamed) yield* state.turn.text(block.text)
+  if (block.type !== 'tool_use') return
+  const local = block.name.startsWith(PREFIX) ? block.name.slice(PREFIX.length) : null
+  if (local !== null && state.turn.isLocalTool(local)) {
+    state.pending.set(local, [...(state.pending.get(local) ?? []), block.id])
+    return
+  }
+  yield* state.turn.toolCall(
+    block.id,
+    block.name,
+    isRecord(block.input) ? toJsonObject(block.input) : {},
+  )
+}
+
+function* assistantEvents(state: MessageState, message: MessageOf<'assistant'>) {
+  const streamed = state.streamed.has(message.message.id)
+  for (const block of message.message.content) yield* blockEvents(state, block, streamed)
+}
+
+function* userEvents(turn: AgentTurn, message: MessageOf<'user'>) {
+  const content = message.message.content
+  if (typeof content === 'string') return
+  for (const block of content) {
+    if (block.type !== 'tool_result') continue
+    const text = resultText(block.content)
+    yield* turn.toolResult(
+      block.tool_use_id,
+      block.is_error ? { ok: false, error: text } : { ok: true, value: text },
+    )
+  }
+}
+
+function* resultEvents(turn: AgentTurn, message: MessageOf<'result'>) {
+  const usage = usageOf(message.usage)
+  if (usage) yield* turn.usage(usage, message.total_cost_usd)
+  if (message.subtype !== 'success' || message.is_error) {
+    const errors = 'errors' in message ? message.errors : []
+    throw new Error(
+      errors.length > 0 ? errors.join(' ') : `The Claude agent stopped: ${message.subtype}.`,
+    )
+  }
+}
+
+/** The events of one SDK message. A subagent message is not part of the turn. */
+function* handleMessage(state: MessageState, message: SDKMessage): Generator<AgentEvent> {
+  if ('parent_tool_use_id' in message && message.parent_tool_use_id) return
+  switch (message.type) {
+    case 'stream_event':
+      yield* streamEvents(state, message)
+      break
+    case 'assistant':
+      yield* assistantEvents(state, message)
+      break
+    case 'user':
+      yield* userEvents(state.turn, message)
+      break
+    case 'result':
+      yield* resultEvents(state.turn, message)
+      break
+  }
+}
+
 /** A Foreman agent on the Claude Agent SDK. */
 export class ClaudeAgent implements Agent {
   readonly name: string
@@ -131,67 +220,8 @@ export class ClaudeAgent implements Agent {
         // Foreman decides each call with its own approval policy, so Claude does not ask.
         queryOptions.allowedTools = [...(config.options?.allowedTools ?? []), ...names]
       }
-      /** The ids of the messages that came as stream events. */
-      const streamed = new Set<string>()
-      let current: string | null = null
-      function* handle(message: SDKMessage): Generator<AgentEvent> {
-        if ('parent_tool_use_id' in message && message.parent_tool_use_id) return
-        switch (message.type) {
-          case 'stream_event': {
-            const event = message.event
-            if (event.type === 'message_start') current = event.message.id
-            if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-              if (current !== null) streamed.add(current)
-              yield* turn.text(event.delta.text)
-            }
-            break
-          }
-          case 'assistant': {
-            const id = message.message.id
-            for (const block of message.message.content) {
-              if (block.type === 'text' && !streamed.has(id)) yield* turn.text(block.text)
-              if (block.type !== 'tool_use') continue
-              const local = block.name.startsWith(PREFIX) ? block.name.slice(PREFIX.length) : null
-              if (local !== null && turn.isLocalTool(local)) {
-                pending.set(local, [...(pending.get(local) ?? []), block.id])
-                continue
-              }
-              yield* turn.toolCall(
-                block.id,
-                block.name,
-                isRecord(block.input) ? toJsonObject(block.input) : {},
-              )
-            }
-            break
-          }
-          case 'user': {
-            const content = message.message.content
-            if (typeof content === 'string') break
-            for (const block of content)
-              if (block.type === 'tool_result') {
-                const text = resultText(block.content)
-                yield* turn.toolResult(
-                  block.tool_use_id,
-                  block.is_error ? { ok: false, error: text } : { ok: true, value: text },
-                )
-              }
-            break
-          }
-          case 'result': {
-            const usage = usageOf(message.usage)
-            if (usage) yield* turn.usage(usage, message.total_cost_usd)
-            if (message.subtype !== 'success' || message.is_error) {
-              const errors = 'errors' in message ? message.errors : []
-              throw new Error(
-                errors.length > 0
-                  ? errors.join(' ')
-                  : `The Claude agent stopped: ${message.subtype}.`,
-              )
-            }
-            break
-          }
-        }
-      }
+      const state: MessageState = { turn, pending, streamed: new Set(), current: null }
+      const handle = (message: SDKMessage) => handleMessage(state, message)
       try {
         const messages = query({ prompt: promptOf(input.history), options: queryOptions })
         yield* bridge.merge(messages, handle)
