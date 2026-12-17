@@ -13,45 +13,47 @@ import type { AttributeSpec, Kind, RelationshipSpec } from './kinds'
 
 const collect = (value: string, previous: string[] | undefined) => [...(previous ?? []), value]
 
+/** What an option builder needs: the flag, the words about the attribute, and its spec. */
+interface OptionPlan {
+  flag: string
+  about: string
+  spec: AttributeSpec
+}
+
+const OPTION_BUILDERS: Record<AttributeSpec['value']['shape'], (plan: OptionPlan) => Option[]> = {
+  string: ({ flag, about, spec }) => {
+    const option = new Option(
+      `--${flag} <value>`,
+      `Set ${about}. "@<path>" reads the value from a file.`,
+    )
+    const choices = spec.value.shape === 'string' ? spec.value.choices : undefined
+    return [choices === undefined ? option : option.choices(choices)]
+  },
+  boolean: ({ flag, about }) => [
+    new Option(`--${flag}`, `Set ${about} to true.`),
+    new Option(`--no-${flag}`, `Set ${about} to false.`),
+  ],
+  strings: ({ flag, about }) => [
+    new Option(`--${flag} <value>`, `Add a value to ${about}. Use it again for more.`).argParser(
+      collect,
+    ),
+  ],
+  objects: ({ flag, about }) => [
+    new Option(
+      `--${flag} <json>`,
+      `Add a JSON value to ${about}. Use it again for more. "@<path>" reads a JSON or YAML file.`,
+    ).argParser(collect),
+  ],
+  json: ({ flag, about }) => [
+    new Option(`--${flag} <json>`, `Set ${about} as JSON. "@<path>" reads a JSON or YAML file.`),
+  ],
+}
+
 /** The options of `add` for one attribute. */
 function attributeOptions(kind: Kind, spec: AttributeSpec): Option[] {
   const flag = kebab(spec.name)
   const about = `the ${spec.name} of the ${kind.noun}`
-  switch (spec.value.shape) {
-    case 'string': {
-      const option = new Option(
-        `--${flag} <value>`,
-        `Set ${about}. "@<path>" reads the value from a file.`,
-      )
-      return [spec.value.choices === undefined ? option : option.choices(spec.value.choices)]
-    }
-    case 'boolean':
-      return [
-        new Option(`--${flag}`, `Set ${about} to true.`),
-        new Option(`--no-${flag}`, `Set ${about} to false.`),
-      ]
-    case 'strings':
-      return [
-        new Option(
-          `--${flag} <value>`,
-          `Add a value to ${about}. Use it again for more.`,
-        ).argParser(collect),
-      ]
-    case 'objects':
-      return [
-        new Option(
-          `--${flag} <json>`,
-          `Add a JSON value to ${about}. Use it again for more. "@<path>" reads a JSON or YAML file.`,
-        ).argParser(collect),
-      ]
-    case 'json':
-      return [
-        new Option(
-          `--${flag} <json>`,
-          `Set ${about} as JSON. "@<path>" reads a JSON or YAML file.`,
-        ),
-      ]
-  }
+  return OPTION_BUILDERS[spec.value.shape]({ flag, about, spec })
 }
 
 /** A JSON value of a flag: JSON text, or `@<path>` of a JSON or YAML file. */

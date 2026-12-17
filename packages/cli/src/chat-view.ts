@@ -54,10 +54,9 @@ const relatedId = (record: ApiRecord, name: string): string | undefined => {
 /** Replaces the line that `match` finds, or adds the line at `at` (default: the end). */
 function upsert(
   lines: ChatLine[],
-  line: ChatLine,
-  match: (line: ChatLine) => boolean,
-  at = lines.length,
+  change: { line: ChatLine; match: (line: ChatLine) => boolean; at?: number },
 ): ChatLine[] {
+  const { line, match, at = lines.length } = change
   const index = lines.findIndex(match)
   if (index >= 0) return lines.map((item, i) => (i === index ? line : item))
   return [...lines.slice(0, at), line, ...lines.slice(at)]
@@ -129,7 +128,10 @@ function onToolCallRecord(state: ChatState, record: ApiRecord): ChatState {
   }
   return {
     ...state,
-    lines: upsert(state.lines, line, item => item.kind === 'tool' && item.id === record.id),
+    lines: upsert(state.lines, {
+      line,
+      match: item => item.kind === 'tool' && item.id === record.id,
+    }),
   }
 }
 
@@ -177,12 +179,11 @@ function onMessageRecord(state: ChatState, record: ApiRecord): ChatState {
   const line: ChatLine = { kind: 'thinking', id: record.id, text }
   return {
     ...state,
-    lines: upsert(
-      state.lines,
+    lines: upsert(state.lines, {
       line,
-      item => item.kind === 'thinking' && item.id === record.id,
-      answer >= 0 ? answer : state.lines.length,
-    ),
+      match: item => item.kind === 'thinking' && item.id === record.id,
+      at: answer >= 0 ? answer : state.lines.length,
+    }),
   }
 }
 

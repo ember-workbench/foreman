@@ -152,12 +152,15 @@ async function moduleOptionsOf(
   return devModuleOptions(await context.loadModule(path), path)
 }
 
+/** The address, the token and the server that `--file` applies a config to. */
+interface AppliedTarget {
+  url: string
+  token: string
+  server: ReturnType<typeof createForemanServer>
+}
+
 /** Applies the `--file` config to the server that just started. */
-async function applyAtStart(
-  context: Context,
-  file: string,
-  target: { url: string; token: string; server: ReturnType<typeof createForemanServer> },
-): Promise<void> {
+async function applyAtStart(context: Context, file: string, target: AppliedTarget): Promise<void> {
   const path = context.path(file)
   const config = await loadConfig(context, path)
   const api = new ForemanApi({
@@ -168,6 +171,19 @@ async function applyAtStart(
   const changes = await applyConfig(api, config, dirname(path))
   const created = changes.filter(change => change.action === 'created').length
   context.out(`Applied ${file}: ${created} created.\n`)
+}
+
+/** Tells the address of the server, applies the `--file` config and waits for Ctrl+C. */
+async function runUntilStopped(
+  context: Context,
+  file: string | undefined,
+  target: AppliedTarget,
+): Promise<void> {
+  context.out(
+    `Foreman dev server at ${target.url}. Token: ${target.token}. Press Ctrl+C to stop.\n`,
+  )
+  if (file !== undefined) await applyAtStart(context, file, target)
+  await context.stopped()
 }
 
 /** Adds `dev` to the program. */
@@ -201,12 +217,7 @@ export function devCommand(context: Context, program: Command): void {
         ...(options.host === undefined ? {} : { hostname: options.host }),
       })
       try {
-        context.out(
-          `Foreman dev server at ${listening.url}. Token: ${token}. Press Ctrl+C to stop.\n`,
-        )
-        if (options.file !== undefined)
-          await applyAtStart(context, options.file, { url: listening.url, token, server })
-        await context.stopped()
+        await runUntilStopped(context, options.file, { url: listening.url, token, server })
       } finally {
         await listening.close()
       }

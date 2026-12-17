@@ -147,10 +147,9 @@ async function expandedEntries(config: ForemanConfig, base: string): Promise<Map
 /** Creates, updates or leaves one resource, and tells what it did. */
 async function applyEntry(
   api: ForemanApi,
-  kind: Kind,
-  entry: Entry,
-  existing: ApiRecord[],
+  item: { kind: Kind; entry: Entry; existing: ApiRecord[] },
 ): Promise<ApplyChange> {
+  const { kind, entry, existing } = item
   const write = await writeOf(api, kind, entry)
   const record = existing.find(item => item.attributes['name'] === write.name)
   const relationships =
@@ -182,7 +181,7 @@ export async function applyConfig(
     if (list.length === 0) continue
     const existing = await api.list(kind.type)
     for (const entry of list) {
-      const change = await applyEntry(api, kind, entry, existing)
+      const change = await applyEntry(api, { kind, entry, existing })
       changes.push(change)
       onChange(change)
     }
