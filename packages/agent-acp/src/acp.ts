@@ -187,81 +187,8 @@ export class AcpAgent implements Agent {
       let ok = false
       try {
         // A new session gets the earlier messages as a transcript; an open one has them.
-        live.connection.agent
-          .request(methods.agent.session.prompt, {
-            sessionId: live.sessionId,
-            prompt: [
-              { type: 'text', text: open ? lastUserText(input.history) : promptOf(input.history) },
-            ],
-          })
-          .then(
-            response => queue.push({ kind: 'stop', response }),
-            (error: unknown) => queue.push({ kind: 'error', error }),
-          )
-        for (;;) {
-          const item = await queue.next()
-          if (item.kind === 'stop') {
-            if (item.response.stopReason === 'refusal')
-              throw new Error('The agent refused the prompt.')
-            ok = true
-            return
-          }
-          if (item.kind === 'error') throw new Error(errorText(item.error))
-          if (item.kind === 'permission') {
-            const call = item.request.toolCall
-            const name = call.name ?? call.title ?? 'tool'
-            if (!turn.hasCall(call.toolCallId))
-              yield* turn.toolCall(call.toolCallId, name, toJsonObject(call.rawInput), {
-                defer: true,
-              })
-            const approved = yield* turn.approveCall(call.toolCallId)
-            const kinds = approved
-              ? ['allow_once', 'allow_always']
-              : ['reject_once', 'reject_always']
-            const option = item.request.options.find(o => kinds.includes(o.kind))
-            item.answer({
-              outcome: option
-                ? { outcome: 'selected', optionId: option.optionId }
-                : { outcome: 'cancelled' },
-            })
-            continue
-          }
-          const update = item.update
-          switch (update.sessionUpdate) {
-            case 'agent_message_chunk':
-              if (update.content.type === 'text') yield* turn.text(update.content.text)
-              break
-            case 'tool_call': {
-              yield* turn.toolCall(
-                update.toolCallId,
-                update.name ?? update.title,
-                toJsonObject(update.rawInput),
-                { defer: true },
-              )
-              if (update.status === 'in_progress') yield* turn.startCall(update.toolCallId)
-              if (update.status === 'completed' || update.status === 'failed')
-                yield* resultOf(
-                  turn,
-                  update.toolCallId,
-                  update.status,
-                  update.content,
-                  update.rawOutput,
-                )
-              break
-            }
-            case 'tool_call_update':
-              if (update.status === 'in_progress') yield* turn.startCall(update.toolCallId)
-              if (update.status === 'completed' || update.status === 'failed')
-                yield* resultOf(
-                  turn,
-                  update.toolCallId,
-                  update.status,
-                  update.content,
-                  update.rawOutput,
-                )
-              break
-          }
-        }
+        sendPrompt(live, queue, open ? lastUserText(input.history) : promptOf(input.history))
+        ok = yield* readItems(turn, queue)
       } finally {
         turn.signal.removeEventListener('abort', stop)
         live.state.queue = null
@@ -275,24 +202,115 @@ export class AcpAgent implements Agent {
   }
 }
 
+/** Sends the prompt. The answer, or the error, goes into the queue of the turn. */
+function sendPrompt(live: Live, queue: AsyncQueue<Item>, text: string): void {
+  live.connection.agent
+    .request(methods.agent.session.prompt, {
+      sessionId: live.sessionId,
+      prompt: [{ type: 'text', text }],
+    })
+    .then(
+      response => queue.push({ kind: 'stop', response }),
+      (error: unknown) => queue.push({ kind: 'error', error }),
+    )
+}
+
+/** Reads the items of the queue until the agent stops. It gives true when the turn is done. */
+async function* readItems(
+  turn: AgentTurn,
+  queue: AsyncQueue<Item>,
+): AsyncGenerator<AgentEvent, true> {
+  for (;;) {
+    const item = await queue.next()
+    if (item.kind === 'stop') {
+      if (item.response.stopReason === 'refusal') throw new Error('The agent refused the prompt.')
+      return true
+    }
+    if (item.kind === 'error') throw new Error(errorText(item.error))
+    if (item.kind === 'permission') yield* answerPermission(turn, item.request, item.answer)
+    else yield* applyUpdate(turn, item.update)
+  }
+}
+
+/** The option of a permission request that matches the answer of the person. */
+function permissionOutcome(
+  request: RequestPermissionRequest,
+  approved: boolean,
+): RequestPermissionResponse {
+  const kinds = approved ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always']
+  const option = request.options.find(o => kinds.includes(o.kind))
+  return {
+    outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' },
+  }
+}
+
+/** Asks the run for a permission request of the agent, then answers the agent. */
+async function* answerPermission(
+  turn: AgentTurn,
+  request: RequestPermissionRequest,
+  answer: (response: RequestPermissionResponse) => void,
+): AsyncGenerator<AgentEvent, void> {
+  const call = request.toolCall
+  const name = call.name ?? call.title ?? 'tool'
+  if (!turn.hasCall(call.toolCallId))
+    yield* turn.toolCall(call.toolCallId, name, toJsonObject(call.rawInput), { defer: true })
+  const approved = yield* turn.approveCall(call.toolCallId)
+  answer(permissionOutcome(request, approved))
+}
+
+/** Gives a session update of the agent to the turn. */
+function* applyUpdate(
+  turn: AgentTurn,
+  update: SessionUpdate,
+): Generator<AgentEvent, void, undefined> {
+  if (update.sessionUpdate === 'agent_message_chunk') {
+    if (update.content.type === 'text') yield* turn.text(update.content.text)
+  } else if (update.sessionUpdate === 'tool_call') {
+    yield* turn.toolCall(
+      update.toolCallId,
+      update.name ?? update.title,
+      toJsonObject(update.rawInput),
+      {
+        defer: true,
+      },
+    )
+    yield* applyStatus(turn, update)
+  } else if (update.sessionUpdate === 'tool_call_update') {
+    yield* applyStatus(turn, update)
+  }
+}
+
+/** Starts a tool call that runs, or gives the result of a tool call that ended. */
+function* applyStatus(
+  turn: AgentTurn,
+  update: Extract<SessionUpdate, { sessionUpdate: 'tool_call' | 'tool_call_update' }>,
+): Generator<AgentEvent, void, undefined> {
+  if (update.status === 'in_progress') yield* turn.startCall(update.toolCallId)
+  if (update.status === 'completed' || update.status === 'failed')
+    yield* resultOf(turn, { ...update, status: update.status })
+}
+
 /** The result of a tool call that the agent ran. */
 function resultOf(
   turn: AgentTurn,
-  id: string,
-  status: 'completed' | 'failed',
-  content: readonly ToolCallContent[] | null | undefined,
-  rawOutput: unknown,
+  call: {
+    toolCallId: string
+    status: 'completed' | 'failed'
+    content?: readonly ToolCallContent[] | null
+    rawOutput?: unknown
+  },
 ): AgentEvent[] {
+  const { rawOutput } = call
   const text =
-    contentText(content) ||
+    contentText(call.content) ||
     (typeof rawOutput === 'string'
       ? rawOutput
       : rawOutput === undefined
         ? ''
         : JSON.stringify(rawOutput))
   return turn.toolResult(
-    id,
-    status === 'completed'
+    call.toolCallId,
+    call.status === 'completed'
       ? { ok: true, value: text }
       : { ok: false, error: text || 'The tool failed.' },
   )
