@@ -1,19 +1,87 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ChatSession } from '../../src/chat/session.ts'
 import type { ChatConnection, ChatSink } from '../../src/chat/connection.ts'
-import type { ChatNotice } from '../../src/chat/session.ts'
+import type { ParseError } from '@foreman-ts/protocol'
 
 // Ember is not in the Vitest run. The session needs two things of it. `tracked` here only keeps
 // the value of the field: the render tests in `test-app` check the tracking.
 vi.mock('@glimmer/tracking', () => ({ tracked: () => (value: unknown) => value }))
 vi.mock('@ember/destroyable', () => ({ registerDestructor: () => undefined }))
 
+// The session uses the Ember decorators, which the plain `tsc` run of the tests cannot check
+// (`tsconfig.tools.json`). So the test loads the session at run time, and it types the parts
+// that it uses here.
+interface TestNotice {
+  kind: string
+  title: string
+  turn?: string
+  toolCall?: string
+}
+interface TestMessage {
+  id: string
+  role: string
+  text: string
+}
+interface TestCall {
+  name: string
+  arguments: unknown
+  result: unknown
+  trimmed: boolean
+  outputHandle: string | null
+  startedAt: string | null
+  endedAt: string | null
+  state: string
+  reason: string | null
+}
+interface TestApproval {
+  kind: string
+  prompt: string
+  options: readonly string[]
+  toolCallId: string | null
+  state: string
+}
+interface TestTurn {
+  author: string
+  authorId: string
+  usage: unknown
+  costUsd: number | null
+  startedAt: string | null
+  endedAt: string | null
+  firstTokenAt: string | null
+  state: string
+  text: string
+  messages: readonly TestMessage[]
+  toolCalls: readonly TestCall[]
+}
+interface TestSession {
+  turns: readonly TestTurn[]
+  costUsd: number | null
+  usage: unknown
+  mode: string
+  state: string
+  members: readonly unknown[]
+  streamError: unknown
+  refused: readonly ParseError[]
+  sessionSkills: unknown
+  skills: readonly { enabled: boolean }[]
+  upsert(raw: unknown): void
+  receive(raw: unknown): void
+  toolCall(id: string): TestCall | undefined
+  approval(id: string): TestApproval | undefined
+  onNotice(listener: (notice: TestNotice) => void): () => void
+}
+type ChatNotice = TestNotice
+
+const sessionPath = '../../src/chat/session.ts'
+const { ChatSession } = (await import(/* @vite-ignore */ sessionPath)) as {
+  ChatSession: new (options: unknown) => TestSession
+}
+
 const connection: ChatConnection = {
   connect: (_sink: ChatSink) => () => undefined,
   send: () => Promise.resolve(),
 }
 
-function makeSession(): ChatSession {
+function makeSession(): TestSession {
   return new ChatSession({
     id: 's1',
     user: { id: 'u1', name: 'Ann' },
@@ -22,7 +90,7 @@ function makeSession(): ChatSession {
       { id: 'a', name: 'a', enabled: false },
       { id: 'b', name: 'b', enabled: true },
       { id: 'c', name: 'c', enabled: true, pinned: true },
-    ] as never,
+    ],
   })
 }
 
