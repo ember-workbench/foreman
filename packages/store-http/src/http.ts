@@ -72,6 +72,34 @@ function toAttributes(skill: Skill): Writable {
   }
 }
 
+async function requestHeaders(
+  options: HttpSkillStoreOptions,
+  hasBody: boolean,
+): Promise<Record<string, string>> {
+  const extra = typeof options.headers === 'function' ? await options.headers() : options.headers
+  const headers: Record<string, string> = {
+    ...extra,
+    accept: MEDIA_TYPE,
+    [VERSION_HEADER]: SUPPORTED_VERSIONS.join(', '),
+  }
+  if (hasBody) headers['content-type'] = MEDIA_TYPE
+  return headers
+}
+
+function parseAnswer(method: string, url: string, text: string): unknown {
+  try {
+    return text === '' ? null : JSON.parse(text)
+  } catch (error) {
+    throw new SkillStoreError(`${method} ${url} gave a body that is not JSON.`, { cause: error })
+  }
+}
+
+function failureMessage(method: string, url: string, status: number, answer: unknown): string {
+  const errors = (answer as { errors?: { title?: string; detail?: string }[] } | null)?.errors
+  const titles = (errors ?? []).map(item => item.detail ?? item.title).filter(Boolean)
+  return `${method} ${url} failed: ${status}${titles.length > 0 ? `: ${titles.join('; ')}` : ''}`
+}
+
 /** Makes a store on a JSON:API registry. */
 export function httpSkillStore(options: HttpSkillStoreOptions): HttpSkillStore {
   const doFetch: FetchLike = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
@@ -82,13 +110,7 @@ export function httpSkillStore(options: HttpSkillStoreOptions): HttpSkillStore {
     url: string,
     body?: unknown,
   ): Promise<{ answer: Answer | null; date: string | null }> {
-    const extra = typeof options.headers === 'function' ? await options.headers() : options.headers
-    const headers: Record<string, string> = {
-      ...extra,
-      accept: MEDIA_TYPE,
-      [VERSION_HEADER]: SUPPORTED_VERSIONS.join(', '),
-    }
-    if (body !== undefined) headers['content-type'] = MEDIA_TYPE
+    const headers = await requestHeaders(options, body !== undefined)
     let response: Response
     try {
       response = await doFetch(url, {
@@ -100,19 +122,9 @@ export function httpSkillStore(options: HttpSkillStoreOptions): HttpSkillStore {
       const message = error instanceof Error ? error.message : String(error)
       throw new SkillStoreError(`${method} ${url} failed: ${message}`, { cause: error })
     }
-    const text = await response.text()
-    let answer: unknown
-    try {
-      answer = text === '' ? null : JSON.parse(text)
-    } catch (error) {
-      throw new SkillStoreError(`${method} ${url} gave a body that is not JSON.`, { cause: error })
-    }
+    const answer = parseAnswer(method, url, await response.text())
     if (!response.ok) {
-      const errors = (answer as { errors?: { title?: string; detail?: string }[] } | null)?.errors
-      const titles = (errors ?? []).map(item => item.detail ?? item.title).filter(Boolean)
-      throw new SkillStoreError(
-        `${method} ${url} failed: ${response.status}${titles.length > 0 ? `: ${titles.join('; ')}` : ''}`,
-      )
+      throw new SkillStoreError(failureMessage(method, url, response.status, answer))
     }
     return { answer: answer as Answer | null, date: response.headers.get('date') }
   }
