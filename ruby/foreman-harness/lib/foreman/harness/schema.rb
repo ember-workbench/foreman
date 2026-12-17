@@ -39,6 +39,17 @@ module Foreman
         def initialize(keyword, pointer, message, instance = pointer) = super
       end
 
+      # The check of each JSON Schema type.
+      JSON_TYPES = {
+        "null" => ->(value) { value.nil? },
+        "boolean" => ->(value) { [true, false].include?(value) },
+        "string" => ->(value) { value.is_a?(String) },
+        "integer" => ->(value) { value.is_a?(Integer) || (value.is_a?(Float) && value.finite? && value == value.floor) },
+        "number" => ->(value) { value.is_a?(Numeric) },
+        "array" => ->(value) { value.is_a?(Array) },
+        "object" => ->(value) { value.is_a?(Hash) }
+      }.freeze
+
       module_function
 
       def document = @document ||= JSON.parse(File.read(FILE)).freeze
@@ -137,16 +148,8 @@ module Foreman
       end
 
       def json_type?(type, value)
-        case type
-        when "null" then value.nil?
-        when "boolean" then [true, false].include?(value)
-        when "string" then value.is_a?(String)
-        when "integer" then value.is_a?(Integer) || (value.is_a?(Float) && value.finite? && value == value.floor)
-        when "number" then value.is_a?(Numeric)
-        when "array" then value.is_a?(Array)
-        when "object" then value.is_a?(Hash)
-        else false
-        end
+        check = JSON_TYPES[type]
+        check ? check.call(value) : false
       end
 
       # JSON equality: true is not 1.
@@ -163,16 +166,8 @@ module Foreman
           problem = validate(schema(schema["$ref"].delete_prefix("#/components/schemas/")), value, pointer)
           return problem if problem
         end
-        if schema.key?("type")
-          types = Array(schema["type"])
-          return Problem.new("type", pointer, "must be #{types.join(',')}") unless types.any? { |type| json_type?(type, value) }
-        end
-        if schema.key?("const") && !same?(schema["const"], value)
-          return Problem.new("const", pointer, "must be equal to constant")
-        end
-        if schema.key?("enum") && schema["enum"].none? { |item| same?(item, value) }
-          return Problem.new("enum", pointer, "must be equal to one of the allowed values")
-        end
+        problem = general_problem(schema, value, pointer)
+        return problem if problem
 
         problem = case value
                   when String then string_problem(schema, value, pointer)
@@ -183,6 +178,29 @@ module Foreman
         problem || combination_problem(schema, value, pointer)
       end
 
+      # The first problem of the keywords type, const and enum, or nil.
+      def general_problem(schema, value, pointer)
+        type_problem(schema, value, pointer) || value_problem(schema, value, pointer)
+      end
+
+      def type_problem(schema, value, pointer)
+        return unless schema.key?("type")
+
+        types = Array(schema["type"])
+        return if types.any? { |type| json_type?(type, value) }
+
+        Problem.new("type", pointer, "must be #{types.join(',')}")
+      end
+
+      def value_problem(schema, value, pointer)
+        if schema.key?("const") && !same?(schema["const"], value)
+          return Problem.new("const", pointer, "must be equal to constant")
+        end
+        return unless schema.key?("enum") && schema["enum"].none? { |item| same?(item, value) }
+
+        Problem.new("enum", pointer, "must be equal to one of the allowed values")
+      end
+
       def string_problem(schema, value, pointer)
         if schema.key?("maxLength") && value.length > schema["maxLength"]
           return Problem.new("maxLength", pointer, "must NOT have more than #{schema['maxLength']} characters")
@@ -190,6 +208,11 @@ module Foreman
         if schema.key?("minLength") && value.length < schema["minLength"]
           return Problem.new("minLength", pointer, "must NOT have fewer than #{schema['minLength']} characters")
         end
+
+        pattern_problem(schema, value, pointer)
+      end
+
+      def pattern_problem(schema, value, pointer)
         if schema.key?("pattern") && !pattern(schema["pattern"]).match?(value)
           return Problem.new("pattern", pointer, "must match pattern \"#{schema['pattern']}\"")
         end

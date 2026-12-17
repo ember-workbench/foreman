@@ -58,19 +58,23 @@ module Foreman
                                               read_timeout: timeout) do |http|
             request = Net::HTTP::Post.new(uri, headers)
             request.body = body
-            text = +""
-            http.request(request) do |response|
-              response.read_body do |chunk|
-                text << chunk
-                break if text.bytesize > limit
-              end
-              return [response.code.to_i, text]
-            end
+            http.request(request) { |response| return [response.code.to_i, read_limited(response, limit)] }
           end
         rescue StandardError => e
           raise WebhookError, "The webhook call failed: #{e.message}"
         end
       end
+
+      # The body of a response, up to `limit` + 1 bytes.
+      def self.read_limited(response, limit)
+        text = +""
+        response.read_body do |chunk|
+          text << chunk
+          break if text.bytesize > limit
+        end
+        text
+      end
+      private_class_method :read_limited
 
       def self.sign(secret, timestamp, body)
         "t=#{timestamp},v1=#{OpenSSL::HMAC.hexdigest('SHA256', secret, "#{timestamp}.#{body}")}"

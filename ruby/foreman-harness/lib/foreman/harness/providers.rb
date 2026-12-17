@@ -71,16 +71,20 @@ module Foreman
 
           attributes = provider["attributes"]
           ref = attributes["credentialRef"]
-          key = ref && vault.resolve(ref)
-          case attributes["kind"]
-          when "anthropic" then AnthropicProvider.new(api_key: key, base_url: attributes["baseUrl"], transport: transport)
-          when "openai", "openai-compatible"
-            OpenAIProvider.new(api_key: key, base_url: attributes["baseUrl"], transport: transport)
-          when "ollama" then OpenAIProvider.new(api_key: key, base_url: attributes["baseUrl"] || OLLAMA_URL, transport: transport)
-          else raise ProviderError, "The server has no provider of the kind #{attributes['kind']}."
-          end
+          build_provider(attributes, ref && vault.resolve(ref), transport)
         end
       end
+
+      def self.build_provider(attributes, key, transport)
+        base_url = attributes["baseUrl"]
+        case attributes["kind"]
+        when "anthropic" then AnthropicProvider.new(api_key: key, base_url: base_url, transport: transport)
+        when "openai", "openai-compatible" then OpenAIProvider.new(api_key: key, base_url: base_url, transport: transport)
+        when "ollama" then OpenAIProvider.new(api_key: key, base_url: base_url || OLLAMA_URL, transport: transport)
+        else raise ProviderError, "The server has no provider of the kind #{attributes['kind']}."
+        end
+      end
+      private_class_method :build_provider
 
       def initialize(api_key:, base_url: nil, max_tokens: 4096, transport: HTTP)
         @api_key = api_key
@@ -247,15 +251,24 @@ module Foreman
 
           usage = chunk["usage"] if chunk["usage"]
           (chunk["choices"] || []).each do |choice|
-            delta = choice["delta"] || {}
-            if delta["content"].is_a?(String) && !delta["content"].empty?
-              text << delta["content"]
-              on_text&.call(delta["content"])
-            end
-            (delta["tool_calls"] || []).each { |call| add_call(calls, call) }
+            read_delta(choice["delta"] || {}, text, calls, &on_text)
             stop_reason = choice["finish_reason"] if choice["finish_reason"]
           end
         end
+        answer(text, calls, usage, stop_reason)
+      end
+
+      # Adds the text and the tool call deltas of one choice to `text` and `calls`.
+      def read_delta(delta, text, calls, &on_text)
+        if delta["content"].is_a?(String) && !delta["content"].empty?
+          text << delta["content"]
+          on_text&.call(delta["content"])
+        end
+        (delta["tool_calls"] || []).each { |call| add_call(calls, call) }
+      end
+
+      # The answer of the provider from the data that the stream gave.
+      def answer(text, calls, usage, stop_reason)
         parts = text.empty? ? [] : [{ "type" => "text", "text" => text }]
         calls.compact.each do |call|
           parts << { "type" => "tool-use", "id" => call["id"], "name" => call["name"],

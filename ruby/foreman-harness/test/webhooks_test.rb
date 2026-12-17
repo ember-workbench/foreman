@@ -136,4 +136,47 @@ class WebhooksTest < Minitest::Test
     hooks.dispatch({ "type" => "token.delta", "text" => "y" })
     assert_equal 1, @calls.length
   end
+
+  # Serves one raw HTTP answer on a local port, and gives the URL.
+  def serve_once(*pieces)
+    server = TCPServer.new("127.0.0.1", 0)
+    thread = Thread.new do
+      client = server.accept
+      loop { break if client.gets.to_s.strip.empty? }
+      pieces.each do |piece|
+        client.write(piece)
+        client.flush
+        sleep 0.1
+      end
+      client.close
+    end
+    yield "http://127.0.0.1:#{server.addr[1]}/hook"
+  ensure
+    thread&.join(5)
+    server&.close
+  end
+
+  def test_the_default_transport_gives_the_status_and_the_body
+    raw = "HTTP/1.1 202 Accepted\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789"
+    serve_once(raw) do |url|
+      assert_equal [202, "0123456789"], H::Webhooks.http.call(url, { "content-type" => "application/json" }, "{}")
+    end
+  end
+
+  def test_the_default_transport_stops_reading_after_the_limit
+    head = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n"
+    serve_once(head, "0123", "4567", "89") do |url|
+      status, text = H::Webhooks.http(limit: 4).call(url, {}, "{}")
+      assert_equal 200, status
+      assert_equal "01234567", text
+    end
+  end
+
+  def test_the_default_transport_raises_a_webhook_error_when_the_call_fails
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    server.close
+    error = assert_raises(H::WebhookError) { H::Webhooks.http(timeout: 1).call("http://127.0.0.1:#{port}/", {}, "{}") }
+    assert_match(/\AThe webhook call failed: /, error.message)
+  end
 end

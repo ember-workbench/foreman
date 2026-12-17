@@ -104,34 +104,50 @@ module Foreman
                          "This server supports the versions #{Protocol::SUPPORTED_VERSIONS.join(', ')}.", header)
         end
 
-        token = bearer(env["HTTP_AUTHORIZATION"])
-        principal = token && @authenticate.call(token)
-        unless principal
-          detail = token.nil? ? "The request has no bearer token." : "The server refuses the token."
-          return problem("unauthenticated", detail, nil, "www-authenticate" => "Bearer")
-        end
+        principal, refusal = authenticate_request(env)
+        return refusal if refusal
 
         segments = path.split("/", -1).drop(1)
         type = Resources.type_of_plural(segments[0].to_s)
-        write = !%w[GET HEAD].include?(method)
-        scope = write && type && Resources.registry_kind?(type) ? :registry_write : :request
-        decision = @limiter.check(principal, scope)
-        unless decision[:ok]
-          return problem("rate-limited", "Too many requests.", nil, "retry-after" => decision[:retry_after].to_s)
-        end
+        refusal = rate_limit_problem(method, principal, type) || media_type_problem(env, method, segments, type)
+        return refusal if refusal
 
-        # A stop has no body, and an upload has the media type of its file.
-        item_route = segments.length == 3 && ITEM_ROUTES.include?([type, segments[2]])
-        if %w[POST PATCH].include?(method) && !item_route && env["CONTENT_TYPE"].to_s.strip != Protocol::MEDIA_TYPE
-          return problem("unsupported-media-type", "The body must be #{Protocol::MEDIA_TYPE}.",
-                         { "header" => "Content-Type" })
-        end
-
-        status, headers, body = route(env, method, path, segments, type, principal)
+        status, headers, body = route(env, method, path, principal)
         [status, headers.merge("foreman-version" => version.to_s), body]
       end
 
-      def route(env, method, path, segments, type, principal)
+      # Gives [principal, nil], or [nil, the problem answer] when the token fails.
+      def authenticate_request(env)
+        token = bearer(env["HTTP_AUTHORIZATION"])
+        principal = token && @authenticate.call(token)
+        return [principal, nil] if principal
+
+        detail = token.nil? ? "The request has no bearer token." : "The server refuses the token."
+        [nil, problem("unauthenticated", detail, nil, "www-authenticate" => "Bearer")]
+      end
+
+      # The problem answer for a request that the rate limiter refuses, or nil.
+      def rate_limit_problem(method, principal, type)
+        write = !%w[GET HEAD].include?(method)
+        scope = write && type && Resources.registry_kind?(type) ? :registry_write : :request
+        decision = @limiter.check(principal, scope)
+        return if decision[:ok]
+
+        problem("rate-limited", "Too many requests.", nil, "retry-after" => decision[:retry_after].to_s)
+      end
+
+      # The problem answer for a body with a wrong media type, or nil.
+      def media_type_problem(env, method, segments, type)
+        # A stop has no body, and an upload has the media type of its file.
+        item_route = segments.length == 3 && ITEM_ROUTES.include?([type, segments[2]])
+        return unless %w[POST PATCH].include?(method) && !item_route && env["CONTENT_TYPE"].to_s.strip != Protocol::MEDIA_TYPE
+
+        problem("unsupported-media-type", "The body must be #{Protocol::MEDIA_TYPE}.", { "header" => "Content-Type" })
+      end
+
+      def route(env, method, path, principal)
+        segments = path.split("/", -1).drop(1)
+        type = Resources.type_of_plural(segments[0].to_s)
         return whoami(principal) if path == "/whoami" && method == "GET"
 
         id = segments.length >= 2 && !segments[1].empty? ? Rack::Utils.unescape_path(segments[1]) : nil
@@ -215,10 +231,15 @@ module Foreman
         end
 
         records, cursor = @resources.page(type, filter, after: query["page[after]"], limit: size&.to_i)
+        page_answer(type, records, cursor, filter.transform_keys { |name| "filter[#{name}]" }.merge("page[size]" => size))
+      end
+
+      # The answer of a list: the records, and the link to the next page when there is a cursor.
+      def page_answer(type, records, cursor, params)
         body = { "data" => records.map { |record| present(record) } }
         if cursor
-          params = filter.transform_keys { |name| "filter[#{name}]" }.merge("page[size]" => size, "page[after]" => cursor)
-          body["links"] = { "next" => "#{Resources.path(type)}?#{Rack::Utils.build_query(params)}" }
+          query = Rack::Utils.build_query(params.merge("page[after]" => cursor))
+          body["links"] = { "next" => "#{Resources.path(type)}?#{query}" }
         end
         answer(200, body)
       end
@@ -286,28 +307,47 @@ module Foreman
 
         attributes = attributes_of(body)
         session = @resources.get("session", session_id)
+        check_turn_allowed(session, session_id, attributes, principal)
+
+        turn = @resources.create("turn", body)
+        return finish_user_turn(turn) if turn["attributes"]["author"] == "user"
+
+        run_agent_turn(turn, session_id)
+      end
+
+      def check_turn_allowed(session, session_id, attributes, principal)
         if session && @runtime.busy?(session)
           raise ResourceError.new("session-busy", "An agent turn of the session #{session_id} runs.")
         end
-        if attributes["author"] == "user" && attributes["authorId"] != Principal.id(principal)
+
+        check_turn_author(attributes, principal)
+        check_turn_budget(session, session_id) if session && attributes["author"] == "agent"
+      end
+
+      def check_turn_budget(session, session_id)
+        budget = @runtime.budget_of(session)
+        return unless budget && Runtime.spent?(budget)
+
+        raise ResourceError.new("budget-exceeded", "The budget of the session #{session_id} is spent.")
+      end
+
+      def check_turn_author(attributes, principal)
+        author_id = attributes["authorId"]
+        if attributes["author"] == "user" && author_id != Principal.id(principal)
           raise ResourceError.new("invalid", "The authorId of a user turn is the id of the user.",
                                   "/data/attributes/authorId")
         end
-        if attributes["author"] == "agent" && attributes["authorId"].is_a?(String) &&
-           @resources.get("agent", attributes["authorId"]).nil?
-          raise ResourceError.new("invalid", "No agent has the id #{attributes['authorId']}.", "/data/attributes/authorId")
-        end
+        return unless attributes["author"] == "agent" && author_id.is_a?(String) && @resources.get("agent", author_id).nil?
 
-        budget = session && attributes["author"] == "agent" ? @runtime.budget_of(session) : nil
-        if budget && Runtime.spent?(budget)
-          raise ResourceError.new("budget-exceeded", "The budget of the session #{session_id} is spent.")
-        end
+        raise ResourceError.new("invalid", "No agent has the id #{author_id}.", "/data/attributes/authorId")
+      end
 
-        turn = @resources.create("turn", body)
-        if turn["attributes"]["author"] == "user"
-          now = @resources.now
-          return @resources.patch("turn", turn["id"], { "state" => "done", "startedAt" => now, "endedAt" => now })
-        end
+      def finish_user_turn(turn)
+        now = @resources.now
+        @resources.patch("turn", turn["id"], { "state" => "done", "startedAt" => now, "endedAt" => now })
+      end
+
+      def run_agent_turn(turn, session_id)
         return start_turn(turn, session_id) if @run_turn
         return @runtime.start(turn, session_id, agents_of(turn)) if @runtime.runs_agents?
 

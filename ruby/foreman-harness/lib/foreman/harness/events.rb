@@ -97,11 +97,12 @@ module Foreman
 
         case type
         when "name", "name?" then name?(value) ? nil : "#{path} must be a name"
-        when "names"
-          value.is_a?(Array) && !value.empty? && value.all? { |item| name?(item) } ? nil : "#{path} must be a list of one or more names"
+        when "names" then names?(value) ? nil : "#{path} must be a list of one or more names"
         else value.is_a?(String) ? nil : "#{path} must be a string"
         end
       end
+
+      def names?(value) = value.is_a?(Array) && !value.empty? && value.all? { |item| name?(item) }
 
       # The checks of one event, with the limits and the path of each field.
       class Checker
