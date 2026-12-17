@@ -430,6 +430,15 @@ describe('parseAnthropicStream', () => {
     ])
   })
 
+  it('ignores a delta event that has no delta', async () => {
+    const chunks = await collect(
+      parseAnthropicStream(
+        sse({ type: 'content_block_delta', index: 0 }, { type: 'message_stop' }),
+      ),
+    )
+    expect(chunks.map(chunk => chunk.type)).toEqual(['usage', 'finish'])
+  })
+
   it('ignores an empty text delta and sends the other kinds of delta', async () => {
     const delta = (value: Record<string, unknown>) => ({
       type: 'content_block_delta',
