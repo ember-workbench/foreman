@@ -110,17 +110,21 @@ const EMBER_MODULE = /^@(?:ember|glimmer)\//
 const CODE = /\.(?:[cm]?[jt]sx?|g[jt]s)$/
 const TEST = /(?:\.test|\.spec|-test)\.[^/]+$/
 
+/** The pattern of a character of a glob, and the new brace depth. A brace group is `(?:a|b)`. */
+function charToken(c, braces) {
+  if (c === '{') return { out: '(?:', braces: braces + 1 }
+  if (c === '}' && braces > 0) return { out: ')', braces: braces - 1 }
+  if (c === ',' && braces > 0) return { out: '|', braces }
+  return { out: c.replace(/[.+^$()|[\]{}\\]/g, '\\$&'), braces }
+}
+
 /** The pattern of the glob text at `i`, how many characters it has, and the new brace depth. */
 function globToken(glob, i, braces) {
-  const c = glob[i]
   if (glob.startsWith('**/', i)) return { out: '(?:.*/)?', length: 3, braces }
   if (glob.startsWith('**', i)) return { out: '.*', length: 2, braces }
-  if (c === '*') return { out: '[^/]*', length: 1, braces }
-  if (c === '?') return { out: '[^/]', length: 1, braces }
-  if (c === '{') return { out: '(?:', length: 1, braces: braces + 1 }
-  if (c === '}' && braces > 0) return { out: ')', length: 1, braces: braces - 1 }
-  if (c === ',' && braces > 0) return { out: '|', length: 1, braces }
-  return { out: c.replace(/[.+^$()|[\]{}\\]/g, '\\$&'), length: 1, braces }
+  if (glob[i] === '*') return { out: '[^/]*', length: 1, braces }
+  if (glob[i] === '?') return { out: '[^/]', length: 1, braces }
+  return { ...charToken(glob[i], braces), length: 1 }
 }
 
 /** A glob as a regular expression: `**` is any number of folders, `*` is part of one name. */

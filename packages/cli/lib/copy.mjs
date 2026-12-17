@@ -187,7 +187,7 @@ function answerInfo(command, manifest, env) {
 }
 
 /** The exit code of a request that adds nothing (help, `list`, a wrong command), or null. */
-function answerWithoutAdd(command, options, manifest, env) {
+function answerWithoutAdd({ command, options }, manifest, env) {
   const USAGE = usage(manifest)
   if (!command || options.help) {
     env.stdout(USAGE)
@@ -465,7 +465,7 @@ function readRequest(command, rest, manifest, env) {
   if (info !== null) return { code: info }
   const options = parseOrReport(rest, manifest, env)
   if (options === null) return { code: 1 }
-  const early = answerWithoutAdd(command, options, manifest, env)
+  const early = answerWithoutAdd({ command, options }, manifest, env)
   if (early !== null) return { code: early }
   const invalid = checkNames(options, manifest, env)
   return invalid === null ? { options } : { code: invalid }

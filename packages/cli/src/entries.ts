@@ -110,10 +110,9 @@ export async function relatedId(api: ForemanApi, type: Kind['type'], ref: string
 async function relationshipOf(
   api: ForemanApi,
   kind: Kind,
-  key: string,
-  link: RelationshipSpec,
-  value: unknown,
+  field: { key: string; link: RelationshipSpec; value: unknown },
 ): Promise<ApiRelationship> {
+  const { key, link, value } = field
   if (link.many) {
     const ids = []
     for (const ref of Array.isArray(value) ? value : [value]) {
@@ -142,7 +141,7 @@ export async function writeOf(api: ForemanApi, kind: Kind, entry: Entry): Promis
     }
     const link = links.find(spec => spec.name === key)
     if (link === undefined) throw new CliError(`A ${kind.noun} has no field ${key}.`)
-    relationships[key] = await relationshipOf(api, kind, key, link, value)
+    relationships[key] = await relationshipOf(api, kind, { key, link, value })
   }
   const name = attributes['name']
   if (typeof name !== 'string' || name === '') throw new CliError(`A ${kind.noun} needs a name.`)

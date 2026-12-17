@@ -59,6 +59,9 @@ export function ChatView({ state, input, busy }: ChatViewProps): ReactElement {
   )
 }
 
+/** A key that the user pressed, as Ink gives it. */
+type Key = Parameters<Parameters<typeof useInput>[0]>[1]
+
 /** The chat with its keys. */
 export function ChatApp({
   chat,
@@ -85,14 +88,21 @@ export function ChatApp({
       .catch(fail)
       .finally(() => setBusy(false))
   }
+  const edit = (text: string, key: Key) => {
+    if (key.backspace || key.delete) setInput(value => value.slice(0, -1))
+    else if (!key.ctrl && !key.meta) setInput(value => value + text)
+  }
   useInput((text, key) => {
     if (state.approval !== null) {
       if (text === 'y' || text === 'n' || key.return) chat.answer(text === 'y')
-    } else if (key.escape) {
+      return
+    }
+    if (key.escape) {
       if (busy) chat.stop().catch(fail)
-    } else if (key.return) submit()
-    else if (key.backspace || key.delete) setInput(value => value.slice(0, -1))
-    else if (!key.ctrl && !key.meta) setInput(value => value + text)
+      return
+    }
+    if (key.return) return submit()
+    edit(text, key)
   })
   return h(ChatView, { state, input, busy })
 }

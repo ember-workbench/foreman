@@ -156,16 +156,14 @@ async function moduleOptionsOf(
 async function applyAtStart(
   context: Context,
   file: string,
-  url: string,
-  token: string,
-  server: ReturnType<typeof createForemanServer>,
+  target: { url: string; token: string; server: ReturnType<typeof createForemanServer> },
 ): Promise<void> {
   const path = context.path(file)
   const config = await loadConfig(context, path)
   const api = new ForemanApi({
-    baseUrl: url,
-    token,
-    fetch: (input, init) => server.fetch(new Request(input, init)),
+    baseUrl: target.url,
+    token: target.token,
+    fetch: (input, init) => target.server.fetch(new Request(input, init)),
   })
   const changes = await applyConfig(api, config, dirname(path))
   const created = changes.filter(change => change.action === 'created').length
@@ -207,7 +205,7 @@ export function devCommand(context: Context, program: Command): void {
           `Foreman dev server at ${listening.url}. Token: ${token}. Press Ctrl+C to stop.\n`,
         )
         if (options.file !== undefined)
-          await applyAtStart(context, options.file, listening.url, token, server)
+          await applyAtStart(context, options.file, { url: listening.url, token, server })
         await context.stopped()
       } finally {
         await listening.close()
