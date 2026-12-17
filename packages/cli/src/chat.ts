@@ -229,29 +229,11 @@ export class ChatSession {
       )
     })
     const stopInterrupt = this.#plain
-      ? this.#context.interrupt(() => {
-          this.stop().catch((error: unknown) =>
-            this.#context.err(
-              `foreman: ${error instanceof Error ? error.message : String(error)}\n`,
-            ),
-          )
-        })
+      ? this.#context.interrupt(() => this.#stopOrReport())
       : () => {}
     let end: TurnEnd
     try {
-      const [first] = this.#agents
-      const many = this.#agents.length > 1
-      const agentTurn = await this.#api.create(
-        'turn',
-        { author: 'agent', authorId: first?.id ?? '' },
-        {
-          session,
-          ...(many
-            ? { agents: { data: this.#agents.map(agent => ({ type: 'agent', id: agent.id })) } }
-            : {}),
-        },
-      )
-      this.#lastTurn = agentTurn.id
+      await this.#startAgentTurn(session)
       end = await ended
     } finally {
       stopInterrupt()
@@ -259,14 +241,40 @@ export class ChatSession {
       this.#waiting = null
     }
     await this.#approvals
-    if (this.#plain) {
-      if (this.#speaker !== null) this.#context.out('\n')
-      this.#speaker = null
-      if (end.state === 'error')
-        this.#context.out(`The turn failed: ${end.message ?? 'no reason'}\n`)
-      if (end.state === 'cancelled') this.#context.out('The turn stopped.\n')
-    }
+    if (this.#plain) this.#printEnd(end)
     return end
+  }
+
+  /** Stops the turn, and prints the reason when that fails. */
+  #stopOrReport(): void {
+    this.stop().catch((error: unknown) =>
+      this.#context.err(`foreman: ${error instanceof Error ? error.message : String(error)}\n`),
+    )
+  }
+
+  /** Makes the turn of the agents (one turn for a queue of agents). */
+  async #startAgentTurn(session: ReturnType<typeof ref>): Promise<void> {
+    const [first] = this.#agents
+    const many = this.#agents.length > 1
+    const agentTurn = await this.#api.create(
+      'turn',
+      { author: 'agent', authorId: first?.id ?? '' },
+      {
+        session,
+        ...(many
+          ? { agents: { data: this.#agents.map(agent => ({ type: 'agent', id: agent.id })) } }
+          : {}),
+      },
+    )
+    this.#lastTurn = agentTurn.id
+  }
+
+  /** Ends the line of the agent, and tells how the turn ended when it did not end well. */
+  #printEnd(end: TurnEnd): void {
+    if (this.#speaker !== null) this.#context.out('\n')
+    this.#speaker = null
+    if (end.state === 'error') this.#context.out(`The turn failed: ${end.message ?? 'no reason'}\n`)
+    if (end.state === 'cancelled') this.#context.out('The turn stopped.\n')
   }
 }
 

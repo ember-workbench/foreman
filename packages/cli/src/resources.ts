@@ -9,7 +9,7 @@ import type { Entry } from './entries'
 import { CliError } from './io'
 import type { Context, ServerSettings } from './io'
 import { attributeSpecs, kebab, relationshipSpecs } from './kinds'
-import type { AttributeSpec, Kind } from './kinds'
+import type { AttributeSpec, Kind, RelationshipSpec } from './kinds'
 
 const collect = (value: string, previous: string[] | undefined) => [...(previous ?? []), value]
 
@@ -156,37 +156,36 @@ const label = (record: ApiRecord) => {
   return `${typeof name === 'string' ? name : record.id} (${record.id})`
 }
 
-/** The command of one kind, with `add`, `list`, `show` and `remove`. */
-export function kindCommand(context: Context, parent: Command, kind: Kind): Command {
-  const command = parent
-    .command(kind.command)
-    .description(`Manage the ${kind.plural} of the registry.`)
-  const settings = (cmd: Command): ServerSettings => cmd.optsWithGlobals()
+const settings = (cmd: Command): ServerSettings => cmd.optsWithGlobals()
 
+/** The help text of the `--file` option of `add`. */
+function fileHelp(kind: Kind): string {
+  if (kind.type === 'skill') return 'Read the fields from a SKILL.md, JSON or YAML file.'
+  if (kind.type === 'livery')
+    return 'Read the livery file (JSON or YAML), or an entry with a document.'
+  return 'Read the fields from a JSON or YAML file.'
+}
+
+/** The option of `add` for one relationship. */
+function relationshipOption(spec: RelationshipSpec): Option {
+  const flag = `--${kebab(spec.name)} <name>`
+  if (!spec.many) return new Option(flag, `Set the ${spec.type}, by name or id.`)
+  return new Option(flag, `Add a ${spec.type} by name or id. Use it again for more.`).argParser(
+    collect,
+  )
+}
+
+/** The subcommand `add` of a kind. */
+function addSubcommand(context: Context, command: Command, kind: Kind): void {
   const add = command
     .command('add')
     .description(`Add a ${kind.noun}. Give the fields as flags, or in a file with --file.`)
     .argument('[name]', `The name of the ${kind.noun}.`)
-    .option(
-      '-f, --file <path>',
-      kind.type === 'skill'
-        ? 'Read the fields from a SKILL.md, JSON or YAML file.'
-        : kind.type === 'livery'
-          ? 'Read the livery file (JSON or YAML), or an entry with a document.'
-          : 'Read the fields from a JSON or YAML file.',
-    )
+    .option('-f, --file <path>', fileHelp(kind))
   for (const spec of attributeSpecs(kind.type))
     if (spec.name !== 'name')
       for (const option of attributeOptions(kind, spec)) add.addOption(option)
-  for (const spec of relationshipSpecs(kind.type))
-    add.addOption(
-      spec.many
-        ? new Option(
-            `--${kebab(spec.name)} <name>`,
-            `Add a ${spec.type} by name or id. Use it again for more.`,
-          ).argParser(collect)
-        : new Option(`--${kebab(spec.name)} <name>`, `Set the ${spec.type}, by name or id.`),
-    )
+  for (const spec of relationshipSpecs(kind.type)) add.addOption(relationshipOption(spec))
   add.action(async (name: string | undefined, options: Record<string, unknown>, cmd: Command) => {
     const file = options['file']
     let entry: Entry = {}
@@ -205,30 +204,35 @@ export function kindCommand(context: Context, parent: Command, kind: Kind): Comm
     )
     context.out(`Added ${kind.noun} ${label(record)}.\n`)
   })
+}
 
+/** The table of the `list` subcommand: a header and a row for each record. */
+function listTable(kind: Kind, records: ApiRecord[]): string {
+  const header = ['NAME', 'ID', ...kind.columns.map(column => kebab(column).toUpperCase())]
+  const rows = records.map(record => [
+    cellOf(record.attributes['name']),
+    record.id,
+    ...kind.columns.map(column => cellOf(record.attributes[column])),
+  ])
+  return `${table([header, ...rows])}\n`
+}
+
+/** The subcommand `list` of a kind. */
+function listSubcommand(context: Context, command: Command, kind: Kind): void {
   command
     .command('list')
     .description(`List the ${kind.plural}.`)
     .option('--json', 'Write the resources as JSON.')
     .action(async (options: { json?: boolean }, cmd: Command) => {
       const records = await context.api(settings(cmd)).list(kind.type)
-      if (options.json === true) {
-        context.out(`${JSON.stringify(records, null, 2)}\n`)
-        return
-      }
-      if (records.length === 0) {
-        context.out(`No ${kind.plural}.\n`)
-        return
-      }
-      const header = ['NAME', 'ID', ...kind.columns.map(column => kebab(column).toUpperCase())]
-      const rows = records.map(record => [
-        cellOf(record.attributes['name']),
-        record.id,
-        ...kind.columns.map(column => cellOf(record.attributes[column])),
-      ])
-      context.out(`${table([header, ...rows])}\n`)
+      if (options.json === true) context.out(`${JSON.stringify(records, null, 2)}\n`)
+      else if (records.length === 0) context.out(`No ${kind.plural}.\n`)
+      else context.out(listTable(kind, records))
     })
+}
 
+/** The subcommand `show` of a kind. */
+function showSubcommand(context: Context, command: Command, kind: Kind): void {
   command
     .command('show')
     .description(`Show one ${kind.noun}.`)
@@ -238,7 +242,10 @@ export function kindCommand(context: Context, parent: Command, kind: Kind): Comm
       const record = await found(context, kind, settings(cmd), ref)
       context.out(options.yaml === true ? toYaml(record) : `${JSON.stringify(record, null, 2)}\n`)
     })
+}
 
+/** The subcommand `remove` of a kind. */
+function removeSubcommand(context: Context, command: Command, kind: Kind): void {
   command
     .command('remove')
     .alias('rm')
@@ -250,6 +257,16 @@ export function kindCommand(context: Context, parent: Command, kind: Kind): Comm
       await context.api(flags).remove(kind.type, record.id)
       context.out(`Removed ${kind.noun} ${label(record)}.\n`)
     })
+}
 
+/** The command of one kind, with `add`, `list`, `show` and `remove`. */
+export function kindCommand(context: Context, parent: Command, kind: Kind): Command {
+  const command = parent
+    .command(kind.command)
+    .description(`Manage the ${kind.plural} of the registry.`)
+  addSubcommand(context, command, kind)
+  listSubcommand(context, command, kind)
+  showSubcommand(context, command, kind)
+  removeSubcommand(context, command, kind)
   return command
 }

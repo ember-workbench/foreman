@@ -17,25 +17,26 @@ function lcsTable(a, b) {
   return lcs
 }
 
-/** The next edit at line `i` of `a` and line `j` of `b`: ' ' (same), '-' (removed) or '+' (added). */
-function nextEdit(a, b, lcs, [i, j]) {
-  if (i < a.length && j < b.length && a[i] === b[j]) return ' '
-  // Removals before additions, as diff(1) prints them.
-  if (i < a.length && (j === b.length || lcs[i + 1][j] >= lcs[i][j + 1])) return '-'
-  return '+'
-}
+/** How far each edit moves in `a` and in `b`. */
+const ADVANCE = { ' ': [1, 1], '-': [1, 0], '+': [0, 1] }
 
 /** Every line as [' ' | '-' | '+', text, line in a, line in b]. */
 function editScript(a, b) {
   const lcs = lcsTable(a, b)
+  // ' ' (same), '-' (removed) or '+' (added). Removals come before additions, as diff(1) prints them.
+  const nextEdit = (i, j) => {
+    if (i < a.length && j < b.length && a[i] === b[j]) return ' '
+    if (i < a.length && (j === b.length || lcs[i + 1][j] >= lcs[i][j + 1])) return '-'
+    return '+'
+  }
   const lines = []
   let i = 0
   let j = 0
   while (i < a.length || j < b.length) {
-    const op = nextEdit(a, b, lcs, [i, j])
-    if (op === ' ') lines.push([op, a[i], i++, j++])
-    else if (op === '-') lines.push([op, a[i], i++, j])
-    else lines.push([op, b[j], i, j++])
+    const op = nextEdit(i, j)
+    lines.push([op, op === '+' ? b[j] : a[i], i, j])
+    i += ADVANCE[op][0]
+    j += ADVANCE[op][1]
   }
   return lines
 }
