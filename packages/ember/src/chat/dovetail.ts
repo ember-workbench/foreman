@@ -140,11 +140,20 @@ export class ForemanFeed {
     const type = resource['type']
     const id = resource['id']
     if (typeof type !== 'string' || typeof id !== 'string') return
-    if (type === EVENT_TYPE) this.#routeEvent(resource)
-    else if (!CHAT_TYPES.has(type)) return
-    else if (type === 'session') this.#give(id, resource)
-    else if (type === 'turn') this.#routeTurn(id, resource)
-    else this.#routeChild(resource)
+    if (type === EVENT_TYPE) {
+      this.#routeEvent(resource)
+      return
+    }
+    if (!CHAT_TYPES.has(type)) return
+    if (type === 'session') {
+      this.#give(id, resource)
+      return
+    }
+    if (type === 'turn') {
+      this.#routeTurn(id, resource)
+      return
+    }
+    this.#routeChild(resource)
   }
 
   /** Gives an event of a `foreman-event` resource to the sinks of its session. */

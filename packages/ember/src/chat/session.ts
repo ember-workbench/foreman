@@ -534,12 +534,16 @@ export class ChatSession {
       if (TURN_ENDS.has(event.event)) turn.endedAt ??= event.at
       applyMachineEvent(turn.machine, event)
     } else {
-      const call = this.#toolCall(event.id, null)
-      if (event.event === 'run' || event.event === 'approve') call.startedAt = event.at
-      else call.startedAt ??= event.at
-      if (CALL_ENDS.has(event.event)) call.endedAt ??= event.at
-      applyMachineEvent(call.machine, event)
+      this.#applyCallEvent(event)
     }
+  }
+
+  #applyCallEvent(event: MachineEvent): void {
+    const call = this.#toolCall(event.id, null)
+    if (event.event === 'run' || event.event === 'approve') call.startedAt = event.at
+    else call.startedAt ??= event.at
+    if (CALL_ENDS.has(event.event)) call.endedAt ??= event.at
+    applyMachineEvent(call.machine, event)
   }
 
   #notify(event: NotificationEvent): void {
@@ -589,10 +593,14 @@ export class ChatSession {
     if (typeof a['authorId'] === 'string') turn.authorId = a['authorId']
     if (isObject(a['usage'])) turn.usage = a['usage'] as unknown as Usage
     if (typeof a['costUsd'] === 'number') turn.costUsd = a['costUsd']
-    if (typeof a['startedAt'] === 'string') turn.startedAt = a['startedAt']
-    if (typeof a['endedAt'] === 'string') turn.endedAt = a['endedAt']
+    this.#upsertTimes(turn, a)
     this.#placeTurn(turn, parent)
     if (typeof a['state'] === 'string') restore(turn.machine, a['state'])
+  }
+
+  #upsertTimes(turn: ChatTurn, a: Record<string, unknown>): void {
+    if (typeof a['startedAt'] === 'string') turn.startedAt = a['startedAt']
+    if (typeof a['endedAt'] === 'string') turn.endedAt = a['endedAt']
   }
 
   #upsertMessage(id: string, a: Record<string, unknown>, turnId: string | null): void {
