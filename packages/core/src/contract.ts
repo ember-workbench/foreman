@@ -515,30 +515,22 @@ async function* playToolStep(turn: AgentTurn, step: ScriptStep): AsyncGenerator<
   }
 }
 
-/** Plays one step of a script on the turn. */
+/** Plays one step of a script on the turn. A step with no known key is a hang step. */
 async function* playStep(turn: AgentTurn, step: ScriptStep): AsyncGenerator<AgentEvent> {
   if ('text' in step) {
     yield* turn.text(step.text)
-    return
-  }
-  if ('thinking' in step) {
+  } else if ('thinking' in step) {
     yield* turn.thinking(step.thinking, step.signature)
-    return
-  }
-  if ('usage' in step) {
+  } else if ('toolCall' in step || 'localCall' in step) {
+    yield* playToolStep(turn, step)
+  } else if ('usage' in step) {
     yield* turn.usage(step.usage)
-    return
-  }
-  if ('error' in step) {
+  } else if ('error' in step) {
     yield* turn.fail(step.error)
-    return
-  }
-  if ('hang' in step) {
+  } else {
     yield* turn.start()
     await untilSignal(turn.signal)
-    return
   }
-  yield* playToolStep(turn, step)
 }
 
 /** Waits until the signal aborts. */

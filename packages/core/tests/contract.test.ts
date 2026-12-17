@@ -72,6 +72,50 @@ describe('agentContract', () => {
       it(c.name, c.run)
   })
 
+  describe('ScriptedAgent steps with unusual keys', () => {
+    const play = async (step: object, abortAfterMs?: number) => {
+      const agent = new ScriptedAgent('scripted', [[step as never]])
+      const controller = new AbortController()
+      const events: AgentEvent[] = []
+      let finished = false
+      const running = (async () => {
+        for await (const event of agent.run(
+          { turnId: 't1', history: [] },
+          { signal: controller.signal },
+        ))
+          events.push(event)
+        finished = true
+      })()
+      if (abortAfterMs !== undefined) {
+        await new Promise(resolve => setTimeout(resolve, abortAfterMs))
+        const before = finished
+        controller.abort()
+        await running
+        return { events, before }
+      }
+      await running
+      return { events, before: finished }
+    }
+
+    it('hangs on a step with no known key, as on a hang step', async () => {
+      const { before } = await play({ wait: true }, 30)
+      expect(before).toBe(false)
+    })
+
+    it('plays the tool call of a step that has a tool call and a usage', async () => {
+      const call = { id: 'call-1', name: 'search', arguments: {} }
+      const step = {
+        toolCall: call,
+        result: { ok: true, value: 'found' },
+        usage: { inputTokens: 1, outputTokens: 1 },
+      }
+      const { events } = await play(step)
+      const types = events.map(event => event.type)
+      expect(types).toContain('tool-call')
+      expect(types).not.toContain('usage')
+    })
+  })
+
   it('runs the required scenarios by default', () => {
     const names = agentContract({ create: loopAgent }).map(c => c.name)
     expect(names).toHaveLength(5)
