@@ -45,29 +45,30 @@ export interface ApplyChange {
   id: string
 }
 
+/** The value that a config module exports: its default export, or what the default gives. */
+async function loadConfigModule(context: Context, path: string): Promise<unknown> {
+  let loaded: unknown
+  try {
+    loaded = await context.importModule(pathToFileURL(path).href)
+  } catch (error) {
+    const extension = extname(path).toLowerCase()
+    const hint =
+      extension === '.ts' || extension === '.mts'
+        ? ' A .ts file needs Node 22.18 or later. Or use a .js, .json or .yaml file.'
+        : ''
+    throw new CliError(`The CLI cannot load ${path}: ${messageOf(error)}${hint}`)
+  }
+  const value = isObject(loaded) && 'default' in loaded ? loaded['default'] : loaded
+  return typeof value === 'function' ? await value() : value
+}
+
 /** Loads a config file: a module with a default export (an object or a function), or data. */
 export async function loadConfig(context: Context, path: string): Promise<ForemanConfig> {
   const extension = extname(path).toLowerCase()
-  let value: unknown
-  if (['.ts', '.mts', '.js', '.mjs'].includes(extension)) {
-    let loaded: unknown
-    try {
-      loaded = await context.importModule(pathToFileURL(path).href)
-    } catch (error) {
-      const hint =
-        extension === '.ts' || extension === '.mts'
-          ? ' A .ts file needs Node 22.18 or later. Or use a .js, .json or .yaml file.'
-          : ''
-      throw new CliError(`The CLI cannot load ${path}: ${messageOf(error)}${hint}`)
-    }
-    value = isObject(loaded) && 'default' in loaded ? loaded['default'] : loaded
-    if (typeof value === 'function') value = await value()
-  } else if (['.json', '.yaml', '.yml'].includes(extension)) {
-    value = await readDataFile(path)
-  } else {
-    throw new CliError(`The config file must be .ts, .js, .mjs, .json, .yaml or .yml: ${path}`)
-  }
-  return checkConfig(value)
+  if (['.ts', '.mts', '.js', '.mjs'].includes(extension))
+    return checkConfig(await loadConfigModule(context, path))
+  if (['.json', '.yaml', '.yml'].includes(extension)) return checkConfig(await readDataFile(path))
+  throw new CliError(`The config file must be .ts, .js, .mjs, .json, .yaml or .yml: ${path}`)
 }
 
 /** Checks the shape of a config: only known keys, each a list of objects. */
@@ -87,19 +88,22 @@ export function checkConfig(value: unknown): ForemanConfig {
   return config
 }
 
+const CONFIG_KEYS: ReadonlySet<string> = new Set<keyof ForemanConfig>([
+  'providers',
+  'tools',
+  'rules',
+  'liveries',
+  'skills',
+  'mcpServers',
+  'hooks',
+  'agents',
+])
+
+const isConfigKey = (key: string): key is keyof ForemanConfig => CONFIG_KEYS.has(key)
+
 const keyOf = (kind: Kind): keyof ForemanConfig => {
   const key = kind.configKey
-  switch (key) {
-    case 'providers':
-    case 'tools':
-    case 'rules':
-    case 'liveries':
-    case 'skills':
-    case 'mcpServers':
-    case 'hooks':
-    case 'agents':
-      return key
-  }
+  if (isConfigKey(key)) return key
   throw new Error(`No config key for ${key}`)
 }
 

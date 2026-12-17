@@ -28,12 +28,14 @@ export function toJson(value: unknown, where: string): JsonValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number' && Number.isFinite(value)) return value
   if (Array.isArray(value)) return value.map((item, index) => toJson(item, `${where}[${index}]`))
-  if (isObject(value)) {
-    const out: Record<string, JsonValue> = {}
-    for (const [key, item] of Object.entries(value)) out[key] = toJson(item, `${where}.${key}`)
-    return out
-  }
+  if (isObject(value)) return toJsonObject(value, where)
   throw new CliError(`${where} is not a JSON value.`)
+}
+
+function toJsonObject(value: Record<string, unknown>, where: string): Record<string, JsonValue> {
+  const out: Record<string, JsonValue> = {}
+  for (const [key, item] of Object.entries(value)) out[key] = toJson(item, `${where}.${key}`)
+  return out
 }
 
 /** The data of a JSON or YAML file. */
@@ -60,6 +62,21 @@ export async function readText(path: string): Promise<string> {
 export const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
 
+/** The entry of a `SKILL.md` file. */
+async function loadSkillMd(path: string): Promise<Entry> {
+  const text = await readText(path)
+  let skill
+  try {
+    skill = skillMd.decode(text, { path })
+  } catch (error) {
+    throw new CliError(`The skill file ${path} is not valid: ${messageOf(error)}`)
+  }
+  return {
+    ...skillAttributes(skill),
+    ...(skill.livery === undefined ? {} : { livery: skill.livery }),
+  }
+}
+
 /**
  * The entry of a file: a `SKILL.md` file for a skill, or a JSON or YAML file. For a livery, a
  * file with no `document` field is the livery document itself.
@@ -68,17 +85,7 @@ export async function loadEntryFile(kind: Kind, path: string): Promise<Entry> {
   const extension = extname(path).toLowerCase()
   if (extension === '.md') {
     if (kind.type !== 'skill') throw new CliError(`A ${kind.noun} cannot come from a .md file.`)
-    const text = await readText(path)
-    let skill
-    try {
-      skill = skillMd.decode(text, { path })
-    } catch (error) {
-      throw new CliError(`The skill file ${path} is not valid: ${messageOf(error)}`)
-    }
-    return {
-      ...skillAttributes(skill),
-      ...(skill.livery === undefined ? {} : { livery: skill.livery }),
-    }
+    return loadSkillMd(path)
   }
   if (!['.json', '.yaml', '.yml'].includes(extension))
     throw new CliError(`The file ${path} must be .json, .yaml, .yml or .md.`)
