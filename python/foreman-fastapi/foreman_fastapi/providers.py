@@ -100,7 +100,7 @@ class AnthropicProvider:
             return {**block, "is_error": True} if part.get("error") else block
         return None
 
-    def chat(self, request, cancel, on_text):
+    def _body(self, request):
         body = {
             "model": request["model"],
             "max_tokens": self.max_tokens,
@@ -116,43 +116,72 @@ class AnthropicProvider:
                 {"name": t["name"], "description": t.get("description", ""), "input_schema": t["inputSchema"]}
                 for t in request["tools"]
             ]
+        return body
+
+    def chat(self, request, cancel, on_text):
         headers = {"x-api-key": self.api_key or "", "anthropic-version": self.version}
-        chunks = _send(self.transport, f"{self.base_url}/v1/messages", headers, body)
-        blocks, json_text, usage, stop = {}, {}, _usage(), None
+        chunks = _send(self.transport, f"{self.base_url}/v1/messages", headers, self._body(request))
+        stream = _AnthropicStream(on_text)
         for event in _events(chunks, cancel):
-            kind = event.get("type")
-            if kind == "message_start":
-                u = event["message"].get("usage", {})
-                read, write = u.get("cache_read_input_tokens") or 0, u.get("cache_creation_input_tokens") or 0
-                usage = _usage(u.get("input_tokens", 0) + read + write, u.get("output_tokens", 0), read, write)
-            elif kind == "content_block_start":
-                block = event["content_block"]
-                if block["type"] == "text":
-                    blocks[event["index"]] = {"type": "text", "text": block.get("text", "")}
-                elif block["type"] == "thinking":
-                    blocks[event["index"]] = {"type": "thinking", "text": "", "signature": ""}
-                elif block["type"] == "tool_use":
-                    blocks[event["index"]] = {"type": "tool-use", "id": block["id"], "name": block["name"], "arguments": {}}
-                    json_text[event["index"]] = ""
-            elif kind == "content_block_delta":
-                part, delta = blocks.get(event["index"]), event["delta"]
-                if delta["type"] == "text_delta":
-                    part["text"] += delta["text"]
-                    on_text(delta["text"])
-                elif delta["type"] == "thinking_delta":
-                    part["text"] += delta["thinking"]
-                elif delta["type"] == "signature_delta":
-                    part["signature"] += delta["signature"]
-                elif delta["type"] == "input_json_delta":
-                    json_text[event["index"]] += delta["partial_json"]
-            elif kind == "content_block_stop" and json_text.get(event["index"]):
-                blocks[event["index"]]["arguments"] = json.loads(json_text[event["index"]])
-            elif kind == "message_delta":
-                stop = event["delta"].get("stop_reason")
-                usage["outputTokens"] = event.get("usage", {}).get("output_tokens", usage["outputTokens"])
-            elif kind == "error":
-                raise ProviderError(event.get("error", {}).get("message", "The provider sent an error."))
-        return {"parts": [blocks[i] for i in sorted(blocks)], "stopReason": stop, "usage": usage}
+            stream.feed(event)
+        return stream.result()
+
+
+class _AnthropicStream:
+    """The state of one Anthropic answer, built from its server-sent events."""
+
+    def __init__(self, on_text):
+        self.on_text = on_text
+        self.blocks, self.json_text, self.usage, self.stop = {}, {}, _usage(), None
+
+    def feed(self, event):
+        handler = getattr(self, "_on_" + str(event.get("type")), None)
+        if handler is not None:
+            handler(event)
+
+    def result(self):
+        return {"parts": [self.blocks[i] for i in sorted(self.blocks)], "stopReason": self.stop, "usage": self.usage}
+
+    def _on_message_start(self, event):
+        u = event["message"].get("usage", {})
+        read, write = u.get("cache_read_input_tokens") or 0, u.get("cache_creation_input_tokens") or 0
+        self.usage = _usage(u.get("input_tokens", 0) + read + write, u.get("output_tokens", 0), read, write)
+
+    def _on_content_block_start(self, event):
+        block, index = event["content_block"], event["index"]
+        if block["type"] == "text":
+            self.blocks[index] = {"type": "text", "text": block.get("text", "")}
+        elif block["type"] == "thinking":
+            self.blocks[index] = {"type": "thinking", "text": "", "signature": ""}
+        elif block["type"] == "tool_use":
+            self.blocks[index] = {"type": "tool-use", "id": block["id"], "name": block["name"], "arguments": {}}
+            self.json_text[index] = ""
+
+    def _on_content_block_delta(self, event):
+        index, delta = event["index"], event["delta"]
+        part = self.blocks.get(index)
+        if delta["type"] == "text_delta":
+            part["text"] += delta["text"]
+            self.on_text(delta["text"])
+        elif delta["type"] == "thinking_delta":
+            part["text"] += delta["thinking"]
+        elif delta["type"] == "signature_delta":
+            part["signature"] += delta["signature"]
+        elif delta["type"] == "input_json_delta":
+            self.json_text[index] += delta["partial_json"]
+
+    def _on_content_block_stop(self, event):
+        index = event["index"]
+        if self.json_text.get(index):
+            self.blocks[index]["arguments"] = json.loads(self.json_text[index])
+
+    def _on_message_delta(self, event):
+        self.stop = event["delta"].get("stop_reason")
+        self.usage["outputTokens"] = event.get("usage", {}).get("output_tokens", self.usage["outputTokens"])
+
+    @staticmethod
+    def _on_error(event):
+        raise ProviderError(event.get("error", {}).get("message", "The provider sent an error."))
 
 
 class OpenAIProvider:
@@ -167,19 +196,29 @@ class OpenAIProvider:
     def _messages(request):
         out = [{"role": "system", "content": request["system"]}] if request.get("system") else []
         for message in request["messages"]:
-            text = "".join(p["text"] for p in message["parts"] if p["type"] == "text")
-            calls = [
-                {"id": p["id"], "type": "function", "function": {"name": p["name"], "arguments": json.dumps(p["arguments"])}}
-                for p in message["parts"]
-                if p["type"] == "tool-use"
-            ]
-            results = [p for p in message["parts"] if p["type"] == "tool-result"]
-            if text or calls:
-                out.append({"role": message["role"], "content": text or None, **({"tool_calls": calls} if calls else {})})
-            out += [{"role": "tool", "tool_call_id": p["toolCall"], "content": _result_text(p)} for p in results]
+            out += OpenAIProvider._convert(message)
         return out
 
-    def chat(self, request, cancel, on_text):
+    @staticmethod
+    def _convert(message):
+        """One message of the request as the messages of the Chat Completions API."""
+        out = []
+        text = "".join(p["text"] for p in message["parts"] if p["type"] == "text")
+        calls = [
+            {"id": p["id"], "type": "function", "function": {"name": p["name"], "arguments": json.dumps(p["arguments"])}}
+            for p in message["parts"]
+            if p["type"] == "tool-use"
+        ]
+        if text or calls:
+            out.append({"role": message["role"], "content": text or None, **({"tool_calls": calls} if calls else {})})
+        out += [
+            {"role": "tool", "tool_call_id": p["toolCall"], "content": _result_text(p)}
+            for p in message["parts"]
+            if p["type"] == "tool-result"
+        ]
+        return out
+
+    def _body(self, request):
         body = {
             "model": request["model"],
             "stream": True,
@@ -194,34 +233,57 @@ class OpenAIProvider:
                 }
                 for t in request["tools"]
             ]
+        return body
+
+    def chat(self, request, cancel, on_text):
         headers = {"authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        chunks = _send(self.transport, f"{self.base_url}/chat/completions", headers, body)
-        text, calls, usage, stop = "", {}, _usage(), None
+        chunks = _send(self.transport, f"{self.base_url}/chat/completions", headers, self._body(request))
+        stream = _OpenAIStream(on_text)
         for event in _events(chunks, cancel):
-            if event.get("error"):
-                raise ProviderError(event["error"].get("message", "The provider sent an error."))
-            for choice in event.get("choices") or []:
-                delta = choice.get("delta") or {}
-                if delta.get("content"):
-                    text += delta["content"]
-                    on_text(delta["content"])
-                for call in delta.get("tool_calls") or []:
-                    entry = calls.setdefault(call["index"], {"id": None, "name": None, "arguments": ""})
-                    function = call.get("function") or {}
-                    entry["id"] = call.get("id") or entry["id"]
-                    entry["name"] = function.get("name") or entry["name"]
-                    entry["arguments"] += function.get("arguments") or ""
-                stop = choice.get("finish_reason") or stop
-            if event.get("usage"):
-                u = event["usage"]
-                cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
-                usage = _usage(u.get("prompt_tokens", 0), u.get("completion_tokens", 0), cached)
-        parts = [{"type": "text", "text": text}] if text else []
+            stream.feed(event)
+        return stream.result()
+
+
+class _OpenAIStream:
+    """The state of one OpenAI answer, built from its server-sent events."""
+
+    def __init__(self, on_text):
+        self.on_text = on_text
+        self.text, self.calls, self.usage, self.stop = "", {}, _usage(), None
+
+    def feed(self, event):
+        if event.get("error"):
+            raise ProviderError(event["error"].get("message", "The provider sent an error."))
+        for choice in event.get("choices") or []:
+            self._choice(choice)
+        if event.get("usage"):
+            u = event["usage"]
+            cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+            self.usage = _usage(u.get("prompt_tokens", 0), u.get("completion_tokens", 0), cached)
+
+    def _choice(self, choice):
+        delta = choice.get("delta") or {}
+        if delta.get("content"):
+            self.text += delta["content"]
+            self.on_text(delta["content"])
+        for call in delta.get("tool_calls") or []:
+            self._tool_call(call)
+        self.stop = choice.get("finish_reason") or self.stop
+
+    def _tool_call(self, call):
+        entry = self.calls.setdefault(call["index"], {"id": None, "name": None, "arguments": ""})
+        function = call.get("function") or {}
+        entry["id"] = call.get("id") or entry["id"]
+        entry["name"] = function.get("name") or entry["name"]
+        entry["arguments"] += function.get("arguments") or ""
+
+    def result(self):
+        parts = [{"type": "text", "text": self.text}] if self.text else []
         parts += [
             {"type": "tool-use", "id": c["id"], "name": c["name"], "arguments": json.loads(c["arguments"] or "{}")}
-            for _, c in sorted(calls.items())
+            for _, c in sorted(self.calls.items())
         ]
-        return {"parts": parts, "stopReason": stop, "usage": usage}
+        return {"parts": parts, "stopReason": self.stop, "usage": self.usage}
 
 
 def provider_for(vault, transport=None):

@@ -132,6 +132,42 @@ def _blank(value):
     return value is None or value == ""
 
 
+def _invalid(field, message):
+    return ResourceError("invalid", message, f"/data/attributes/{field}")
+
+
+def _check_tool(attributes):
+    if attributes["execution"] == "webhook" and _blank(attributes["webhookUrl"]):
+        raise _invalid("webhookUrl", "A webhook tool needs a webhookUrl.")
+
+
+def _check_provider(attributes):
+    ref = attributes["credentialRef"]
+    if ref is not None and not CREDENTIAL_REF.match(ref):
+        raise _invalid("credentialRef", "A credentialRef names a secret, as vault:<name>. It is never the secret.")
+
+
+def _check_mcp_server(attributes):
+    if attributes["transport"] == "stdio" and _blank(attributes["command"]):
+        raise _invalid("command", "A stdio MCP server needs a command.")
+    if attributes["transport"] == "streamable-http" and _blank(attributes["url"]):
+        raise _invalid("url", "A Streamable HTTP MCP server needs a url.")
+
+
+def _check_livery(attributes):
+    problem = schema.livery_problem(attributes["document"])
+    if problem:
+        raise _invalid("document", f"The livery is not valid: {problem}")
+
+
+_REGISTRY_CHECKS = {
+    "tool": _check_tool,
+    "provider": _check_provider,
+    "mcp-server": _check_mcp_server,
+    "livery": _check_livery,
+}
+
+
 class Resources:
     def __init__(self, store=None, clock=None, ids=None):
         self.store = store if store is not None else MemoryStore()
@@ -247,28 +283,14 @@ class Resources:
         return record
 
     def _registry_rules(self, record, before):
-        type_ = record["type"]
-        attributes = record["attributes"]
+        type_, attributes = record["type"], record["attributes"]
         name = attributes.get("name")
         if isinstance(name, str) and (before is None or before["attributes"].get("name") != name):
-            if any(o["id"] != record["id"] and o["attributes"].get("name") == name for o in self.store.list(type_)):
+            if self._name_taken(record, name):
                 raise ResourceError("conflict", f"A {type_} with the name {name} exists.", "/data/attributes/name")
+        check = _REGISTRY_CHECKS.get(type_)
+        if check is not None:
+            check(attributes)
 
-        def invalid(field, message):
-            return ResourceError("invalid", message, f"/data/attributes/{field}")
-
-        if type_ == "tool" and attributes["execution"] == "webhook" and _blank(attributes["webhookUrl"]):
-            raise invalid("webhookUrl", "A webhook tool needs a webhookUrl.")
-        if type_ == "provider":
-            ref = attributes["credentialRef"]
-            if ref is not None and not CREDENTIAL_REF.match(ref):
-                raise invalid("credentialRef", "A credentialRef names a secret, as vault:<name>. It is never the secret.")
-        if type_ == "mcp-server":
-            if attributes["transport"] == "stdio" and _blank(attributes["command"]):
-                raise invalid("command", "A stdio MCP server needs a command.")
-            if attributes["transport"] == "streamable-http" and _blank(attributes["url"]):
-                raise invalid("url", "A Streamable HTTP MCP server needs a url.")
-        if type_ == "livery":
-            problem = schema.livery_problem(attributes["document"])
-            if problem:
-                raise invalid("document", f"The livery is not valid: {problem}")
+    def _name_taken(self, record, name):
+        return any(o["id"] != record["id"] and o["attributes"].get("name") == name for o in self.store.list(record["type"]))
