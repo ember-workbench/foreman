@@ -2,22 +2,22 @@
 // agent: by default an `HttpAgent` of @ag-ui/client that posts the run input and reads the SSE
 // events. The tools of the remote agent run there; the Foreman tools (AG-UI frontend tools)
 // run here with the approval policy, and a new run sends their results.
-import { EventType, HttpAgent } from '@ag-ui/client'
+import { HttpAgent } from '@ag-ui/client'
 import type {
   AbstractAgent,
   BaseEvent,
-  Event as AgUiEvent,
   HttpAgentFetchFn,
   Interrupt,
   Message,
   ResumeEntry,
   RunAgentInput,
-  TokenUsage as AgUiUsage,
   Tool as AgUiTool,
   ToolCall as AgUiToolCall,
 } from '@ag-ui/client'
-import type { JsonObject, JsonValue, ProviderMessage } from '@foreman-ts/protocol'
+import type { JsonObject, ProviderMessage } from '@foreman-ts/protocol'
 import { runAgentTurn } from '@foreman-ts/core'
+import { RunState, answerAll, toolMessages } from './run'
+import type { InterruptContext } from './run'
 import type {
   Agent,
   AgentEvent,
@@ -60,9 +60,6 @@ export interface AgUiAgentConfig {
   ) => Promise<Omit<ResumeEntry, 'interruptId'>>
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
 const textOf = (message: ProviderMessage) =>
   message.content.flatMap(part => (part.type === 'text' ? [part.text] : [])).join('')
 
@@ -93,15 +90,7 @@ export function toAgUiMessages(history: readonly ProviderMessage[], turnId: stri
       continue
     }
     if (text !== '') messages.push({ id, role: 'user', content: text })
-    for (const part of message.content)
-      if (part.type === 'tool-result')
-        messages.push({
-          id: `${id}-${part.id}`,
-          role: 'tool',
-          toolCallId: part.id,
-          content: part.result,
-          ...(part.isError ? { error: part.result } : {}),
-        })
+    messages.push(...toolMessages(message.content, id))
   }
   return messages
 }
@@ -155,48 +144,45 @@ async function* eventsOf(
   }
 }
 
-/** The arguments of a call, from the JSON text that the agent streamed. */
-function parseArguments(text: string, name: string): JsonObject {
-  if (text.trim() === '') return {}
-  let value: unknown
-  try {
-    value = JSON.parse(text)
-  } catch {
-    throw new Error(`The AG-UI agent gave arguments for ${name} that are not JSON.`)
-  }
-  if (!isRecord(value))
-    throw new Error(`The AG-UI agent gave arguments for ${name} that are not an object.`)
-  return value as JsonObject
+interface RunParts {
+  messages: Message[]
+  tools: AgUiTool[]
+  resume: ResumeEntry[]
 }
 
-function usageOf(usage: readonly AgUiUsage[] | undefined) {
-  if (!usage || usage.length === 0) return null
-  let inputTokens = 0
-  let outputTokens = 0
-  let cacheReadTokens = 0
-  let cacheWriteTokens = 0
-  for (const entry of usage) {
-    inputTokens += entry.inputTokens ?? 0
-    outputTokens += entry.outputTokens ?? 0
-    cacheReadTokens += entry.cachedInputTokens ?? 0
-    cacheWriteTokens += entry.cacheWriteInputTokens ?? 0
+/** The input of the run number `run`. */
+function runInputOf(
+  input: TurnInput,
+  run: number,
+  parts: RunParts,
+  config: AgUiAgentConfig,
+): RunAgentInput {
+  return {
+    threadId: config.threadId ?? input.turnId,
+    runId: `${input.turnId}-r${run}`,
+    messages: [...parts.messages],
+    tools: parts.tools,
+    context: [],
+    state: {},
+    forwardedProps: config.forwardedProps ?? {},
+    ...(parts.resume.length > 0 ? { resume: parts.resume } : {}),
   }
-  return { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }
 }
 
-const contentText = (content: unknown): JsonValue =>
-  typeof content === 'string'
-    ? content
-    : Array.isArray(content)
-      ? content
-          .flatMap(part => (isRecord(part) && typeof part.text === 'string' ? [part.text] : []))
-          .join('')
-      : ''
-
-interface OpenCall {
-  id: string
-  name: string
-  args: string
+/** The message of the assistant of a run; none when it said and called nothing. */
+function assistantMessages(
+  id: string,
+  assistant: { text: string; calls: AgUiToolCall[] },
+): Message[] {
+  if (assistant.text === '' && assistant.calls.length === 0) return []
+  return [
+    {
+      id,
+      role: 'assistant',
+      content: assistant.text,
+      ...(assistant.calls.length > 0 ? { toolCalls: assistant.calls } : {}),
+    },
+  ]
 }
 
 /** A Foreman agent on a remote AG-UI agent. */
@@ -221,8 +207,6 @@ export class AgUiAgent implements Agent {
 
   run(input: TurnInput, options: RunOptions = {}): AsyncGenerator<AgentEvent, TurnResult> {
     const config = this.config
-    const remote = this.#agent
-    /** The answer of each approval, by the tool call, for the resume of an interrupt. */
     const answers = new Map<string, ApprovalAnswer>()
     const approve = options.approve
     const runOptions: RunOptions = approve
@@ -239,175 +223,54 @@ export class AgUiAgent implements Agent {
       input,
       runOptions,
       { tools: config.tools ?? [], ...(config.price ? { price: config.price } : {}) },
-      async function* (turn: AgentTurn) {
-        const messages = toAgUiMessages(input.history, input.turnId)
-        const tools: AgUiTool[] = turn.definitions.map(tool => ({
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.inputSchema,
-        }))
-        const maxRuns = config.maxRuns ?? 8
-        turn.signal.addEventListener('abort', () => remote.abortRun(), { once: true })
-        /** The answers to the interrupts of the run before, for the next run. */
-        let resume: ResumeEntry[] = []
-        /** Answers each interrupt; null when one has no answer (the turn then ends). */
-        async function* answer(
-          interrupts: readonly Interrupt[],
-        ): AsyncGenerator<AgentEvent, ResumeEntry[] | null> {
-          const entries: ResumeEntry[] = []
-          for (const interrupt of interrupts) {
-            const id = interrupt.toolCallId
-            if (id !== undefined && turn.hasCall(id)) {
-              const approved = yield* turn.approveCall(id)
-              const given = answers.get(id)
-              const reason = given && !given.approved ? given.reason : undefined
-              entries.push({
-                interruptId: interrupt.id,
-                status: 'resolved',
-                payload: approved
-                  ? { approved: true }
-                  : { approved: false, ...(reason ? { reason } : {}) },
-              })
-              continue
-            }
-            if (config.interrupt) {
-              entries.push({
-                interruptId: interrupt.id,
-                ...(await config.interrupt(interrupt, turn.signal)),
-              })
-              continue
-            }
-            // A form step of the turn (ADR 0158); without a form function, the turn ends.
-            if (!options.form) return null
-            const filled = yield* turn.askForm(
-              interrupt.id,
-              interrupt.message ?? interrupt.reason,
-              (interrupt.responseSchema ?? { type: 'object', properties: {} }) as JsonObject,
-            )
-            entries.push(
-              filled.submitted
-                ? { interruptId: interrupt.id, status: 'resolved', payload: filled.values }
-                : { interruptId: interrupt.id, status: 'cancelled' },
-            )
-          }
-          return entries
-        }
-        for (let run = 1; ; run++) {
-          if (run > maxRuns) throw new Error(`The AG-UI agent made more than ${maxRuns} runs.`)
-          const runInput: RunAgentInput = {
-            threadId: config.threadId ?? input.turnId,
-            runId: `${input.turnId}-r${run}`,
-            messages: [...messages],
-            tools,
-            context: [],
-            state: {},
-            forwardedProps: config.forwardedProps ?? {},
-            ...(resume.length > 0 ? { resume } : {}),
-          }
-          // A new controller for each run: `abortRun` of an HttpAgent aborts it.
-          if (remote instanceof HttpAgent) remote.abortController = new AbortController()
-          const assistant = { text: '', calls: [] as AgUiToolCall[] }
-          let interrupts: readonly Interrupt[] = []
-          const open = new Map<string, OpenCall>()
-          let chunkCall: string | null = null
-          const endCall = (id: string): AgentEvent[] => {
-            const call = open.get(id)
-            if (!call) return []
-            open.delete(id)
-            const args = parseArguments(call.args, call.name)
-            const local = turn.isLocalTool(call.name)
-            if (local)
-              assistant.calls.push({
-                id: call.id,
-                type: 'function',
-                function: { name: call.name, arguments: call.args || '{}' },
-              })
-            // A remote call waits: an interrupt can ask for its approval before it runs.
-            return turn.toolCall(call.id, call.name, args, { local, defer: !local })
-          }
-          const openCall = (id: string, name: string) => {
-            if (!open.has(id)) open.set(id, { id, name, args: '' })
-          }
-          const closeChunk = (): AgentEvent[] => {
-            if (chunkCall === null) return []
-            const id = chunkCall
-            chunkCall = null
-            return endCall(id)
-          }
-
-          for await (const event of eventsOf(remote.run(runInput), turn.signal)) {
-            if (event.type !== EventType.TOOL_CALL_CHUNK) yield* closeChunk()
-            const data = event as AgUiEvent
-            switch (data.type) {
-              case EventType.TEXT_MESSAGE_CONTENT:
-              case EventType.TEXT_MESSAGE_CHUNK:
-                if (data.delta) {
-                  assistant.text += data.delta
-                  yield* turn.text(data.delta)
-                }
-                break
-              case EventType.TOOL_CALL_START:
-                openCall(data.toolCallId, data.toolCallName)
-                break
-              case EventType.TOOL_CALL_ARGS: {
-                const call = open.get(data.toolCallId)
-                if (call) call.args += data.delta
-                break
-              }
-              case EventType.TOOL_CALL_END:
-                yield* endCall(data.toolCallId)
-                break
-              case EventType.TOOL_CALL_CHUNK: {
-                const id: string | null = data.toolCallId ?? chunkCall
-                if (id === null) break
-                if (id !== chunkCall) yield* closeChunk()
-                if (data.toolCallName) openCall(id, data.toolCallName)
-                chunkCall = id
-                const call = open.get(id)
-                if (call && data.delta) call.args += data.delta
-                break
-              }
-              case EventType.TOOL_CALL_RESULT:
-                yield* turn.toolResult(data.toolCallId, {
-                  ok: true,
-                  value: contentText(data.content),
-                })
-                break
-              case EventType.RUN_ERROR:
-                throw new Error(data.message || 'The AG-UI run failed.')
-              case EventType.RUN_FINISHED: {
-                const usage = usageOf(data.usage)
-                if (usage) yield* turn.usage(usage)
-                if (data.outcome?.type === 'interrupt') interrupts = data.outcome.interrupts
-                break
-              }
-            }
-          }
-          yield* closeChunk()
-          if (turn.signal.aborted) return
-          const entries = interrupts.length > 0 ? yield* answer(interrupts) : []
-          if (entries === null) return
-          resume = entries
-          if (assistant.calls.length === 0 && entries.length === 0) return
-          const results = yield* turn.runTools()
-          if (assistant.text !== '' || assistant.calls.length > 0)
-            messages.push({
-              id: `${input.turnId}-a${run}`,
-              role: 'assistant',
-              content: assistant.text,
-              ...(assistant.calls.length > 0 ? { toolCalls: assistant.calls } : {}),
-            })
-          for (const part of results)
-            if (part.type === 'tool-result')
-              messages.push({
-                id: `${input.turnId}-a${run}-${part.id}`,
-                role: 'tool',
-                toolCallId: part.id,
-                content: part.result,
-                ...(part.isError ? { error: part.result } : {}),
-              })
-        }
-      },
+      turn => this.#turns(input, turn, { turn, config, options, answers }),
     )
+  }
+
+  async *#oneRun(
+    runInput: RunAgentInput,
+    turn: AgentTurn,
+    context: InterruptContext,
+  ): AsyncGenerator<AgentEvent, { state: RunState; entries: ResumeEntry[] } | null> {
+    const remote = this.#agent
+    // A new controller for each run: `abortRun` of an HttpAgent aborts it.
+    if (remote instanceof HttpAgent) remote.abortController = new AbortController()
+    const state = new RunState(turn)
+    for await (const event of eventsOf(remote.run(runInput), turn.signal))
+      yield* state.handle(event)
+    yield* state.closeChunk()
+    if (turn.signal.aborted) return null
+    const entries = state.interrupts.length > 0 ? yield* answerAll(context, state.interrupts) : []
+    return entries === null ? null : { state, entries }
+  }
+
+  async *#turns(
+    input: TurnInput,
+    turn: AgentTurn,
+    context: InterruptContext,
+  ): AsyncGenerator<AgentEvent, void> {
+    const config = this.config
+    const messages = toAgUiMessages(input.history, input.turnId)
+    const tools: AgUiTool[] = turn.definitions.map(tool => ({
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.inputSchema,
+    }))
+    const maxRuns = config.maxRuns ?? 8
+    turn.signal.addEventListener('abort', () => this.#agent.abortRun(), { once: true })
+    /** The answers to the interrupts of the run before, for the next run. */
+    let resume: ResumeEntry[] = []
+    for (let run = 1; ; run++) {
+      if (run > maxRuns) throw new Error(`The AG-UI agent made more than ${maxRuns} runs.`)
+      const runInput = runInputOf(input, run, { messages, tools, resume }, config)
+      const done = yield* this.#oneRun(runInput, turn, context)
+      if (done === null) return
+      resume = done.entries
+      const { assistant } = done.state
+      if (assistant.calls.length === 0 && resume.length === 0) return
+      const results = yield* turn.runTools()
+      const id = `${input.turnId}-a${run}`
+      messages.push(...assistantMessages(id, assistant), ...toolMessages(results, id))
+    }
   }
 }
