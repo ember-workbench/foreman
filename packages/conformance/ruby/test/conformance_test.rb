@@ -46,6 +46,30 @@ class ConformanceTest < Minitest::Test
     end
   end
 
+  # The old matcher failed with SystemStackError at 2219 nested lists and 3274 nested objects.
+  def test_nested_values_deeper_than_the_old_limit
+    [->(inner) { { "a" => inner } }, ->(inner) { [inner] }].each do |wrap|
+      expected = "$capture:x"
+      actual = "deep"
+      5000.times do
+        expected = wrap.call(expected)
+        actual = wrap.call(actual)
+      end
+      assert_equal({ ok: true, captures: { "x" => "deep" } }, ForemanConformance.match(expected, actual))
+    end
+  end
+
+  def test_the_path_of_a_mismatch_in_a_deep_object
+    expected = 1
+    actual = 2
+    5000.times do
+      expected = { "a" => expected }
+      actual = { "a" => actual }
+    end
+    assert_equal({ ok: false, path: (["a"] * 5000).join("."), message: "expected 1, got 2" },
+                 ForemanConformance.match(expected, actual))
+  end
+
   def test_the_event_fixture_has_valid_and_invalid_events_with_paths
     events = ForemanConformance.fixture("events")
     assert_operator events["valid"].length, :>=, 8

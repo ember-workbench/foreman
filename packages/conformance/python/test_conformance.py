@@ -92,6 +92,23 @@ class CasesTest(unittest.TestCase):
 class MatcherTest(unittest.TestCase):
     """One test for each row of the matcher fixture."""
 
+    def test_nested_values_deeper_than_the_old_limit(self):
+        # The old matcher failed with RecursionError at 997 levels.
+        for wrap in (lambda inner: {"a": inner}, lambda inner: [inner]):
+            expected, actual = "$capture:x", "deep"
+            for _ in range(3000):
+                expected, actual = wrap(expected), wrap(actual)
+            self.assertEqual({"ok": True, "captures": {"x": "deep"}}, fc.match(expected, actual))
+
+    def test_the_path_of_a_mismatch_in_a_deep_object(self):
+        expected, actual = 1, 2
+        for _ in range(3000):
+            expected, actual = {"a": expected}, {"a": actual}
+        result = fc.match(expected, actual)
+        self.assertEqual(
+            {"ok": False, "path": ".".join(["a"] * 3000), "message": "expected 1, got 2"}, result
+        )
+
 
 def _matcher_test(row):
     def test(self):
