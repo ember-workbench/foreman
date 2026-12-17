@@ -479,12 +479,9 @@ export class SessionRuntime {
     resume: { toolCallId: string; approved: boolean; reason: string | undefined },
   ): Promise<void> {
     const { toolCallId, approved, reason } = resume
-    const turnSnapshot = await this.#snapshot('turn', turn.id)
-    const callSnapshot = await this.#snapshot('tool-call', toolCallId)
-    const call = await this.#resources.get('tool-call', toolCallId)
-    if (turnSnapshot === null || callSnapshot === null || call === null) return
-    const turnMachine = restoreMachine('turn', turnSnapshot)
-    const callMachine = restoreMachine('tool-call', callSnapshot)
+    const restored = await this.#restoreOrphan(turn.id, toolCallId)
+    if (restored === null) return
+    const { turnMachine, callMachine, call } = restored
     const turnEvent = (event: TurnEventName, args: JsonValue[] = []) =>
       this.#machineEvent(sessionId, { machine: 'turn', id: turn.id, event }, turnMachine, args)
     const callEvent: CallEvent = (event, args = []) =>
@@ -497,20 +494,39 @@ export class SessionRuntime {
     if (turnMachine.can.answerHuman) await turnEvent('answerHuman')
     const toolId = call.relationships?.tool?.data?.id
     const tool = toolId === undefined ? null : await this.#resources.get('tool', toolId)
-    let saved: Partial<RecordOf<'tool-call'>['attributes']>
-    if (approved && tool !== null && callMachine.can.approve) {
-      const ref = { sessionId, turnId: turn.id, toolCallId }
-      saved = await this.#resumeCall(ref, tool, call, callEvent)
-    } else {
-      const why = reason ?? 'The tool of the call does not exist.'
-      if (callMachine.can.deny) await callEvent('deny', [why])
-      saved = { result: null, error: why }
-    }
+    const saved =
+      approved && tool !== null && callMachine.can.approve
+        ? await this.#resumeCall({ sessionId, turnId: turn.id, toolCallId }, tool, call, callEvent)
+        : await this.#denyCall(callMachine, callEvent, reason)
     this.#publish(await this.#resources.patch('tool-call', toolCallId, saved), sessionId)
     if (turnMachine.can.receiveToolResult) await turnEvent('receiveToolResult', [toolCallId])
     if (turnMachine.can.fail) await turnEvent('fail', [RESTARTED])
     const session = await this.machineOf(sessionId)
     if (session.can.stopAgents) await this.#sessionEvent(sessionId, 'stop', [])
+  }
+
+  /** The machines of a turn and of a tool call from their snapshots, or null when one is missing. */
+  async #restoreOrphan(turnId: string, toolCallId: string) {
+    const turnSnapshot = await this.#snapshot('turn', turnId)
+    const callSnapshot = await this.#snapshot('tool-call', toolCallId)
+    const call = await this.#resources.get('tool-call', toolCallId)
+    if (turnSnapshot === null || callSnapshot === null || call === null) return null
+    return {
+      turnMachine: restoreMachine('turn', turnSnapshot),
+      callMachine: restoreMachine('tool-call', callSnapshot),
+      call,
+    }
+  }
+
+  /** Denies a tool call of an orphan, and gives the attributes to keep. */
+  async #denyCall(
+    callMachine: ToolCallMachine,
+    callEvent: CallEvent,
+    reason: string | undefined,
+  ): Promise<Partial<RecordOf<'tool-call'>['attributes']>> {
+    const why = reason ?? 'The tool of the call does not exist.'
+    if (callMachine.can.deny) await callEvent('deny', [why])
+    return { result: null, error: why }
   }
 
   /** Runs an approved tool call of an orphan, and gives the attributes to keep. */
@@ -832,20 +848,11 @@ export class SessionRuntime {
 
   /** Runs an agent turn on the core Agent of the agent (ADR 0027). */
   async #runAgent(agents: AgentFactory, context: RunContext): Promise<void> {
-    const { sessionId, turn, machine, signal } = context
-    const turnTarget = (event: TurnEventName): MachineTarget => ({
-      machine: 'turn',
-      id: turn.id,
-      event,
-    })
+    const { sessionId, machine } = context
     try {
       await this.#streamAgent(agents, context)
     } catch (error) {
-      if (!signal.aborted) this.#options.onError?.(error)
-      if (signal.aborted && machine.can.cancel)
-        await this.#machineEvent(sessionId, turnTarget('cancel'), machine, [])
-      else if (machine.can.fail)
-        await this.#machineEvent(sessionId, turnTarget('fail'), machine, [message(error)])
+      await this.#failAgent(context, error)
     }
     if (machine.state.value === 'cancelled') {
       if ((await this.#liveOf(sessionId)).session.can.stopAgents)
@@ -853,8 +860,16 @@ export class SessionRuntime {
       return
     }
     if (machine.state.value !== 'done' && machine.can.fail)
-      await this.#machineEvent(sessionId, turnTarget('fail'), machine, ['The agent stopped.'])
+      await this.#turnEvent(context, 'fail', ['The agent stopped.'])
     await this.#endRun(context, machine.state.value === 'done' ? 'done' : 'error')
+  }
+
+  /** The run of the core Agent threw: the turn is cancelled when it stopped, else it fails. */
+  async #failAgent(context: RunContext, error: unknown): Promise<void> {
+    const { signal, machine } = context
+    if (!signal.aborted) this.#options.onError?.(error)
+    if (signal.aborted && machine.can.cancel) await this.#turnEvent(context, 'cancel')
+    else if (machine.can.fail) await this.#turnEvent(context, 'fail', [message(error)])
   }
 
   /** Runs the core Agent, and keeps each of its events. */

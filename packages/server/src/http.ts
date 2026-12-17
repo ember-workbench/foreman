@@ -221,31 +221,9 @@ function handlersFor(type: ResourceType, options: HttpOptions): TypeHandlers {
     case 'turn':
       return {
         async create(body, principal, span) {
-          const sessionId = relatedId(body, 'session')
-          if (sessionId === undefined)
-            throw new ResourceError(
-              'invalid',
-              'A turn needs a session.',
-              '/data/relationships/session',
-            )
+          const { sessionId, agents } = await checkTurnBody({ resources, runtime }, body, principal)
           const attributes = attributesOf(body)
-          const author = attributes['author']
-          if (author === 'user' && attributes['authorId'] !== principal.id)
-            throw new ResourceError(
-              'invalid',
-              'The authorId of a user turn is the id of the user.',
-              '/data/attributes/authorId',
-            )
-          if ((await resources.get('session', sessionId)) === null)
-            throw new ResourceError(
-              'invalid',
-              `No session has the id ${sessionId}.`,
-              '/data/relationships/session',
-            )
-          if (await runtime.isBusy(sessionId))
-            throw new ResourceError('session-busy', 'An agent turn of the session runs.')
-          const agents = relatedIds(body, 'agents')
-          if (author === 'agent')
+          if (attributes['author'] === 'agent')
             await checkAgentTurn({ resources, runtime }, sessionId, attributes, agents)
           const turn = await resources.create('turn', body)
           if (turn.attributes.author === 'agent') {
@@ -386,6 +364,34 @@ async function existingRecords(
     if (record !== null) found.push(record)
   }
   return found
+}
+
+/** Checks the session and the author of a new turn. */
+async function checkTurnBody(
+  deps: { resources: Resources; runtime: SessionRuntime },
+  body: unknown,
+  principal: Principal,
+): Promise<{ sessionId: string; agents: string[] | undefined }> {
+  const { resources, runtime } = deps
+  const sessionId = relatedId(body, 'session')
+  if (sessionId === undefined)
+    throw new ResourceError('invalid', 'A turn needs a session.', '/data/relationships/session')
+  const attributes = attributesOf(body)
+  if (attributes['author'] === 'user' && attributes['authorId'] !== principal.id)
+    throw new ResourceError(
+      'invalid',
+      'The authorId of a user turn is the id of the user.',
+      '/data/attributes/authorId',
+    )
+  if ((await resources.get('session', sessionId)) === null)
+    throw new ResourceError(
+      'invalid',
+      `No session has the id ${sessionId}.`,
+      '/data/relationships/session',
+    )
+  if (await runtime.isBusy(sessionId))
+    throw new ResourceError('session-busy', 'An agent turn of the session runs.')
+  return { sessionId, agents: relatedIds(body, 'agents') }
 }
 
 /** Checks that the session can take an agent turn. */
