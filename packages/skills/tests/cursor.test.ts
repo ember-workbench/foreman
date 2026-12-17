@@ -73,6 +73,12 @@ describe('the Cursor rule codec (.mdc)', () => {
     expect(read.description).toBe('Title')
   })
 
+  it('pins a rule with alwaysApply true as text, and gives a default description', () => {
+    const read = cursorRule.decode('---\nalwaysApply: true\n---\n', { name: 'a' })
+    expect(read.pinned).toBe(true)
+    expect(read.description).toBe('A Cursor rule.')
+  })
+
   it('refuses a rule with no name, or a bad line', () => {
     expect(() => cursorRule.decode(text)).toThrow(InvalidSkillError)
     expect(() => cursorRule.decode('---\nnot a field\n---\n', { name: 'a' })).toThrow(
