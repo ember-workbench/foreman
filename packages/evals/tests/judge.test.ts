@@ -179,6 +179,9 @@ describe('runEval checks each field of a spec', () => {
     [{ type: 'turnState', state: 'nope' }, 'needs a "state" of pending, streaming'],
     [{ type: 'judge' }, 'needs a string "rubric"'],
     [{ type: 'textContains', pattern: '(' }, 'has a pattern that is not valid'],
+    [{ type: 'textExcludes' }, 'needs "text" or "pattern"'],
+    [{ type: 'maxSteps' }, 'needs a number "max"'],
+    [{ type: 'maxCostUsd', max: '1' }, 'needs a number "max"'],
   ])('%j', async (spec, message) => {
     await expect(
       runEval({
