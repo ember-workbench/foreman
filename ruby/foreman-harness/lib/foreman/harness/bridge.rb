@@ -130,26 +130,10 @@ module Foreman
           return @fallback_write ? @fallback_write.call(write) : reject(422, "This room takes no writes.")
         end
 
-        op = write[:op]
-        return reject(422, "A session room takes only events.") unless op["op"] == "upsert"
+        event, refusal = parse_write(write[:op], session_id)
+        return refusal if refusal
 
-        data = op["document"]["data"]
-        unless data.is_a?(Hash) && data["type"] == EVENT_TYPE && data["attributes"].is_a?(Hash)
-          return reject(422, "A write must be one #{EVENT_TYPE} resource.")
-        end
-
-        parsed = Events.parse_event(data["attributes"]["event"], from: :client)
-        return reject(422, "The event is not valid: #{parsed[:error][:path]} #{parsed[:error][:message]}") unless parsed[:ok]
-
-        event = parsed[:event]
-        unless event["type"] == "tool.result" && event["session"] == session_id
-          return reject(422, "The event must be a tool.result of the session of the room.")
-        end
-
-        pending = @lock.synchronize do
-          found = @pending[event["toolCall"]]
-          @pending.delete(event["toolCall"]) if found && found[:session] == session_id
-        end
+        pending = claim_pending(event["toolCall"], session_id)
         return reject(409, "No tool call of this session waits for this result.") if pending.nil?
 
         @listeners.each { |listener| listener.call(event) }
@@ -158,6 +142,36 @@ module Foreman
       end
 
       private
+
+      # Takes the waiting tool call of the session out of the list. Gives nil when none waits.
+      def claim_pending(tool_call, session_id)
+        @lock.synchronize do
+          found = @pending[tool_call]
+          @pending.delete(tool_call) if found && found[:session] == session_id
+        end
+      end
+
+      # Checks the write of a session room. Gives [event, nil], or [nil, the refusal].
+      def parse_write(op, session_id)
+        return [nil, reject(422, "A session room takes only events.")] unless op["op"] == "upsert"
+
+        data = op["document"]["data"]
+        unless data.is_a?(Hash) && data["type"] == EVENT_TYPE && data["attributes"].is_a?(Hash)
+          return [nil, reject(422, "A write must be one #{EVENT_TYPE} resource.")]
+        end
+
+        parsed = Events.parse_event(data["attributes"]["event"], from: :client)
+        unless parsed[:ok]
+          return [nil, reject(422, "The event is not valid: #{parsed[:error][:path]} #{parsed[:error][:message]}")]
+        end
+
+        event = parsed[:event]
+        unless event["type"] == "tool.result" && event["session"] == session_id
+          return [nil, reject(422, "The event must be a tool.result of the session of the room.")]
+        end
+
+        [event, nil]
+      end
 
       def server = @server.respond_to?(:call) ? @server.call : @server
 
