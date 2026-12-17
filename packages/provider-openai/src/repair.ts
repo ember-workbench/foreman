@@ -35,40 +35,55 @@ function readString(text: string, start: number): [string, number] {
   return [`"${value}"`, index + 1]
 }
 
+interface NormalizeState {
+  out: string
+  stack: string[]
+  /** The first value is complete. */
+  done: boolean
+}
+
+/** Adds a bracket to the output. A closing bracket can end the first value. */
+function addBracket(char: string, state: NormalizeState): void {
+  if (char === '{' || char === '[') {
+    state.stack.push(char)
+    state.out += char
+    return
+  }
+  state.out = state.out.replace(/,\s*$/, '')
+  state.stack.pop()
+  state.out += char
+  if (state.stack.length === 0) state.done = true
+}
+
+/** Adds the part of the text at `index` to the output. Gives the next index. */
+function normalizeStep(text: string, index: number, state: NormalizeState): number {
+  const char = text[index]
+  if (char === '"' || char === "'") {
+    const [value, next] = readString(text, index)
+    state.out += value
+    return next
+  }
+  if (/[A-Za-z_]/.test(char)) {
+    const word = /^[A-Za-z_]+/.exec(text.slice(index))?.[0] ?? char
+    state.out += WORDS[word] ?? word
+    return index + word.length
+  }
+  if ('{[}]'.includes(char)) addBracket(char, state)
+  else state.out += char
+  return index + 1
+}
+
 /**
  * Makes JSON from almost-JSON: single quotes, Python values (True, False, None), trailing
  * commas, and brackets and strings that are not closed. It stops after the first value.
  */
 function normalize(text: string): string {
-  let out = ''
-  const stack: string[] = []
+  const state: NormalizeState = { out: '', stack: [], done: false }
   let index = 0
-  while (index < text.length) {
-    const char = text[index]
-    if (char === '"' || char === "'") {
-      const [value, next] = readString(text, index)
-      out += value
-      index = next
-      continue
-    }
-    if (char === '{' || char === '[') {
-      stack.push(char)
-      out += char
-    } else if (char === '}' || char === ']') {
-      out = out.replace(/,\s*$/, '')
-      stack.pop()
-      out += char
-      if (stack.length === 0) return out
-    } else if (/[A-Za-z_]/.test(char)) {
-      const word = /^[A-Za-z_]+/.exec(text.slice(index))?.[0] ?? char
-      out += WORDS[word] ?? word
-      index += word.length
-      continue
-    } else out += char
-    index += 1
-  }
-  out = out.replace(/,\s*$/, '')
-  while (stack.length > 0) out += CLOSE[stack.pop() ?? '{']
+  while (index < text.length && !state.done) index = normalizeStep(text, index, state)
+  if (state.done) return state.out
+  let out = state.out.replace(/,\s*$/, '')
+  while (state.stack.length > 0) out += CLOSE[state.stack.pop() ?? '{']
   return out
 }
 
@@ -122,6 +137,20 @@ function toCall(value: JsonValue | undefined, tools: ReadonlySet<string>): TextT
 const TAG = /<tool_call>([\s\S]*?)(?:<\/tool_call>|$)/g
 const PREFIXES = ['[TOOL_CALLS]', '<|python_tag|>']
 
+/** Reads the `<tool_call>` tags of the text. Gives null when a tag has no valid call. */
+function parseTagged(
+  text: string,
+  tools: ReadonlySet<string>,
+): { text: string; calls: TextToolCall[] } | null {
+  const calls: TextToolCall[] = []
+  for (const match of text.matchAll(TAG)) {
+    const call = toCall(repairJson(match[1]), tools)
+    if (!call) return null
+    calls.push(call)
+  }
+  return { text: text.replace(TAG, '').trim(), calls }
+}
+
 /**
  * Reads the tool calls that a model wrote in its text. Each call must name a known tool.
  * Gives the calls and the text that is not a call, or null when the text has no valid call.
@@ -130,15 +159,7 @@ export function parseToolCallsInText(
   text: string,
   tools: ReadonlySet<string>,
 ): { text: string; calls: TextToolCall[] } | null {
-  if (text.includes('<tool_call>')) {
-    const calls: TextToolCall[] = []
-    for (const match of text.matchAll(TAG)) {
-      const call = toCall(repairJson(match[1]), tools)
-      if (!call) return null
-      calls.push(call)
-    }
-    return { text: text.replace(TAG, '').trim(), calls }
-  }
+  if (text.includes('<tool_call>')) return parseTagged(text, tools)
   let body = text.trim()
   for (const prefix of PREFIXES) if (body.startsWith(prefix)) body = body.slice(prefix.length)
   const value = repairJson(body)
@@ -154,16 +175,21 @@ export function parseToolCallsInText(
 
 const MARKERS = ['<tool_call>', ...PREFIXES]
 
-/** Can the start of the answer be a call? `hold` holds the rest; `wait` needs more text. */
-function startKind(text: string): 'hold' | 'wait' | 'no' {
-  if (text === '') return 'wait'
-  if (text.startsWith('{') || text.startsWith('```') || /^\[\s*\{/.test(text)) return 'hold'
-  if (/^\[\s*$/.test(text) || '```'.startsWith(text)) return 'wait'
+/** Does the text start with a marker (`hold`), or can it become one (`wait`)? */
+function markerKind(text: string): 'hold' | 'wait' | 'no' {
   for (const marker of MARKERS) {
     if (text.startsWith(marker)) return 'hold'
     if (marker.startsWith(text)) return 'wait'
   }
   return 'no'
+}
+
+/** Can the start of the answer be a call? `hold` holds the rest; `wait` needs more text. */
+function startKind(text: string): 'hold' | 'wait' | 'no' {
+  if (text === '') return 'wait'
+  if (text.startsWith('{') || text.startsWith('```') || /^\[\s*\{/.test(text)) return 'hold'
+  if (/^\[\s*$/.test(text) || '```'.startsWith(text)) return 'wait'
+  return markerKind(text)
 }
 
 /** The length of the longest end of the text that is the start of a marker. */
