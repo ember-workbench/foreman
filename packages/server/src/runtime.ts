@@ -153,6 +153,40 @@ interface RunContext {
   tracer: TurnTracer
 }
 
+/** What a run of an agent turn needs at its start. */
+interface TurnStart {
+  sessionId: string
+  turn: RecordOf<'turn'>
+  agent: RecordOf<'agent'>
+  user: string | null
+  link: SpanContext | undefined
+}
+
+/** The ids of a tool call. */
+interface ToolRef {
+  sessionId: string
+  turnId: string
+  toolCallId: string
+}
+
+/** The text and the thinking of the assistant message that a run streams. */
+interface StreamState {
+  assistant: RecordOf<'message'> | null
+  text: string
+  thinking: MessagePart[]
+}
+
+/** Sends an event to the machine of a tool call. */
+type CallEvent = (event: ToolCallEventName, args?: JsonValue[]) => Promise<void>
+
+/** One tool call that the runtime checks, approves and runs. */
+interface CallStep {
+  id: string
+  tool: RecordOf<'tool'> | null
+  call: ToolCallRequest
+  callEvent: CallEvent
+}
+
 interface Live {
   session: SessionMachine
   turns: Map<string, { machine: TurnMachine; abort: AbortController; done: Promise<void> }>
@@ -341,7 +375,7 @@ export class SessionRuntime {
       throw new ResourceError('conflict', 'The session is not ready for an agent turn.')
     live.stopped = false
     await this.#sessionEvent(sessionId, 'submit', [[...(options.agents ?? [agent.id])]])
-    this.#runTurn(live, sessionId, turn, agent, user, options.link)
+    this.#runTurn(live, { sessionId, turn, agent, user, link: options.link })
   }
 
   /**
@@ -349,30 +383,19 @@ export class SessionRuntime {
    * the turn to the next agent of the queue, the run of the next turn starts. The next turn has
    * this turn as its parent (ADR 0101).
    */
-  #runTurn(
-    live: Live,
-    sessionId: string,
-    turn: RecordOf<'turn'>,
-    agent: RecordOf<'agent'>,
-    user: string | null,
-    link: SpanContext | undefined,
-  ): void {
+  #runTurn(live: Live, start: TurnStart): void {
     const machine = new TurnMachine()
     const abort = new AbortController()
     const entry = { machine, abort, done: Promise.resolve() }
-    live.turns.set(turn.id, entry)
-    entry.done = this.#traced(sessionId, turn, agent, machine, abort.signal, user, link)
-      .finally(() => live.turns.delete(turn.id))
-      .then(() => this.#nextAgent(live, sessionId, turn, user, link))
+    live.turns.set(start.turn.id, entry)
+    entry.done = this.#traced(start, machine, abort.signal)
+      .finally(() => live.turns.delete(start.turn.id))
+      .then(() => this.#nextAgent(live, start))
   }
 
-  async #nextAgent(
-    live: Live,
-    sessionId: string,
-    previous: RecordOf<'turn'>,
-    user: string | null,
-    link: SpanContext | undefined,
-  ): Promise<void> {
+  /** Starts the turn of the next agent of the queue. The turn of `start` is its parent. */
+  async #nextAgent(live: Live, start: TurnStart): Promise<void> {
+    const { sessionId, turn: previous } = start
     const holder = live.session.holder
     if (live.stopped === true || live.session.state.value !== 'agentTurn' || holder === null) return
     const agent = await this.#options.registry.get('agent', holder)
@@ -388,7 +411,7 @@ export class SessionRuntime {
       },
     })
     this.#publish(turn, sessionId)
-    this.#runTurn(live, sessionId, turn, agent, user, link)
+    this.#runTurn(live, { ...start, turn, agent })
     await this.settled(turn.id)
   }
 
@@ -406,21 +429,19 @@ export class SessionRuntime {
     if (approval.attributes.state !== 'pending')
       throw new ResourceError('invalid', 'The approval has an answer.', '/data/attributes/answer')
     if (approval.attributes.kind === 'form') return this.#answerForm(approval, answer)
-    const approved = answer === true || answer === 'approve' || answer === 'approved'
+    const approved = isApproval(answer)
     const reason = approved ? undefined : 'The user denied the tool call.'
     const answered = await this.#resources.patch('approval', approval.id, {
       answer,
       state: 'answered',
     })
-    const turnId = approval.relationships?.turn?.data?.id
-    const toolCall = approval.relationships?.toolCall?.data?.id
-    const turn = turnId === undefined ? null : await this.#resources.get('turn', turnId)
-    const sessionId = turn?.relationships?.session?.data?.id
-    if (sessionId === undefined || turn === null || toolCall === undefined) {
+    const target = await this.#approvalTarget(approval)
+    if (target === null) {
       this.#approvals.get(approval.id)?.(approved, reason)
       this.#approvals.delete(approval.id)
       return answered
     }
+    const { sessionId, turn, toolCall } = target
     this.#publish(answered, sessionId)
     const runs = this.#approvals.has(approval.id)
     this.#options.bridge.emit(sessionId, {
@@ -431,8 +452,20 @@ export class SessionRuntime {
       approved,
       ...(reason === undefined ? {} : { reason }),
     })
-    if (!runs) await this.#resumeOrphan(sessionId, turn, toolCall, approved, reason)
+    if (!runs) await this.#resumeOrphan(sessionId, turn, { toolCallId: toolCall, approved, reason })
     return answered
+  }
+
+  /** The session, the turn and the tool call of an approval, or null when one is missing. */
+  async #approvalTarget(
+    approval: RecordOf<'approval'>,
+  ): Promise<{ sessionId: string; turn: RecordOf<'turn'>; toolCall: string } | null> {
+    const turnId = approval.relationships?.turn?.data?.id
+    const toolCall = approval.relationships?.toolCall?.data?.id
+    const turn = turnId === undefined ? null : await this.#resources.get('turn', turnId)
+    const sessionId = turn?.relationships?.session?.data?.id
+    if (sessionId === undefined || turn === null || toolCall === undefined) return null
+    return { sessionId, turn, toolCall }
   }
 
   /**
@@ -443,19 +476,15 @@ export class SessionRuntime {
   async #resumeOrphan(
     sessionId: string,
     turn: RecordOf<'turn'>,
-    toolCallId: string,
-    approved: boolean,
-    reason: string | undefined,
+    resume: { toolCallId: string; approved: boolean; reason: string | undefined },
   ): Promise<void> {
-    const turnSnapshot = await this.#snapshot('turn', turn.id)
-    const callSnapshot = await this.#snapshot('tool-call', toolCallId)
-    const call = await this.#resources.get('tool-call', toolCallId)
-    if (turnSnapshot === null || callSnapshot === null || call === null) return
-    const turnMachine = restoreMachine('turn', turnSnapshot)
-    const callMachine = restoreMachine('tool-call', callSnapshot)
+    const { toolCallId, approved, reason } = resume
+    const restored = await this.#restoreOrphan(turn.id, toolCallId)
+    if (restored === null) return
+    const { turnMachine, callMachine, call } = restored
     const turnEvent = (event: TurnEventName, args: JsonValue[] = []) =>
       this.#machineEvent(sessionId, { machine: 'turn', id: turn.id, event }, turnMachine, args)
-    const callEvent = (event: ToolCallEventName, args: JsonValue[] = []) =>
+    const callEvent: CallEvent = (event, args = []) =>
       this.#machineEvent(
         sessionId,
         { machine: 'tool-call', id: toolCallId, event },
@@ -465,33 +494,66 @@ export class SessionRuntime {
     if (turnMachine.can.answerHuman) await turnEvent('answerHuman')
     const toolId = call.relationships?.tool?.data?.id
     const tool = toolId === undefined ? null : await this.#resources.get('tool', toolId)
-    let saved: Partial<RecordOf<'tool-call'>['attributes']>
-    if (approved && tool !== null && callMachine.can.approve) {
-      await callEvent('approve')
-      const { name, arguments: args } = call.attributes
-      const result = await this.#execute(
-        sessionId,
-        turn.id,
-        toolCallId,
-        tool,
-        { name, arguments: args },
-        new AbortController().signal,
-      )
-      if (result.ok) await callEvent('succeed')
-      else await callEvent('fail', [result.error.message])
-      saved = result.ok
-        ? { result: result.result, error: null }
-        : { result: null, error: result.error.message }
-    } else {
-      const why = reason ?? 'The tool of the call does not exist.'
-      if (callMachine.can.deny) await callEvent('deny', [why])
-      saved = { result: null, error: why }
-    }
+    const saved =
+      approved && tool !== null && callMachine.can.approve
+        ? await this.#resumeCall(
+            { sessionId, turnId: turn.id, toolCallId },
+            { tool, call },
+            callEvent,
+          )
+        : await this.#denyCall(callMachine, callEvent, reason)
     this.#publish(await this.#resources.patch('tool-call', toolCallId, saved), sessionId)
     if (turnMachine.can.receiveToolResult) await turnEvent('receiveToolResult', [toolCallId])
     if (turnMachine.can.fail) await turnEvent('fail', [RESTARTED])
     const session = await this.machineOf(sessionId)
     if (session.can.stopAgents) await this.#sessionEvent(sessionId, 'stop', [])
+  }
+
+  /** The machines of a turn and of a tool call from their snapshots, or null when one is missing. */
+  async #restoreOrphan(turnId: string, toolCallId: string) {
+    const turnSnapshot = await this.#snapshot('turn', turnId)
+    const callSnapshot = await this.#snapshot('tool-call', toolCallId)
+    const call = await this.#resources.get('tool-call', toolCallId)
+    if (turnSnapshot === null || callSnapshot === null || call === null) return null
+    return {
+      turnMachine: restoreMachine('turn', turnSnapshot),
+      callMachine: restoreMachine('tool-call', callSnapshot),
+      call,
+    }
+  }
+
+  /** Denies a tool call of an orphan, and gives the attributes to keep. */
+  async #denyCall(
+    callMachine: ToolCallMachine,
+    callEvent: CallEvent,
+    reason: string | undefined,
+  ): Promise<Partial<RecordOf<'tool-call'>['attributes']>> {
+    const why = reason ?? 'The tool of the call does not exist.'
+    if (callMachine.can.deny) await callEvent('deny', [why])
+    return { result: null, error: why }
+  }
+
+  /** Runs an approved tool call of an orphan, and gives the attributes to keep. */
+  async #resumeCall(
+    ref: ToolRef,
+    target: { tool: RecordOf<'tool'>; call: RecordOf<'tool-call'> },
+    callEvent: CallEvent,
+  ): Promise<Partial<RecordOf<'tool-call'>['attributes']>> {
+    const { tool, call } = target
+    await callEvent('approve')
+    const { name, arguments: args } = call.attributes
+    const result = await this.#execute(
+      ref,
+      tool,
+      { name, arguments: args },
+      new AbortController().signal,
+    )
+    if (result.ok) {
+      await callEvent('succeed')
+      return { result: result.result, error: null }
+    }
+    await callEvent('fail', [result.error.message])
+    return { result: null, error: result.error.message }
   }
 
   /** Cancels a turn that no run of this process runs, and its open tool calls (ADR 0124). */
@@ -524,31 +586,10 @@ export class SessionRuntime {
   }
 
   /** Runs a turn in its `invoke_agent` span (ADR 0065). */
-  async #traced(
-    sessionId: string,
-    turn: RecordOf<'turn'>,
-    agent: RecordOf<'agent'>,
-    machine: TurnMachine,
-    signal: AbortSignal,
-    user: string | null,
-    link: SpanContext | undefined,
-  ): Promise<void> {
+  async #traced(start: TurnStart, machine: TurnMachine, signal: AbortSignal): Promise<void> {
+    const { sessionId, turn, agent, user } = start
     const tracer = this.#options.tracer ?? defaultTracer()
-    const model = agent.attributes.model
-    // The run outlives the request, so the request span is a link, not the parent.
-    const links: Link[] = link === undefined ? [] : [{ context: link }]
-    const span = tracer.startSpan(`${GEN_AI_OPERATIONS.invokeAgent} ${agent.attributes.name}`, {
-      kind: SpanKind.INTERNAL,
-      links,
-      attributes: otelAttributes({
-        [GEN_AI.operationName]: GEN_AI_OPERATIONS.invokeAgent,
-        [GEN_AI.agentName]: agent.attributes.name,
-        [GEN_AI.agentId]: agent.id,
-        [GEN_AI.conversationId]: sessionId,
-        [GEN_AI.turnId]: turn.id,
-        ...(model === null ? {} : { [GEN_AI.requestModel]: model }),
-      }),
-    })
+    const span = startRunSpan(tracer, start)
     const context: RunContext = {
       sessionId,
       turn,
@@ -562,51 +603,38 @@ export class SessionRuntime {
     try {
       await this.#run(context)
     } finally {
-      const record = await this.#resources.get('turn', turn.id)
-      if (record !== null) {
-        const { usage, costUsd } = record.attributes
-        span.setAttributes({
-          [GEN_AI.usageInputTokens]: usage.inputTokens,
-          [GEN_AI.usageOutputTokens]: usage.outputTokens,
-          [GEN_AI.usageCacheReadTokens]: usage.cacheReadTokens,
-          [GEN_AI.usageCacheCreationTokens]: usage.cacheWriteTokens,
-          [GEN_AI.costUsd]: costUsd,
-        })
-      }
-      span.setAttribute(GEN_AI.turnState, machine.state.value)
-      if (machine.state.value === 'error')
-        span.setStatus({
-          code: SpanStatusCode.ERROR,
-          message: machine.error ?? 'The turn failed.',
-        })
-      span.end()
+      await this.#endRunSpan(context)
     }
+  }
+
+  /** Writes the usage and the end state of the turn into its span, and ends the span. */
+  async #endRunSpan(context: RunContext): Promise<void> {
+    const { turn, machine, span } = context
+    const record = await this.#resources.get('turn', turn.id)
+    if (record !== null) {
+      const { usage, costUsd } = record.attributes
+      span.setAttributes({
+        [GEN_AI.usageInputTokens]: usage.inputTokens,
+        [GEN_AI.usageOutputTokens]: usage.outputTokens,
+        [GEN_AI.usageCacheReadTokens]: usage.cacheReadTokens,
+        [GEN_AI.usageCacheCreationTokens]: usage.cacheWriteTokens,
+        [GEN_AI.costUsd]: costUsd,
+      })
+    }
+    span.setAttribute(GEN_AI.turnState, machine.state.value)
+    if (machine.state.value === 'error')
+      span.setStatus({
+        code: SpanStatusCode.ERROR,
+        message: machine.error ?? 'The turn failed.',
+      })
+    span.end()
   }
 
   /** Adds the usage of one model request to the turn, to the clients and to the cost tracker. */
   async #addUsage(context: RunContext, usage: TokenUsage, costUsd: number): Promise<void> {
     const { sessionId, turn, agent, user } = context
-    const current = await this.#resources.find('turn', turn.id)
-    const before = current.attributes.usage
-    const changed = await this.#resources.patch('turn', turn.id, {
-      usage: {
-        inputTokens: before.inputTokens + usage.inputTokens,
-        outputTokens: before.outputTokens + usage.outputTokens,
-        cacheReadTokens: before.cacheReadTokens + (usage.cacheReadTokens ?? 0),
-        cacheWriteTokens: before.cacheWriteTokens + (usage.cacheWriteTokens ?? 0),
-      },
-      costUsd: current.attributes.costUsd + costUsd,
-    })
-    this.#publish(changed, sessionId)
-    const session = await this.#resources.get('session', sessionId)
-    if (session !== null) {
-      const total = session.attributes.usage
-      const updated = await this.#resources.patch('session', sessionId, {
-        usage: addUsage(total, usage),
-        costUsd: (session.attributes.costUsd ?? 0) + costUsd,
-      })
-      this.#publish(updated, sessionId)
-    }
+    await this.#addTurnUsage(sessionId, turn.id, usage, costUsd)
+    await this.#addSessionUsage(sessionId, usage, costUsd)
     const budget = await this.#budgetOf(sessionId)
     if (budget !== null) {
       const used = budget.attributes.used
@@ -629,94 +657,158 @@ export class SessionRuntime {
     })
   }
 
+  async #addTurnUsage(
+    sessionId: string,
+    turnId: string,
+    usage: TokenUsage,
+    costUsd: number,
+  ): Promise<void> {
+    const current = await this.#resources.find('turn', turnId)
+    const before = current.attributes.usage
+    const changed = await this.#resources.patch('turn', turnId, {
+      usage: {
+        inputTokens: before.inputTokens + usage.inputTokens,
+        outputTokens: before.outputTokens + usage.outputTokens,
+        cacheReadTokens: before.cacheReadTokens + (usage.cacheReadTokens ?? 0),
+        cacheWriteTokens: before.cacheWriteTokens + (usage.cacheWriteTokens ?? 0),
+      },
+      costUsd: current.attributes.costUsd + costUsd,
+    })
+    this.#publish(changed, sessionId)
+  }
+
+  async #addSessionUsage(sessionId: string, usage: TokenUsage, costUsd: number): Promise<void> {
+    const session = await this.#resources.get('session', sessionId)
+    if (session === null) return
+    const updated = await this.#resources.patch('session', sessionId, {
+      usage: addUsage(session.attributes.usage, usage),
+      costUsd: (session.attributes.costUsd ?? 0) + costUsd,
+    })
+    this.#publish(updated, sessionId)
+  }
+
+  /** Sends a turn event of the run to the machine of the turn. */
+  #turnEvent(context: RunContext, event: TurnEventName, args: JsonValue[] = []): Promise<void> {
+    const target: MachineTarget = { machine: 'turn', id: context.turn.id, event }
+    return this.#machineEvent(context.sessionId, target, context.machine, args)
+  }
+
   async #run(context: RunContext): Promise<void> {
-    const { sessionId, turn, agent, machine, signal } = context
-    const turnEvent = (event: TurnEventName, args: JsonValue[] = []) =>
-      this.#machineEvent(sessionId, { machine: 'turn', id: turn.id, event }, machine, args)
     const agents = this.#options.agents
     if (agents !== undefined) return this.#runAgent(agents, context)
-    let assistant: RecordOf<'message'> | null = null
-    let text = ''
-    const thinking: MessagePart[] = []
-    const assistantMessage = async (): Promise<RecordOf<'message'>> => {
-      if (assistant === null) {
-        assistant = await this.#resources.insert('message', {
-          attributes: { role: 'assistant', parts: [] },
-          relationships: { turn: { data: { type: 'turn', id: turn.id } } },
-        })
-        this.#publish(assistant, sessionId)
-      }
-      return assistant
-    }
+    const stream: StreamState = { assistant: null, text: '', thinking: [] }
     try {
-      await turnEvent('stream')
-      const runTurn = this.#options.runTurn
-      if (runTurn === undefined) throw new Error('The server has no turn runner.')
-      const session = await this.#resources.find('session', sessionId)
-      const run: TurnRun = {
-        session,
-        turn,
-        agent,
-        history: await this.#history(sessionId, turn.id),
-        tools: await this.#toolsOf(agent),
-        signal,
-        text: async delta => {
-          if (signal.aborted) return
-          const message = await assistantMessage()
-          text += delta
-          this.#options.bridge.emit(sessionId, {
-            type: 'token.delta',
-            turn: turn.id,
-            message: message.id,
-            text: delta,
-          })
-        },
-        thinking: async (thought, signature = null) => {
-          if (signal.aborted) return
-          await assistantMessage()
-          thinking.push({ type: 'thinking', text: thought, signature })
-        },
-        callTool: call => this.#callTool(context, call),
-        addUsage: async (partial, costUsd) => {
-          const usage: TokenUsage = {
-            inputTokens: partial.inputTokens ?? 0,
-            outputTokens: partial.outputTokens ?? 0,
-            cacheReadTokens: partial.cacheReadTokens ?? 0,
-            cacheWriteTokens: partial.cacheWriteTokens ?? 0,
-          }
-          const price = priceOf(agent.attributes.model ?? '', this.#options.prices ?? MODEL_PRICES)
-          await this.#addUsage(context, usage, costUsd ?? (price ? costOf(price, usage) : 0))
-        },
-      }
-      await runTurn(run)
-      if (signal.aborted) throw new Cancelled()
-      await this.#finishMessage(sessionId, assistant, thinking, text)
-      await turnEvent('finish')
-      await this.#sessionEvent(sessionId, 'agentDone', [])
-      this.#options.bridge.emit(sessionId, {
-        type: 'notification',
-        kind: 'run-done',
-        title: `${agent.attributes.name} is done.`,
-        turn: turn.id,
-      })
+      await this.#runModel(context, stream)
+      await this.#finishMessage(context.sessionId, stream)
+      await this.#turnEvent(context, 'finish')
+      await this.#endRun(context, 'done')
     } catch (error) {
-      await this.#finishMessage(sessionId, assistant, thinking, text)
-      if (signal.aborted || error instanceof Cancelled) {
-        await turnEvent('cancel')
-        if ((await this.#liveOf(sessionId)).session.can.stopAgents)
-          await this.#sessionEvent(sessionId, 'stop', [])
-        return
-      }
-      this.#options.onError?.(error)
-      await turnEvent('fail', [message(error)])
-      await this.#sessionEvent(sessionId, 'agentDone', [])
-      this.#options.bridge.emit(sessionId, {
-        type: 'notification',
-        kind: 'error',
-        title: `The turn of ${agent.attributes.name} failed.`,
-        turn: turn.id,
-      })
+      await this.#finishMessage(context.sessionId, stream)
+      await this.#abortRun(context, error)
     }
+  }
+
+  /** Streams the turn through the `runTurn` seam. */
+  async #runModel(context: RunContext, stream: StreamState): Promise<void> {
+    const { sessionId, turn, agent, signal } = context
+    await this.#turnEvent(context, 'stream')
+    const runTurn = this.#options.runTurn
+    if (runTurn === undefined) throw new Error('The server has no turn runner.')
+    const run: TurnRun = {
+      session: await this.#resources.find('session', sessionId),
+      turn,
+      agent,
+      history: await this.#history(sessionId, turn.id),
+      tools: await this.#toolsOf(agent),
+      signal,
+      text: delta => this.#streamText(context, stream, delta),
+      thinking: (thought, signature = null) =>
+        this.#streamThinking(context, stream, thought, signature),
+      callTool: call => this.#callTool(context, call),
+      addUsage: (partial, costUsd) => this.#addPartialUsage(context, partial, costUsd),
+    }
+    await runTurn(run)
+    if (signal.aborted) throw new Cancelled()
+  }
+
+  async #assistantMessage(sessionId: string, turnId: string, stream: StreamState) {
+    if (stream.assistant === null) {
+      stream.assistant = await this.#resources.insert('message', {
+        attributes: { role: 'assistant', parts: [] },
+        relationships: { turn: { data: { type: 'turn', id: turnId } } },
+      })
+      this.#publish(stream.assistant, sessionId)
+    }
+    return stream.assistant
+  }
+
+  async #streamText(context: RunContext, stream: StreamState, delta: string): Promise<void> {
+    if (context.signal.aborted) return
+    const { sessionId, turn } = context
+    const message = await this.#assistantMessage(sessionId, turn.id, stream)
+    stream.text += delta
+    this.#options.bridge.emit(sessionId, {
+      type: 'token.delta',
+      turn: turn.id,
+      message: message.id,
+      text: delta,
+    })
+  }
+
+  async #streamThinking(
+    context: RunContext,
+    stream: StreamState,
+    thought: string,
+    signature: string | null,
+  ): Promise<void> {
+    if (context.signal.aborted) return
+    await this.#assistantMessage(context.sessionId, context.turn.id, stream)
+    stream.thinking.push({ type: 'thinking', text: thought, signature })
+  }
+
+  async #addPartialUsage(
+    context: RunContext,
+    partial: Partial<Usage>,
+    costUsd: number | undefined,
+  ): Promise<void> {
+    const usage: TokenUsage = {
+      inputTokens: partial.inputTokens ?? 0,
+      outputTokens: partial.outputTokens ?? 0,
+      cacheReadTokens: partial.cacheReadTokens ?? 0,
+      cacheWriteTokens: partial.cacheWriteTokens ?? 0,
+    }
+    const price = priceOf(
+      context.agent.attributes.model ?? '',
+      this.#options.prices ?? MODEL_PRICES,
+    )
+    await this.#addUsage(context, usage, costUsd ?? (price ? costOf(price, usage) : 0))
+  }
+
+  /** The turn ended: the session goes on, and the clients get a notification. */
+  async #endRun(context: RunContext, result: 'done' | 'error'): Promise<void> {
+    const { sessionId, turn, agent } = context
+    const name = agent.attributes.name
+    await this.#sessionEvent(sessionId, 'agentDone', [])
+    this.#options.bridge.emit(sessionId, {
+      type: 'notification',
+      kind: result === 'done' ? 'run-done' : 'error',
+      title: result === 'done' ? `${name} is done.` : `The turn of ${name} failed.`,
+      turn: turn.id,
+    })
+  }
+
+  /** The run of the model threw: the turn is cancelled when it stopped, else it fails. */
+  async #abortRun(context: RunContext, error: unknown): Promise<void> {
+    const { sessionId, signal } = context
+    if (signal.aborted || error instanceof Cancelled) {
+      await this.#turnEvent(context, 'cancel')
+      if ((await this.#liveOf(sessionId)).session.can.stopAgents)
+        await this.#sessionEvent(sessionId, 'stop', [])
+      return
+    }
+    this.#options.onError?.(error)
+    await this.#turnEvent(context, 'fail', [message(error)])
+    await this.#endRun(context, 'error')
   }
 
   /**
@@ -760,90 +852,86 @@ export class SessionRuntime {
 
   /** Runs an agent turn on the core Agent of the agent (ADR 0027). */
   async #runAgent(agents: AgentFactory, context: RunContext): Promise<void> {
-    const { sessionId, turn, agent: record, machine, signal } = context
-    // A provider can give the same tool-call id in two turns, so the resource id has the turn.
-    const callId = (coreId: string) => `${turn.id}-${coreId}`
-    const turnTarget = (event: TurnEventName): MachineTarget => ({
-      machine: 'turn',
-      id: turn.id,
-      event,
-    })
-    const texts = new Map<string, string>()
+    const { sessionId, machine } = context
     try {
-      const session = await this.#resources.find('session', sessionId)
-      const tools = (await this.#toolsOf(record)).map((tool): Tool => ({
-        name: tool.attributes.name,
-        description: tool.attributes.description,
-        inputSchema: tool.attributes.inputSchema,
-        approval: tool.attributes.approval,
-        run: async (args, context) => {
-          const result = await this.#execute(
-            sessionId,
-            turn.id,
-            callId(context.toolCallId),
-            tool,
-            { name: tool.attributes.name, arguments: args },
-            context.signal,
-          )
-          if (!result.ok) throw new Error(result.error.message)
-          return result.result
-        },
-      }))
-      // Memory is on when the host gives a store, unless the agent has `config.memory: false`.
-      const store = record.attributes.config['memory'] === false ? undefined : this.#options.memory
-      const scope = { session: sessionId, ...(context.user === null ? {} : { user: context.user }) }
-      if (store !== undefined)
-        tools.push(...memoryTools(tools, store, scope, error => this.#options.onError?.(error)))
-      const made = await this.#agentOf(agents, record, sessionId, {
-        tools,
-        session,
-        registry: this.#options.registry,
-      })
-      const agent = store === undefined ? made : withMemory(made, { store, scope })
-      const history = await this.#modelHistory(sessionId, turn.id)
-      const events = agent.run(
-        { turnId: turn.id, history },
-        {
-          signal,
-          turn: machine,
-          tracer: context.tracer,
-          form: (request, formSignal) => this.#waitForForm(sessionId, request, formSignal),
-          approve: async (request, approvalSignal) => {
-            const answer = await this.#waitForApproval(
-              sessionId,
-              turn.id,
-              callId(request.toolCall),
-              request.name,
-              approvalSignal,
-            )
-            return answer.approved ? { approved: true } : { approved: false, reason: 'denied' }
-          },
-        },
-      )
-      for await (const event of events) await this.#agentEvent(context, event, callId, texts)
+      await this.#streamAgent(agents, context)
     } catch (error) {
-      if (!signal.aborted) this.#options.onError?.(error)
-      if (signal.aborted && machine.can.cancel)
-        await this.#machineEvent(sessionId, turnTarget('cancel'), machine, [])
-      else if (machine.can.fail)
-        await this.#machineEvent(sessionId, turnTarget('fail'), machine, [message(error)])
+      await this.#failAgent(context, error)
     }
-    const name = record.attributes.name
-    const state = machine.state.value
-    if (state === 'cancelled') {
+    if (machine.state.value === 'cancelled') {
       if ((await this.#liveOf(sessionId)).session.can.stopAgents)
         await this.#sessionEvent(sessionId, 'stop', [])
       return
     }
-    if (state !== 'done' && machine.can.fail)
-      await this.#machineEvent(sessionId, turnTarget('fail'), machine, ['The agent stopped.'])
-    await this.#sessionEvent(sessionId, 'agentDone', [])
-    this.#options.bridge.emit(sessionId, {
-      type: 'notification',
-      kind: machine.state.value === 'done' ? 'run-done' : 'error',
-      title: machine.state.value === 'done' ? `${name} is done.` : `The turn of ${name} failed.`,
-      turn: turn.id,
+    if (machine.state.value !== 'done' && machine.can.fail)
+      await this.#turnEvent(context, 'fail', ['The agent stopped.'])
+    await this.#endRun(context, machine.state.value === 'done' ? 'done' : 'error')
+  }
+
+  /** The run of the core Agent threw: the turn is cancelled when it stopped, else it fails. */
+  async #failAgent(context: RunContext, error: unknown): Promise<void> {
+    const { signal, machine } = context
+    if (!signal.aborted) this.#options.onError?.(error)
+    if (signal.aborted && machine.can.cancel) await this.#turnEvent(context, 'cancel')
+    else if (machine.can.fail) await this.#turnEvent(context, 'fail', [message(error)])
+  }
+
+  /** Runs the core Agent, and keeps each of its events. */
+  async #streamAgent(agents: AgentFactory, context: RunContext): Promise<void> {
+    const { sessionId, turn, agent: record, machine, signal } = context
+    const callId = (coreId: string) => callIdOf(turn.id, coreId)
+    const texts = new Map<string, string>()
+    const session = await this.#resources.find('session', sessionId)
+    const tools = await this.#coreTools(context)
+    // Memory is on when the host gives a store, unless the agent has `config.memory: false`.
+    const store = record.attributes.config['memory'] === false ? undefined : this.#options.memory
+    const scope = { session: sessionId, ...(context.user === null ? {} : { user: context.user }) }
+    if (store !== undefined)
+      tools.push(...memoryTools(tools, store, scope, error => this.#options.onError?.(error)))
+    const made = await this.#agentOf(agents, record, sessionId, {
+      tools,
+      session,
+      registry: this.#options.registry,
     })
+    const agent = store === undefined ? made : withMemory(made, { store, scope })
+    const history = await this.#modelHistory(sessionId, turn.id)
+    const events = agent.run(
+      { turnId: turn.id, history },
+      {
+        signal,
+        turn: machine,
+        tracer: context.tracer,
+        form: (request, formSignal) => this.#waitForForm(sessionId, request, formSignal),
+        approve: async (request, approvalSignal) => {
+          const ref = { sessionId, turnId: turn.id, toolCallId: callId(request.toolCall) }
+          const answer = await this.#waitForApproval(ref, request.name, approvalSignal)
+          return answer.approved ? { approved: true } : { approved: false, reason: 'denied' }
+        },
+      },
+    )
+    for await (const event of events) await this.#agentEvent(context, event, callId, texts)
+  }
+
+  /** The tools of the agent, as the core Agent runs them. */
+  async #coreTools(context: RunContext): Promise<Tool[]> {
+    const { sessionId, turn } = context
+    return (await this.#toolsOf(context.agent)).map((tool): Tool => ({
+      name: tool.attributes.name,
+      description: tool.attributes.description,
+      inputSchema: tool.attributes.inputSchema,
+      approval: tool.attributes.approval,
+      run: async (args, runContext) => {
+        const ref = {
+          sessionId,
+          turnId: turn.id,
+          toolCallId: callIdOf(turn.id, runContext.toolCallId),
+        }
+        const call = { name: tool.attributes.name, arguments: args }
+        const result = await this.#execute(ref, tool, call, runContext.signal)
+        if (!result.ok) throw new Error(result.error.message)
+        return result.result
+      },
+    }))
   }
 
   /** Keeps one event of a core Agent in the store, and sends it to the clients. */
@@ -853,78 +941,23 @@ export class SessionRuntime {
     callId: (coreId: string) => string,
     texts: Map<string, string>,
   ): Promise<void> {
-    const { sessionId, turn, machine } = context
+    const { sessionId, turn } = context
     switch (event.type) {
-      case 'machine': {
-        if (event.machine === 'turn') {
-          const toolArgs = event.event === 'requestTool' || event.event === 'receiveToolResult'
-          const args = toolArgs ? event.args.map(arg => callId(String(arg))) : event.args
-          await this.#mirror(
-            sessionId,
-            { machine: 'turn', id: turn.id, event: event.event },
-            machine,
-            args,
-          )
-        } else
-          await this.#mirror(
-            sessionId,
-            { machine: 'tool-call', id: callId(event.id), event: event.event },
-            null,
-            event.args,
-          )
-        return
-      }
-      case 'tool-call': {
-        const tool = await this.#options.registry.findByName('tool', event.name)
-        const record = await this.#resources.insert('tool-call', {
-          id: callId(event.toolCall),
-          attributes: { name: event.name, arguments: event.arguments },
-          relationships: {
-            turn: { data: { type: 'turn', id: turn.id } },
-            tool: { data: tool === null ? null : { type: 'tool', id: tool.id } },
-          },
-        })
-        this.#publish(record, sessionId)
-        return
-      }
-      case 'tool-result': {
-        const outcome = event.outcome
-        const record = await this.#resources.patch(
-          'tool-call',
-          callId(event.toolCall),
-          outcome.ok
-            ? {
-                result: outcome.trimmed ? outcome.text : outcome.value,
-                error: null,
-                trimmed: outcome.trimmed,
-                outputHandle: outcome.handle,
-              }
-            : { result: null, error: outcome.error },
-        )
-        this.#publish(record, sessionId)
-        return
-      }
-      case 'text-delta': {
-        const before = texts.get(event.message)
-        if (before === undefined)
-          await this.#putMessage(sessionId, turn.id, event.message, 'assistant', [])
-        texts.set(event.message, (before ?? '') + event.text)
-        this.#options.bridge.emit(sessionId, {
-          type: 'token.delta',
-          turn: turn.id,
-          message: event.message,
-          text: event.text,
-        })
-        return
-      }
+      case 'machine':
+        return this.#mirrorEvent(context, event, callId)
+      case 'tool-call':
+        return this.#recordToolCall(context, event, callId)
+      case 'tool-result':
+        return this.#recordToolResult(sessionId, event, callId)
+      case 'text-delta':
+        return this.#recordText(context, event, texts)
       case 'message': {
         const { role, parts } = storedMessage(event.message, callId)
-        await this.#putMessage(sessionId, turn.id, event.id, role, parts)
+        await this.#putMessage(sessionId, { turnId: turn.id, id: event.id, role, parts })
         return
       }
       case 'usage':
-        await this.#addUsage(context, event.usage, event.costUsd)
-        return
+        return this.#addUsage(context, event.usage, event.costUsd)
       default:
         // `approval` (the approve hook handles it), `summary`, `retry` and `done` need no
         // change of the store.
@@ -932,14 +965,102 @@ export class SessionRuntime {
     }
   }
 
+  async #mirrorEvent(
+    context: RunContext,
+    event: Extract<AgentEvent, { type: 'machine' }>,
+    callId: (coreId: string) => string,
+  ): Promise<void> {
+    const { sessionId, turn, machine } = context
+    if (event.machine !== 'turn') {
+      const target: MachineTarget = {
+        machine: 'tool-call',
+        id: callId(event.id),
+        event: event.event,
+      }
+      return this.#mirror(sessionId, target, null, event.args)
+    }
+    const toolArgs = event.event === 'requestTool' || event.event === 'receiveToolResult'
+    const args = toolArgs ? event.args.map(arg => callId(String(arg))) : event.args
+    await this.#mirror(
+      sessionId,
+      { machine: 'turn', id: turn.id, event: event.event },
+      machine,
+      args,
+    )
+  }
+
+  async #recordToolCall(
+    context: RunContext,
+    event: Extract<AgentEvent, { type: 'tool-call' }>,
+    callId: (coreId: string) => string,
+  ): Promise<void> {
+    const tool = await this.#options.registry.findByName('tool', event.name)
+    const record = await this.#resources.insert('tool-call', {
+      id: callId(event.toolCall),
+      attributes: { name: event.name, arguments: event.arguments },
+      relationships: {
+        turn: { data: { type: 'turn', id: context.turn.id } },
+        tool: { data: tool === null ? null : { type: 'tool', id: tool.id } },
+      },
+    })
+    this.#publish(record, context.sessionId)
+  }
+
+  async #recordToolResult(
+    sessionId: string,
+    event: Extract<AgentEvent, { type: 'tool-result' }>,
+    callId: (coreId: string) => string,
+  ): Promise<void> {
+    const outcome = event.outcome
+    const record = await this.#resources.patch(
+      'tool-call',
+      callId(event.toolCall),
+      outcome.ok
+        ? {
+            result: outcome.trimmed ? outcome.text : outcome.value,
+            error: null,
+            trimmed: outcome.trimmed,
+            outputHandle: outcome.handle,
+          }
+        : { result: null, error: outcome.error },
+    )
+    this.#publish(record, sessionId)
+  }
+
+  async #recordText(
+    context: RunContext,
+    event: Extract<AgentEvent, { type: 'text-delta' }>,
+    texts: Map<string, string>,
+  ): Promise<void> {
+    const { sessionId, turn } = context
+    const before = texts.get(event.message)
+    if (before === undefined)
+      await this.#putMessage(sessionId, {
+        turnId: turn.id,
+        id: event.message,
+        role: 'assistant',
+        parts: [],
+      })
+    texts.set(event.message, (before ?? '') + event.text)
+    this.#options.bridge.emit(sessionId, {
+      type: 'token.delta',
+      turn: turn.id,
+      message: event.message,
+      text: event.text,
+    })
+  }
+
   /** Adds or changes a message of a turn, with the id that the core gave. */
   async #putMessage(
     sessionId: string,
-    turnId: string,
-    id: string,
-    role: 'user' | 'assistant' | 'tool',
-    parts: RecordOf<'message'>['attributes']['parts'],
+    input: {
+      turnId: string
+      id: string
+      role: 'user' | 'assistant' | 'tool'
+      parts: RecordOf<'message'>['attributes']['parts']
+    },
   ): Promise<void> {
+    const { turnId, id, role, parts } = input
     const record =
       (await this.#resources.get('message', id)) === null
         ? await this.#resources.insert('message', {
@@ -951,12 +1072,8 @@ export class SessionRuntime {
     this.#publish(record, sessionId)
   }
 
-  async #finishMessage(
-    sessionId: string,
-    assistant: RecordOf<'message'> | null,
-    thinking: readonly MessagePart[],
-    text: string,
-  ) {
+  async #finishMessage(sessionId: string, stream: StreamState) {
+    const { assistant, thinking, text } = stream
     if (assistant === null) return
     const changed = await this.#resources.patch('message', assistant.id, {
       parts: [...thinking, ...(text === '' ? [] : [{ type: 'text' as const, text }])],
@@ -1023,124 +1140,125 @@ export class SessionRuntime {
   }
 
   async #callTool(context: RunContext, call: ToolCallRequest): Promise<ToolOutcome> {
-    const { sessionId, machine: turnMachine, signal } = context
+    const { sessionId, machine: turnMachine } = context
     const turnId = context.turn.id
     const tool = await this.#options.registry.findByName('tool', call.name)
-    let record = await this.#resources.insert('tool-call', {
+    const inserted = await this.#resources.insert('tool-call', {
       attributes: { name: call.name, arguments: call.arguments },
       relationships: {
         turn: { data: { type: 'turn', id: turnId } },
         tool: { data: tool === null ? null : { type: 'tool', id: tool.id } },
       },
     })
-    this.#publish(record, sessionId)
-    const id = record.id
+    this.#publish(inserted, sessionId)
+    const id = inserted.id
     const machine = new ToolCallMachine()
-    const callEvent = (event: ToolCallEventName, args: JsonValue[] = []) =>
+    const callEvent: CallEvent = (event, args = []) =>
       this.#machineEvent(sessionId, { machine: 'tool-call', id, event }, machine, args)
-    const turnEvent = (event: TurnEventName, args: JsonValue[] = []) =>
-      this.#machineEvent(sessionId, { machine: 'turn', id: turnId, event }, turnMachine, args)
-    const save = async (attributes: Partial<RecordOf<'tool-call'>['attributes']>) => {
-      record = await this.#resources.patch('tool-call', id, attributes)
-      this.#publish(record, sessionId)
-    }
 
-    await turnEvent('requestTool', [id])
+    await this.#turnEvent(context, 'requestTool', [id])
     let outcome: ToolOutcome
     try {
-      if (tool === null) {
-        await callEvent('deny', [`No tool has the name ${call.name}.`])
-        outcome = {
-          toolCall: id,
-          ok: false,
-          error: `No tool has the name ${call.name}.`,
-          denied: true,
-        }
-      } else {
-        // The check comes before the approval, so nobody approves a call that cannot run.
-        const invalid = checkToolArguments(call.name, tool.attributes.inputSchema, call.arguments)
-        if (invalid !== null) {
-          await callEvent('run')
-          await callEvent('fail', [invalid])
-          outcome = { toolCall: id, ok: false, error: invalid }
-        } else {
-          const policy = tool.attributes.approval
-          let approved = policy === 'auto'
-          let reason = 'The approval policy of the tool denies it.'
-          if (policy === 'ask') {
-            await callEvent('requestApproval')
-            const answer = await this.#askApproval(sessionId, turnId, id, tool, turnMachine, signal)
-            approved = answer.approved
-            reason = answer.reason ?? reason
-            if (approved) await callEvent('approve')
-          } else if (approved) await callEvent('run')
-          if (!approved) {
-            await callEvent('deny', [reason])
-            outcome = { toolCall: id, ok: false, error: reason, denied: true }
-          } else {
-            const span = context.tracer.startSpan(`${GEN_AI_OPERATIONS.executeTool} ${call.name}`, {
-              kind: 'internal',
-              attributes: {
-                [GEN_AI.operationName]: GEN_AI_OPERATIONS.executeTool,
-                [GEN_AI.toolName]: call.name,
-                [GEN_AI.toolCallId]: id,
-                [GEN_AI.toolType]: 'function',
-                'foreman.tool.execution': tool.attributes.execution,
-              },
-            })
-            const result = await this.#execute(sessionId, turnId, id, tool, call, signal)
-            if (!result.ok) span.fail(result.error.message)
-            span.end()
-            if (result.ok) {
-              await callEvent('succeed')
-              outcome = { toolCall: id, ok: true, result: result.result }
-            } else {
-              await callEvent('fail', [result.error.message])
-              outcome = { toolCall: id, ok: false, error: result.error.message }
-            }
-          }
-        }
-      }
+      outcome = await this.#decideCall(context, { id, tool, call, callEvent })
     } catch (error) {
       if (machine.can.cancel) await callEvent('cancel')
       throw error
     }
-    await save(
+    const saved = await this.#resources.patch(
+      'tool-call',
+      id,
       outcome.ok ? { result: outcome.result, error: null } : { result: null, error: outcome.error },
     )
-    if (turnMachine.can.receiveToolResult) await turnEvent('receiveToolResult', [id])
+    this.#publish(saved, sessionId)
+    if (turnMachine.can.receiveToolResult) await this.#turnEvent(context, 'receiveToolResult', [id])
     return outcome
   }
 
-  async #askApproval(
-    sessionId: string,
-    turnId: string,
+  /** Checks, approves and runs a tool call, and gives its outcome. */
+  async #decideCall(context: RunContext, step: CallStep): Promise<ToolOutcome> {
+    const { id, tool, call, callEvent } = step
+    if (tool === null) {
+      const error = `No tool has the name ${call.name}.`
+      await callEvent('deny', [error])
+      return { toolCall: id, ok: false, error, denied: true }
+    }
+    // The check comes before the approval, so nobody approves a call that cannot run.
+    const invalid = checkToolArguments(call.name, tool.attributes.inputSchema, call.arguments)
+    if (invalid !== null) {
+      await callEvent('run')
+      await callEvent('fail', [invalid])
+      return { toolCall: id, ok: false, error: invalid }
+    }
+    const refusal = await this.#approve(context, id, tool, callEvent)
+    if (refusal !== null) {
+      await callEvent('deny', [refusal])
+      return { toolCall: id, ok: false, error: refusal, denied: true }
+    }
+    const result = await this.#executeTraced(context, id, tool, call)
+    if (result.ok) {
+      await callEvent('succeed')
+      return { toolCall: id, ok: true, result: result.result }
+    }
+    await callEvent('fail', [result.error.message])
+    return { toolCall: id, ok: false, error: result.error.message }
+  }
+
+  /** Applies the approval policy of a tool. It gives the reason of a refusal, or null. */
+  async #approve(
+    context: RunContext,
     toolCallId: string,
     tool: RecordOf<'tool'>,
-    turnMachine: TurnMachine,
-    signal: AbortSignal,
+    callEvent: CallEvent,
+  ): Promise<string | null> {
+    const policy = tool.attributes.approval
+    const denied = 'The approval policy of the tool denies it.'
+    if (policy === 'auto') {
+      await callEvent('run')
+      return null
+    }
+    if (policy !== 'ask') return denied
+    await callEvent('requestApproval')
+    const ref = { sessionId: context.sessionId, turnId: context.turn.id, toolCallId }
+    const answer = await this.#askApproval(ref, tool, context)
+    if (!answer.approved) return answer.reason ?? denied
+    await callEvent('approve')
+    return null
+  }
+
+  /** Runs a tool in its `execute_tool` span. */
+  async #executeTraced(
+    context: RunContext,
+    id: string,
+    tool: RecordOf<'tool'>,
+    call: ToolCallRequest,
+  ): Promise<ClientToolResult> {
+    const span = context.tracer.startSpan(`${GEN_AI_OPERATIONS.executeTool} ${call.name}`, {
+      kind: 'internal',
+      attributes: {
+        [GEN_AI.operationName]: GEN_AI_OPERATIONS.executeTool,
+        [GEN_AI.toolName]: call.name,
+        [GEN_AI.toolCallId]: id,
+        [GEN_AI.toolType]: 'function',
+        'foreman.tool.execution': tool.attributes.execution,
+      },
+    })
+    const ref = { sessionId: context.sessionId, turnId: context.turn.id, toolCallId: id }
+    const result = await this.#execute(ref, tool, call, context.signal)
+    if (!result.ok) span.fail(result.error.message)
+    span.end()
+    return result
+  }
+
+  async #askApproval(
+    ref: ToolRef,
+    tool: RecordOf<'tool'>,
+    context: RunContext,
   ): Promise<{ approved: boolean; reason?: string }> {
     const kind: HumanKind = 'approval'
-    const answer = this.#waitForApproval(
-      sessionId,
-      turnId,
-      toolCallId,
-      tool.attributes.name,
-      signal,
-    )
-    await this.#machineEvent(
-      sessionId,
-      { machine: 'turn', id: turnId, event: 'requestHuman' },
-      turnMachine,
-      [kind],
-    )
+    const answer = this.#waitForApproval(ref, tool.attributes.name, context.signal)
+    await this.#turnEvent(context, 'requestHuman', [kind])
     const result = await answer
-    await this.#machineEvent(
-      sessionId,
-      { machine: 'turn', id: turnId, event: 'answerHuman' },
-      turnMachine,
-      [],
-    )
+    await this.#turnEvent(context, 'answerHuman')
     return result
   }
 
@@ -1149,12 +1267,11 @@ export class SessionRuntime {
    * a person (a PATCH of the approval). An abort of the turn rejects.
    */
   async #waitForApproval(
-    sessionId: string,
-    turnId: string,
-    toolCallId: string,
+    ref: ToolRef,
     toolName: string,
     signal: AbortSignal,
   ): Promise<{ approved: boolean; reason?: string }> {
+    const { sessionId, turnId, toolCallId } = ref
     const approval = await this.#resources.insert('approval', {
       attributes: {
         kind: 'approval',
@@ -1266,13 +1383,12 @@ export class SessionRuntime {
 
   /** Runs a tool where it runs: the server, a webhook, or a client (ADR 0008). */
   async #execute(
-    sessionId: string,
-    turnId: string,
-    toolCallId: string,
+    ref: ToolRef,
     tool: RecordOf<'tool'>,
     call: ToolCallRequest,
     signal: AbortSignal,
   ): Promise<ClientToolResult> {
+    const { sessionId, turnId, toolCallId } = ref
     const fail = (text: string): ClientToolResult => ({ ok: false, error: { message: text } })
     try {
       switch (tool.attributes.execution) {
@@ -1288,10 +1404,7 @@ export class SessionRuntime {
           return { ok: true, result }
         }
         case 'webhook':
-          return {
-            ok: true,
-            result: await this.#webhook(sessionId, turnId, toolCallId, tool, call),
-          }
+          return { ok: true, result: await this.#webhook(ref, tool, call) }
         case 'client':
         case 'bridge':
           return await this.#options.bridge.requestClientTool(
@@ -1305,19 +1418,13 @@ export class SessionRuntime {
     }
   }
 
-  async #webhook(
-    sessionId: string,
-    turnId: string,
-    toolCallId: string,
-    tool: RecordOf<'tool'>,
-    call: ToolCallRequest,
-  ): Promise<JsonValue> {
+  async #webhook(ref: ToolRef, tool: RecordOf<'tool'>, call: ToolCallRequest): Promise<JsonValue> {
     const url = tool.attributes.webhookUrl
     if (url === null) throw new Error(`The tool ${call.name} has no webhookUrl.`)
     const answer = await callConfiguredWebhook(this.#options.webhooks, this.#options.vault, url, {
-      session: sessionId,
-      turn: turnId,
-      toolCall: toolCallId,
+      session: ref.sessionId,
+      turn: ref.turnId,
+      toolCall: ref.toolCallId,
       name: call.name,
       arguments: call.arguments,
     })
@@ -1409,6 +1516,33 @@ function memoryTools(
     if (!free)
       report(new Error(`The registry tool ${tool.name} hides the memory tool ${tool.name}.`))
     return free
+  })
+}
+
+/** A provider can give the same tool-call id in two turns, so the resource id has the turn. */
+const callIdOf = (turnId: string, coreId: string): string => `${turnId}-${coreId}`
+
+/** True when the answer of a person approves the tool call. */
+const isApproval = (answer: JsonValue): boolean =>
+  answer === true || answer === 'approve' || answer === 'approved'
+
+/** Starts the `invoke_agent` span of a turn. The request span is a link, not the parent. */
+function startRunSpan(tracer: Tracer, start: TurnStart): Span {
+  const { sessionId, turn, agent, link } = start
+  const model = agent.attributes.model
+  // The run outlives the request, so the request span is a link, not the parent.
+  const links: Link[] = link === undefined ? [] : [{ context: link }]
+  return tracer.startSpan(`${GEN_AI_OPERATIONS.invokeAgent} ${agent.attributes.name}`, {
+    kind: SpanKind.INTERNAL,
+    links,
+    attributes: otelAttributes({
+      [GEN_AI.operationName]: GEN_AI_OPERATIONS.invokeAgent,
+      [GEN_AI.agentName]: agent.attributes.name,
+      [GEN_AI.agentId]: agent.id,
+      [GEN_AI.conversationId]: sessionId,
+      [GEN_AI.turnId]: turn.id,
+      ...(model === null ? {} : { [GEN_AI.requestModel]: model }),
+    }),
   })
 }
 

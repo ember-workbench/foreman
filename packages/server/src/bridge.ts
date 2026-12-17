@@ -213,18 +213,9 @@ export class DovetailBridge {
 
   async #write(write: WriteContext<Principal>): Promise<WriteResult> {
     const sessionId = sessionOfRoom(write.room)
-    const op = write.op
-    if (sessionId === null || op.op !== 'upsert')
-      return reject(422, 'A session room takes only events.')
-    const data = op.document.data
-    if (!isRecord(data) || data['type'] !== EVENT_TYPE || !isRecord(data['attributes']))
-      return reject(422, `A write must be one ${EVENT_TYPE} resource.`)
-    const parsed = parseEvent(data['attributes']['event'], { from: 'client' })
-    if (!parsed.ok)
-      return reject(422, `The event is not valid: ${parsed.error.path} ${parsed.error.message}`)
-    const event = parsed.event
-    if (event.type !== 'tool.result' || event.session !== sessionId)
-      return reject(422, 'The event must be a tool.result of the session of the room.')
+    const parsed = toolResultOf(write.op, sessionId)
+    if ('refusal' in parsed) return parsed.refusal
+    const { event } = parsed
     const pending = this.#pending.get(event.toolCall)
     if (pending === undefined || pending.sessionId !== sessionId)
       return reject(409, 'No tool call of this session waits for this result.')
@@ -232,6 +223,27 @@ export class DovetailBridge {
     pending.resolve(resultOf(event))
     return { ok: true, document: eventDocument(event, `${sessionId}:result:${event.toolCall}`) }
   }
+}
+
+/** The `tool.result` event of a write to a session room, or the refusal of the write. */
+function toolResultOf(
+  op: WriteContext<Principal>['op'],
+  sessionId: string | null,
+): { event: ToolResultEvent } | { refusal: WriteResult } {
+  if (sessionId === null || op.op !== 'upsert')
+    return { refusal: reject(422, 'A session room takes only events.') }
+  const data = op.document.data
+  if (!isRecord(data) || data['type'] !== EVENT_TYPE || !isRecord(data['attributes']))
+    return { refusal: reject(422, `A write must be one ${EVENT_TYPE} resource.`) }
+  const parsed = parseEvent(data['attributes']['event'], { from: 'client' })
+  if (!parsed.ok)
+    return {
+      refusal: reject(422, `The event is not valid: ${parsed.error.path} ${parsed.error.message}`),
+    }
+  const event = parsed.event
+  if (event.type !== 'tool.result' || event.session !== sessionId)
+    return { refusal: reject(422, 'The event must be a tool.result of the session of the room.') }
+  return { event }
 }
 
 function resultOf(event: ToolResultEvent): ClientToolResult {

@@ -166,12 +166,18 @@ function checkUrl(call: WebhookCall): URL {
 export async function callWebhook(call: WebhookCall): Promise<JsonValue> {
   const url = checkUrl(call)
   if (call.allowPrivate !== true) await checkAddresses(url.hostname, call.lookup ?? systemLookup)
-  const body = JSON.stringify(call.body)
+  const response = await postWebhook(call, url, JSON.stringify(call.body))
+  if (response.status < 200 || response.status > 299)
+    throw new WebhookError(`The webhook answered with the status ${response.status}.`)
+  return parseAnswer(await response.text(), call.maxResponseBytes ?? 1024 * 1024)
+}
+
+/** Sends the signed POST. A failure of the call is a `WebhookError`. */
+async function postWebhook(call: WebhookCall, url: URL, body: string): Promise<Response> {
   const now = call.now ?? (() => Date.now())
   const fetch: WebhookFetch = call.fetch ?? ((target, init) => globalThis.fetch(target, init))
-  let response: Response
   try {
-    response = await fetch(url.href, {
+    return await fetch(url.href, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -187,10 +193,10 @@ export async function callWebhook(call: WebhookCall): Promise<JsonValue> {
       `The webhook call failed: ${error instanceof Error ? error.message : String(error)}`,
     )
   }
-  if (response.status < 200 || response.status > 299)
-    throw new WebhookError(`The webhook answered with the status ${response.status}.`)
-  const text = await response.text()
-  const limit = call.maxResponseBytes ?? 1024 * 1024
+}
+
+/** Reads the JSON answer of a webhook, with a limit on its size. */
+function parseAnswer(text: string, limit: number): JsonValue {
   if (Buffer.byteLength(text, 'utf8') > limit)
     throw new WebhookError(`The webhook answer is too large: more than ${limit} bytes.`)
   try {
