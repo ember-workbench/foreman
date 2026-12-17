@@ -102,6 +102,14 @@ describe('agentContract', () => {
       expect(before).toBe(false)
     })
 
+    it('plays the local call of a step that has a local call and an error', async () => {
+      const step = { localCall: { id: 'call-1', name: 'search', arguments: {} }, error: 'Broken.' }
+      const { events } = await play(step)
+      const types = events.map(event => event.type)
+      expect(types).toContain('tool-call')
+      expect(JSON.stringify(events)).not.toContain('Broken.')
+    })
+
     it('plays the tool call of a step that has a tool call and a usage', async () => {
       const call = { id: 'call-1', name: 'search', arguments: {} }
       const step = {
