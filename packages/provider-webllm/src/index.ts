@@ -65,57 +65,69 @@ function newToolCallId(): string {
   return `call_${[...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('')}`
 }
 
+type Message = ProviderRequest['messages'][number]
+
+function assistantMessage(message: Message): ChatCompletionMessageParam {
+  const text = message.content.flatMap(p => (p.type === 'text' ? [p.text] : [])).join('')
+  const calls: ChatCompletionMessageToolCall[] = message.content.flatMap(part =>
+    part.type === 'tool-call'
+      ? [
+          {
+            id: part.id,
+            type: 'function' as const,
+            function: { name: part.name, arguments: JSON.stringify(part.arguments) },
+          },
+        ]
+      : [],
+  )
+  return { role: 'assistant', content: text, ...(calls.length ? { tool_calls: calls } : {}) }
+}
+
+function userParts(message: Message): ChatCompletionContentPart[] {
+  const parts: ChatCompletionContentPart[] = []
+  for (const part of message.content) {
+    if (part.type === 'text') parts.push({ type: 'text', text: part.text })
+    if (part.type === 'image')
+      parts.push({
+        type: 'image_url',
+        image_url: { url: `data:${part.mediaType};base64,${part.data}` },
+      })
+  }
+  return parts
+}
+
+function userMessages(message: Message): ChatCompletionMessageParam[] {
+  const out: ChatCompletionMessageParam[] = []
+  for (const part of message.content)
+    if (part.type === 'tool-result')
+      out.push({ role: 'tool', tool_call_id: part.id, content: part.result })
+  const parts = userParts(message)
+  if (parts.length === 0) return out
+  const onlyText = parts.every(part => part.type === 'text')
+  const content = onlyText
+    ? parts.map(part => (part.type === 'text' ? part.text : '')).join('')
+    : parts
+  out.push({ role: 'user', content })
+  return out
+}
+
+function toolDefinitions(request: ProviderRequest): ChatCompletionTool[] {
+  return (request.tools ?? []).map(tool => ({
+    type: 'function',
+    function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
+  }))
+}
+
 /** The WebLLM request of a Foreman request. The system blocks become one system message. */
 export function toWebLLMRequest(request: ProviderRequest): ChatCompletionRequestStreaming {
   const messages: ChatCompletionMessageParam[] = []
   const system = (request.system ?? []).map(block => block.text).join('\n\n')
   if (system !== '') messages.push({ role: 'system', content: system })
-  for (const message of request.messages) {
-    if (message.role === 'assistant') {
-      const text = message.content.flatMap(p => (p.type === 'text' ? [p.text] : [])).join('')
-      const calls: ChatCompletionMessageToolCall[] = message.content.flatMap(part =>
-        part.type === 'tool-call'
-          ? [
-              {
-                id: part.id,
-                type: 'function' as const,
-                function: { name: part.name, arguments: JSON.stringify(part.arguments) },
-              },
-            ]
-          : [],
-      )
-      messages.push({
-        role: 'assistant',
-        content: text,
-        ...(calls.length ? { tool_calls: calls } : {}),
-      })
-      continue
-    }
-    for (const part of message.content)
-      if (part.type === 'tool-result')
-        messages.push({ role: 'tool', tool_call_id: part.id, content: part.result })
-    const parts: ChatCompletionContentPart[] = []
-    for (const part of message.content) {
-      if (part.type === 'text') parts.push({ type: 'text', text: part.text })
-      if (part.type === 'image')
-        parts.push({
-          type: 'image_url',
-          image_url: { url: `data:${part.mediaType};base64,${part.data}` },
-        })
-    }
-    if (parts.length === 0) continue
-    const onlyText = parts.every(part => part.type === 'text')
-    messages.push({
-      role: 'user',
-      content: onlyText
-        ? parts.map(part => (part.type === 'text' ? part.text : '')).join('')
-        : parts,
-    })
-  }
-  const tools: ChatCompletionTool[] = (request.tools ?? []).map(tool => ({
-    type: 'function',
-    function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
-  }))
+  for (const message of request.messages)
+    messages.push(
+      ...(message.role === 'assistant' ? [assistantMessage(message)] : userMessages(message)),
+    )
+  const tools = toolDefinitions(request)
   return {
     model: request.model,
     stream: true,
@@ -156,6 +168,94 @@ interface OpenCall {
   args: string
 }
 
+interface StreamState {
+  calls: Map<number, OpenCall>
+  scanner: TextToolCallScanner | null
+  repair: boolean
+  finish: FinishReason | null
+}
+
+function newStreamState(request: ProviderRequest, repairToolCalls: boolean | undefined) {
+  const repair = repairToolCalls !== false && (request.tools?.length ?? 0) > 0
+  const scanner = repair ? new TextToolCallScanner(new Set(request.tools?.map(t => t.name))) : null
+  const state: StreamState = { calls: new Map(), scanner, repair, finish: null }
+  return state
+}
+
+type ToolCallDelta = NonNullable<
+  ChatCompletionChunk['choices'][number]['delta']['tool_calls']
+>[number]
+
+function mergeCall(calls: Map<number, OpenCall>, call: ToolCallDelta): void {
+  const open = calls.get(call.index) ?? { id: '', name: '', args: '' }
+  if (call.id) open.id = call.id
+  if (call.function?.name) open.name = call.function.name
+  if (call.function?.arguments) open.args += call.function.arguments
+  calls.set(call.index, open)
+}
+
+function* readChoice(
+  choice: ChatCompletionChunk['choices'][number],
+  state: StreamState,
+): Generator<ProviderChunk> {
+  const delta = choice.delta
+  const text = delta.content && state.scanner ? state.scanner.push(delta.content) : delta.content
+  if (text) yield { type: 'text-delta', text }
+  for (const call of delta.tool_calls ?? []) mergeCall(state.calls, call)
+  if (choice.finish_reason) state.finish = FINISH[choice.finish_reason] ?? 'stop'
+}
+
+function* readChunk(chunk: ChatCompletionChunk, state: StreamState): Generator<ProviderChunk> {
+  if (chunk.usage)
+    yield {
+      type: 'usage',
+      inputTokens: chunk.usage.prompt_tokens,
+      outputTokens: chunk.usage.completion_tokens,
+    }
+  for (const choice of chunk.choices) yield* readChoice(choice, state)
+}
+
+async function* readStream(
+  chunks: AsyncIterable<ChatCompletionChunk>,
+  state: StreamState,
+  signal: AbortSignal | undefined,
+): AsyncGenerator<ProviderChunk> {
+  for await (const chunk of chunks) {
+    if (signal?.aborted) throw abortError()
+    yield* readChunk(chunk, state)
+    // Check before the next chunk: after interruptGenerate(), WebLLM can wait for a token.
+    if (signal?.aborted) throw abortError()
+  }
+  if (signal?.aborted) throw abortError()
+}
+
+/** The tool-call chunk of an open call, or null when its arguments are not a JSON object. */
+function callChunk(call: OpenCall, repair: boolean): ProviderChunk | null {
+  const args = repair ? repairArguments(call.args) : strictArguments(call.args)
+  if (!args) return null
+  return { type: 'tool-call', id: call.id || newToolCallId(), name: call.name, arguments: args }
+}
+
+function* finishChunks(state: StreamState): Generator<ProviderChunk> {
+  const ended = state.scanner?.end() ?? { text: '', calls: [] }
+  if (ended.text) yield { type: 'text-delta', text: ended.text }
+  for (const call of state.calls.values()) {
+    const chunk = callChunk(call, state.repair)
+    if (!chunk) {
+      yield {
+        type: 'error',
+        message: `The model gave arguments for ${call.name} that are not a JSON object.`,
+      }
+      yield { type: 'finish', reason: 'error' }
+      return
+    }
+    yield chunk
+  }
+  for (const call of ended.calls) yield { type: 'tool-call', id: newToolCallId(), ...call }
+  const count = state.calls.size + ended.calls.length
+  yield { type: 'finish', reason: count > 0 ? 'tool-use' : (state.finish ?? 'stop') }
+}
+
 /** A Foreman provider on a WebLLM engine. */
 export class WebLLMProvider implements Provider {
   readonly name: string
@@ -183,40 +283,11 @@ export class WebLLMProvider implements Provider {
     let engine: WebLLMEngine | null = null
     const onAbort = () => engine?.interruptGenerate()
     signal?.addEventListener('abort', onAbort, { once: true })
-    const calls = new Map<number, OpenCall>()
-    const repair = this.#config.repairToolCalls !== false && (request.tools?.length ?? 0) > 0
-    const scanner = repair
-      ? new TextToolCallScanner(new Set(request.tools?.map(t => t.name)))
-      : null
-    let finish: FinishReason | null = null
+    const state = newStreamState(request, this.#config.repairToolCalls)
     try {
       engine = await this.engine()
       const chunks = await engine.chat.completions.create(toWebLLMRequest(request))
-      for await (const chunk of chunks) {
-        if (signal?.aborted) throw abortError()
-        if (chunk.usage)
-          yield {
-            type: 'usage',
-            inputTokens: chunk.usage.prompt_tokens,
-            outputTokens: chunk.usage.completion_tokens,
-          }
-        for (const choice of chunk.choices) {
-          const delta = choice.delta
-          const text = delta.content && scanner ? scanner.push(delta.content) : delta.content
-          if (text) yield { type: 'text-delta', text }
-          for (const call of delta.tool_calls ?? []) {
-            const open = calls.get(call.index) ?? { id: '', name: '', args: '' }
-            if (call.id) open.id = call.id
-            if (call.function?.name) open.name = call.function.name
-            if (call.function?.arguments) open.args += call.function.arguments
-            calls.set(call.index, open)
-          }
-          if (choice.finish_reason) finish = FINISH[choice.finish_reason] ?? 'stop'
-        }
-        // Check before the next chunk: after interruptGenerate(), WebLLM can wait for a token.
-        if (signal?.aborted) throw abortError()
-      }
-      if (signal?.aborted) throw abortError()
+      yield* readStream(chunks, state, signal)
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) throw abortError()
       yield { type: 'error', message: error instanceof Error ? error.message : String(error) }
@@ -225,27 +296,6 @@ export class WebLLMProvider implements Provider {
     } finally {
       signal?.removeEventListener('abort', onAbort)
     }
-    const ended = scanner?.end() ?? { text: '', calls: [] }
-    if (ended.text) yield { type: 'text-delta', text: ended.text }
-    for (const call of calls.values()) {
-      const args = repair ? repairArguments(call.args) : strictArguments(call.args)
-      if (!args) {
-        yield {
-          type: 'error',
-          message: `The model gave arguments for ${call.name} that are not a JSON object.`,
-        }
-        yield { type: 'finish', reason: 'error' }
-        return
-      }
-      yield {
-        type: 'tool-call',
-        id: call.id || newToolCallId(),
-        name: call.name,
-        arguments: args,
-      }
-    }
-    for (const call of ended.calls) yield { type: 'tool-call', id: newToolCallId(), ...call }
-    const count = calls.size + ended.calls.length
-    yield { type: 'finish', reason: count > 0 ? 'tool-use' : (finish ?? 'stop') }
+    yield* finishChunks(state)
   }
 }
