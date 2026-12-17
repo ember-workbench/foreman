@@ -269,7 +269,13 @@ function agentOf(events: AgentEvent[], error?: Error): AgentFactory {
   })
 }
 
-const streaming: AgentEvent = { type: 'machine', machine: 'turn', event: 'stream', args: [] }
+const streaming: AgentEvent = {
+  type: 'machine',
+  machine: 'turn',
+  id: 'turn',
+  event: 'stream',
+  args: [],
+}
 
 describe('a turn of a core agent', () => {
   it('fails the turn when the agent ends with no done event', async () => {
@@ -526,7 +532,7 @@ describe('callWebhook', () => {
   it('stops the call at the time limit of the call', async () => {
     const fetch: WebhookFetch = (_url, init) =>
       new Promise((_resolve, reject) => {
-        init.signal.addEventListener('abort', () => reject(new Error('timed out')))
+        init.signal?.addEventListener('abort', () => reject(new Error('timed out')))
       })
     await expect(callWebhook({ ...options, fetch, timeoutMs: 5 })).rejects.toThrow(/timed out/)
   })
