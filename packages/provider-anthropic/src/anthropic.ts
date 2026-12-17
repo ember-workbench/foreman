@@ -328,26 +328,40 @@ export class AnthropicProvider implements Provider {
   stream(request: ProviderRequest, options: StreamOptions = {}): AsyncGenerator<ProviderChunk> {
     const settings = this.#options
     const base = (settings.baseURL ?? 'https://api.anthropic.com').replace(/\/+$/, '')
-    const body = toAnthropicBody(request, {
-      ...(settings.maxTokens === undefined ? {} : { maxTokens: settings.maxTokens }),
-      ...(settings.cacheTtl ? { cacheTtl: settings.cacheTtl } : {}),
-      ...(settings.thinking ? { thinking: settings.thinking } : {}),
-    })
-    const init: RequestInit = {
-      method: 'POST',
-      headers: {
-        ...settings.headers,
-        'x-api-key': settings.apiKey,
-        'anthropic-version': settings.version ?? '2023-06-01',
-        'content-type': 'application/json',
-        accept: 'text/event-stream',
-      },
-      body: JSON.stringify(body),
-      ...(options.signal ? { signal: options.signal } : {}),
-    }
-    return streamHttp(settings.fetch ?? globalThis.fetch, `${base}/v1/messages`, init, response =>
-      response.body ? parseAnthropicStream(response.body) : noBody(),
+    const body = toAnthropicBody(request, bodyOptions(settings))
+    return streamHttp(
+      settings.fetch ?? globalThis.fetch,
+      `${base}/v1/messages`,
+      requestInit(settings, body, options.signal),
+      response => (response.body ? parseAnthropicStream(response.body) : noBody()),
     )
+  }
+}
+
+function bodyOptions(settings: AnthropicProviderOptions): BodyOptions {
+  return {
+    ...(settings.maxTokens === undefined ? {} : { maxTokens: settings.maxTokens }),
+    ...(settings.cacheTtl ? { cacheTtl: settings.cacheTtl } : {}),
+    ...(settings.thinking ? { thinking: settings.thinking } : {}),
+  }
+}
+
+function requestInit(
+  settings: AnthropicProviderOptions,
+  body: AnthropicBody,
+  signal: AbortSignal | undefined,
+): RequestInit {
+  return {
+    method: 'POST',
+    headers: {
+      ...settings.headers,
+      'x-api-key': settings.apiKey,
+      'anthropic-version': settings.version ?? '2023-06-01',
+      'content-type': 'application/json',
+      accept: 'text/event-stream',
+    },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
   }
 }
 
