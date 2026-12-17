@@ -92,36 +92,30 @@ function block(part: ContentPart): AnthropicBlock | null {
   }
 }
 
-/** Maps a request of the contract to the body of a Messages API request. */
-export function toAnthropicBody(
-  request: ProviderRequest,
-  options: { maxTokens?: number; cacheTtl?: '5m' | '1h'; thinking?: AnthropicThinking } = {},
-): AnthropicBody {
-  const cache: CacheControl = options.cacheTtl
-    ? { type: 'ephemeral', ttl: options.cacheTtl }
-    : { type: 'ephemeral' }
-  const body: AnthropicBody = {
-    model: request.model,
-    max_tokens: request.maxTokens ?? options.maxTokens ?? 4096,
-    stream: true,
-    messages: request.messages.map(message => {
-      const content = message.content.flatMap(part => block(part) ?? [])
-      const last = content.at(-1)
-      if (message.cache && last) last.cache_control = cache
-      return { role: message.role, content }
-    }),
-  }
-  const thinking = options.thinking
-  if (thinking === 'adaptive') body.thinking = { type: 'adaptive' }
-  else if (thinking) {
-    if (thinking.budgetTokens >= body.max_tokens)
-      throw new Error(
-        `The thinking budget (${thinking.budgetTokens}) must be below the max tokens (${body.max_tokens}).`,
-      )
-    body.thinking = { type: 'enabled', budget_tokens: thinking.budgetTokens }
-  }
-  // The API refuses a temperature together with thinking.
-  if (request.temperature !== undefined && !thinking) body.temperature = request.temperature
+type BodyOptions = { maxTokens?: number; cacheTtl?: '5m' | '1h'; thinking?: AnthropicThinking }
+
+function toMessages(request: ProviderRequest, cache: CacheControl): AnthropicBody['messages'] {
+  return request.messages.map(message => {
+    const content = message.content.flatMap(part => block(part) ?? [])
+    const last = content.at(-1)
+    if (message.cache && last) last.cache_control = cache
+    return { role: message.role, content }
+  })
+}
+
+function toThinking(
+  thinking: AnthropicThinking,
+  maxTokens: number,
+): NonNullable<AnthropicBody['thinking']> {
+  if (thinking === 'adaptive') return { type: 'adaptive' }
+  if (thinking.budgetTokens >= maxTokens)
+    throw new Error(
+      `The thinking budget (${thinking.budgetTokens}) must be below the max tokens (${maxTokens}).`,
+    )
+  return { type: 'enabled', budget_tokens: thinking.budgetTokens }
+}
+
+function addPrompt(body: AnthropicBody, request: ProviderRequest, cache: CacheControl): void {
   if (request.system?.length)
     body.system = request.system.map(item => ({
       type: 'text',
@@ -134,6 +128,27 @@ export function toAnthropicBody(
       description: tool.description,
       input_schema: tool.inputSchema,
     }))
+}
+
+/** Maps a request of the contract to the body of a Messages API request. */
+export function toAnthropicBody(
+  request: ProviderRequest,
+  options: BodyOptions = {},
+): AnthropicBody {
+  const cache: CacheControl = options.cacheTtl
+    ? { type: 'ephemeral', ttl: options.cacheTtl }
+    : { type: 'ephemeral' }
+  const body: AnthropicBody = {
+    model: request.model,
+    max_tokens: request.maxTokens ?? options.maxTokens ?? 4096,
+    stream: true,
+    messages: toMessages(request, cache),
+  }
+  const thinking = options.thinking
+  if (thinking) body.thinking = toThinking(thinking, body.max_tokens)
+  // The API refuses a temperature together with thinking.
+  if (request.temperature !== undefined && !thinking) body.temperature = request.temperature
+  addPrompt(body, request, cache)
   return body
 }
 
@@ -161,84 +176,127 @@ interface ToolBlock {
   json: string
 }
 
+interface StreamState {
+  tools: Map<number, ToolBlock>
+  usage: { input: number; output: number; read: number; write: number }
+  stopReason: string | null
+}
+
+function readUsage(state: StreamState, value: unknown): void {
+  if (!isObject(value)) return
+  const usage = state.usage
+  usage.input = num(value.input_tokens) ?? usage.input
+  usage.output = num(value.output_tokens) ?? usage.output
+  usage.read = num(value.cache_read_input_tokens) ?? usage.read
+  usage.write = num(value.cache_creation_input_tokens) ?? usage.write
+}
+
+function startBlock(state: StreamState, data: Record<string, unknown>): void {
+  const content = data.content_block
+  if (isObject(content) && content.type === 'tool_use')
+    state.tools.set(Number(data.index), {
+      id: str(content.id),
+      name: str(content.name),
+      json: '',
+    })
+}
+
+function* readDelta(state: StreamState, data: Record<string, unknown>): Generator<ProviderChunk> {
+  const delta = data.delta
+  if (!isObject(delta)) return
+  if (delta.type === 'text_delta' && str(delta.text))
+    yield { type: 'text-delta', text: str(delta.text) }
+  else if (delta.type === 'thinking_delta' && str(delta.thinking))
+    yield { type: 'thinking-delta', text: str(delta.thinking) }
+  else if (delta.type === 'signature_delta')
+    yield { type: 'thinking-signature', signature: str(delta.signature) }
+  else if (delta.type === 'input_json_delta') {
+    const tool = state.tools.get(Number(data.index))
+    if (tool) tool.json += str(delta.partial_json)
+  }
+}
+
+function* stopBlock(state: StreamState, data: Record<string, unknown>): Generator<ProviderChunk> {
+  const tool = state.tools.get(Number(data.index))
+  if (!tool) return
+  const input: JsonValue = tool.json.trim() ? JSON.parse(tool.json) : {}
+  if (input === null || typeof input !== 'object' || Array.isArray(input))
+    throw new Error(`The input of the tool ${tool.name} is not an object.`)
+  yield { type: 'tool-call', id: tool.id, name: tool.name, arguments: input }
+}
+
+function readMessageDelta(state: StreamState, data: Record<string, unknown>): void {
+  if (isObject(data.delta) && typeof data.delta.stop_reason === 'string')
+    state.stopReason = data.delta.stop_reason
+  readUsage(state, data.usage)
+}
+
+function* endMessage(state: StreamState): Generator<ProviderChunk> {
+  const { usage, stopReason } = state
+  yield {
+    type: 'usage',
+    inputTokens: usage.input + usage.read + usage.write,
+    outputTokens: usage.output,
+    cacheReadTokens: usage.read,
+    cacheWriteTokens: usage.write,
+  }
+  yield { type: 'finish', reason: (stopReason && STOP_REASONS[stopReason]) || 'stop' }
+}
+
+function* failMessage(data: Record<string, unknown>): Generator<ProviderChunk> {
+  const error = isObject(data.error) ? data.error : {}
+  const kind = str(error.type)
+  const message = `${kind || 'error'}: ${str(error.message)}`
+  yield RETRYABLE.has(kind)
+    ? { type: 'error', message, retryAfterMs: 0 }
+    : { type: 'error', message }
+  yield { type: 'finish', reason: 'error' }
+}
+
+/** Handles one event. It returns true when the message has ended. */
+function* readEvent(
+  state: StreamState,
+  data: Record<string, unknown>,
+): Generator<ProviderChunk, boolean> {
+  switch (data.type) {
+    case 'message_start':
+      if (isObject(data.message)) readUsage(state, data.message.usage)
+      return false
+    case 'content_block_start':
+      startBlock(state, data)
+      return false
+    case 'content_block_delta':
+      yield* readDelta(state, data)
+      return false
+    case 'content_block_stop':
+      yield* stopBlock(state, data)
+      return false
+    case 'message_delta':
+      readMessageDelta(state, data)
+      return false
+    case 'message_stop':
+      yield* endMessage(state)
+      return true
+    case 'error':
+      yield* failMessage(data)
+      return true
+    default:
+      return false
+  }
+}
+
 /** Maps the server-sent events of the Messages API to chunks. */
 export async function* parseAnthropicStream(
   body: ReadableStream<Uint8Array>,
 ): AsyncGenerator<ProviderChunk> {
-  const tools = new Map<number, ToolBlock>()
-  const usage = { input: 0, output: 0, read: 0, write: 0 }
-  let stopReason: string | null = null
-  const readUsage = (value: unknown) => {
-    if (!isObject(value)) return
-    usage.input = num(value.input_tokens) ?? usage.input
-    usage.output = num(value.output_tokens) ?? usage.output
-    usage.read = num(value.cache_read_input_tokens) ?? usage.read
-    usage.write = num(value.cache_creation_input_tokens) ?? usage.write
+  const state: StreamState = {
+    tools: new Map(),
+    usage: { input: 0, output: 0, read: 0, write: 0 },
+    stopReason: null,
   }
-
   for await (const event of readSse(body)) {
     const data: unknown = JSON.parse(event.data)
-    if (!isObject(data)) continue
-    switch (data.type) {
-      case 'message_start':
-        if (isObject(data.message)) readUsage(data.message.usage)
-        break
-      case 'content_block_start': {
-        const content = data.content_block
-        if (isObject(content) && content.type === 'tool_use')
-          tools.set(Number(data.index), { id: str(content.id), name: str(content.name), json: '' })
-        break
-      }
-      case 'content_block_delta': {
-        const delta = data.delta
-        if (!isObject(delta)) break
-        if (delta.type === 'text_delta' && str(delta.text))
-          yield { type: 'text-delta', text: str(delta.text) }
-        else if (delta.type === 'thinking_delta' && str(delta.thinking))
-          yield { type: 'thinking-delta', text: str(delta.thinking) }
-        else if (delta.type === 'signature_delta')
-          yield { type: 'thinking-signature', signature: str(delta.signature) }
-        else if (delta.type === 'input_json_delta') {
-          const tool = tools.get(Number(data.index))
-          if (tool) tool.json += str(delta.partial_json)
-        }
-        break
-      }
-      case 'content_block_stop': {
-        const tool = tools.get(Number(data.index))
-        if (!tool) break
-        const input: JsonValue = tool.json.trim() ? JSON.parse(tool.json) : {}
-        if (input === null || typeof input !== 'object' || Array.isArray(input))
-          throw new Error(`The input of the tool ${tool.name} is not an object.`)
-        yield { type: 'tool-call', id: tool.id, name: tool.name, arguments: input }
-        break
-      }
-      case 'message_delta':
-        if (isObject(data.delta) && typeof data.delta.stop_reason === 'string')
-          stopReason = data.delta.stop_reason
-        readUsage(data.usage)
-        break
-      case 'message_stop':
-        yield {
-          type: 'usage',
-          inputTokens: usage.input + usage.read + usage.write,
-          outputTokens: usage.output,
-          cacheReadTokens: usage.read,
-          cacheWriteTokens: usage.write,
-        }
-        yield { type: 'finish', reason: (stopReason && STOP_REASONS[stopReason]) || 'stop' }
-        return
-      case 'error': {
-        const error = isObject(data.error) ? data.error : {}
-        const kind = str(error.type)
-        const message = `${kind || 'error'}: ${str(error.message)}`
-        yield RETRYABLE.has(kind)
-          ? { type: 'error', message, retryAfterMs: 0 }
-          : { type: 'error', message }
-        yield { type: 'finish', reason: 'error' }
-        return
-      }
-    }
+    if (isObject(data) && (yield* readEvent(state, data))) return
   }
   yield {
     type: 'error',

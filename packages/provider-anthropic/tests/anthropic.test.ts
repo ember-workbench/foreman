@@ -4,7 +4,7 @@ import type { ProviderChunk, ProviderRequest } from '@foreman-ts/protocol'
 import type { Provider, TurnResult } from '@foreman-ts/core'
 import { LoopAgent } from '@foreman-ts/core'
 import { RecordedFetch } from '@foreman-ts/test-support'
-import { AnthropicProvider, toAnthropicBody } from '../src/index.ts'
+import { AnthropicProvider, parseAnthropicStream, toAnthropicBody } from '../src/index.ts'
 
 const recording = (name: string) =>
   readFileSync(new URL(`../recordings/${name}`, import.meta.url), 'utf8')
@@ -356,5 +356,100 @@ describe('extended thinking', () => {
     expect(() =>
       toAnthropicBody(request, { maxTokens: 2048, thinking: { budgetTokens: 2048 } }),
     ).toThrow(/budget/)
+  })
+})
+
+describe('parseAnthropicStream', () => {
+  const sse = (...events: unknown[]) =>
+    new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''))
+      .body as ReadableStream<Uint8Array>
+  const toolStart = {
+    type: 'content_block_start',
+    index: 0,
+    content_block: { type: 'tool_use', id: 't1', name: 'run' },
+  }
+  const toolStop = { type: 'content_block_stop', index: 0 }
+  const jsonDelta = (partial: string, index = 0) => ({
+    type: 'content_block_delta',
+    index,
+    delta: { type: 'input_json_delta', partial_json: partial },
+  })
+
+  it('gives empty arguments to a tool call with no input', async () => {
+    const chunks = await collect(
+      parseAnthropicStream(sse(toolStart, toolStop, { type: 'message_stop' })),
+    )
+    expect(chunks[0]).toEqual({ type: 'tool-call', id: 't1', name: 'run', arguments: {} })
+  })
+
+  it('throws when the input of a tool is not an object', async () => {
+    await expect(
+      collect(parseAnthropicStream(sse(toolStart, jsonDelta('[1]'), toolStop))),
+    ).rejects.toThrow('The input of the tool run is not an object.')
+    await expect(
+      collect(parseAnthropicStream(sse(toolStart, jsonDelta('null'), toolStop))),
+    ).rejects.toThrow('The input of the tool run is not an object.')
+  })
+
+  it('ignores an event that is not an object, and a delta of an unknown block', async () => {
+    const chunks = await collect(
+      parseAnthropicStream(sse(null, jsonDelta('{}', 9), toolStop, { type: 'message_stop' })),
+    )
+    expect(chunks.map(chunk => chunk.type)).toEqual(['usage', 'finish'])
+  })
+
+  it('takes the usage and the stop reason of the message delta, and maps an unknown reason to stop', async () => {
+    const chunks = await collect(
+      parseAnthropicStream(
+        sse(
+          { type: 'message_start', message: { usage: { input_tokens: 3, output_tokens: 1 } } },
+          {
+            type: 'message_delta',
+            delta: { stop_reason: 'unheard_of' },
+            usage: { output_tokens: 8 },
+          },
+          { type: 'message_stop' },
+        ),
+      ),
+    )
+    expect(chunks).toEqual([
+      { type: 'usage', inputTokens: 3, outputTokens: 8, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      { type: 'finish', reason: 'stop' },
+    ])
+  })
+
+  it('gives an error that the runner cannot try again, with no wait', async () => {
+    const chunks = await collect(
+      parseAnthropicStream(
+        sse({ type: 'error', error: { type: 'invalid_request_error', message: 'Bad.' } }),
+      ),
+    )
+    expect(chunks).toEqual([
+      { type: 'error', message: 'invalid_request_error: Bad.' },
+      { type: 'finish', reason: 'error' },
+    ])
+  })
+
+  it('ignores an empty text delta and sends the other kinds of delta', async () => {
+    const delta = (value: Record<string, unknown>) => ({
+      type: 'content_block_delta',
+      index: 0,
+      delta: value,
+    })
+    const chunks = await collect(
+      parseAnthropicStream(
+        sse(
+          delta({ type: 'text_delta', text: '' }),
+          delta({ type: 'thinking_delta', thinking: '' }),
+          delta({ type: 'text_delta', text: 'a' }),
+          delta({ type: 'signature_delta', signature: 's' }),
+          { type: 'message_stop' },
+        ),
+      ),
+    )
+    expect(chunks.slice(0, 2)).toEqual([
+      { type: 'text-delta', text: 'a' },
+      { type: 'thinking-signature', signature: 's' },
+    ])
   })
 })
