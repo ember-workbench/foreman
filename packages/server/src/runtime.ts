@@ -496,7 +496,11 @@ export class SessionRuntime {
     const tool = toolId === undefined ? null : await this.#resources.get('tool', toolId)
     const saved =
       approved && tool !== null && callMachine.can.approve
-        ? await this.#resumeCall({ sessionId, turnId: turn.id, toolCallId }, tool, call, callEvent)
+        ? await this.#resumeCall(
+            { sessionId, turnId: turn.id, toolCallId },
+            { tool, call },
+            callEvent,
+          )
         : await this.#denyCall(callMachine, callEvent, reason)
     this.#publish(await this.#resources.patch('tool-call', toolCallId, saved), sessionId)
     if (turnMachine.can.receiveToolResult) await turnEvent('receiveToolResult', [toolCallId])
@@ -532,10 +536,10 @@ export class SessionRuntime {
   /** Runs an approved tool call of an orphan, and gives the attributes to keep. */
   async #resumeCall(
     ref: ToolRef,
-    tool: RecordOf<'tool'>,
-    call: RecordOf<'tool-call'>,
+    target: { tool: RecordOf<'tool'>; call: RecordOf<'tool-call'> },
     callEvent: CallEvent,
   ): Promise<Partial<RecordOf<'tool-call'>['attributes']>> {
+    const { tool, call } = target
     await callEvent('approve')
     const { name, arguments: args } = call.attributes
     const result = await this.#execute(

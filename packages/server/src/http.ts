@@ -224,7 +224,7 @@ function handlersFor(type: ResourceType, options: HttpOptions): TypeHandlers {
           const { sessionId, agents } = await checkTurnBody({ resources, runtime }, body, principal)
           const attributes = attributesOf(body)
           if (attributes['author'] === 'agent')
-            await checkAgentTurn({ resources, runtime }, sessionId, attributes, agents)
+            await checkAgentTurn({ resources, runtime }, { sessionId, attributes, agents })
           const turn = await resources.create('turn', body)
           if (turn.attributes.author === 'agent') {
             const mode = turn.attributes.mode
@@ -397,11 +397,10 @@ async function checkTurnBody(
 /** Checks that the session can take an agent turn. */
 async function checkAgentTurn(
   deps: { resources: Resources; runtime: SessionRuntime },
-  sessionId: string,
-  attributes: Record<string, unknown>,
-  agents: string[] | undefined,
+  turn: { sessionId: string; attributes: Record<string, unknown>; agents: string[] | undefined },
 ): Promise<void> {
   const { resources, runtime } = deps
+  const { sessionId, attributes, agents } = turn
   const machine = await runtime.machineOf(sessionId)
   if (!machine.can.submit)
     throw new ResourceError('conflict', 'The session is not ready for an agent turn.')
