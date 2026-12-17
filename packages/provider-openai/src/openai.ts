@@ -192,6 +192,12 @@ const streamError = (message: string, retryAfterMs?: number): ProviderChunk[] =>
   { type: 'finish', reason: 'error' },
 ]
 
+/** The message of the error of an event, or null when the event has no error. */
+function errorMessage(data: JsonObject): string | null {
+  if (!isObject(data.error)) return null
+  return str(data.error.message) || JSON.stringify(data.error)
+}
+
 /** The usage of an event. The usage of Groq is in `x_groq`. */
 function eventUsage(data: JsonObject, usage: JsonObject | null): JsonObject | null {
   let found = usage
@@ -200,20 +206,23 @@ function eventUsage(data: JsonObject, usage: JsonObject | null): JsonObject | nu
   return found
 }
 
+/** Adds the piece of one tool call to the partial calls. */
+function addToolCall(calls: Map<string, PartialCall>, item: JsonObject, position: number): void {
+  const key = typeof item.index === 'number' ? `${item.index}` : `${position}`
+  const call = calls.get(key) ?? { id: '', name: '', args: '' }
+  calls.set(key, call)
+  if (str(item.id)) call.id = str(item.id)
+  const fn = isObject(item.function) ? item.function : {}
+  const name = str(fn.name)
+  if (name && name !== call.name) call.name = call.name ? call.name + name : name
+  if (isObject(fn.arguments)) call.args = fn.arguments
+  else if (typeof call.args === 'string') call.args += str(fn.arguments)
+}
+
 /** Adds the pieces of the tool calls of one delta to the partial calls. */
 function addToolCalls(calls: Map<string, PartialCall>, items: JsonValue[]): void {
-  for (const [position, item] of items.entries()) {
-    if (!isObject(item)) continue
-    const key = typeof item.index === 'number' ? `${item.index}` : `${position}`
-    const call = calls.get(key) ?? { id: '', name: '', args: '' }
-    calls.set(key, call)
-    if (str(item.id)) call.id = str(item.id)
-    const fn = isObject(item.function) ? item.function : {}
-    const name = str(fn.name)
-    if (name && name !== call.name) call.name = call.name ? call.name + name : name
-    if (isObject(fn.arguments)) call.args = fn.arguments
-    else if (typeof call.args === 'string') call.args += str(fn.arguments)
-  }
+  for (const [position, item] of items.entries())
+    if (isObject(item)) addToolCall(calls, item, position)
 }
 
 /** Reads one event that is not an error. Gives the text that can go out now. */
@@ -306,8 +315,9 @@ export async function* parseOpenAIStream(
     }
     const data: JsonValue = JSON.parse(event.data)
     if (!isObject(data)) continue
-    if (isObject(data.error)) {
-      yield* streamError(str(data.error.message) || JSON.stringify(data.error), 0)
+    const failure = errorMessage(data)
+    if (failure !== null) {
+      yield* streamError(failure, 0)
       return
     }
     state.usage = eventUsage(data, state.usage)
