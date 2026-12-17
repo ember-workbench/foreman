@@ -138,4 +138,117 @@ describe('agentContract', () => {
     }
     await expect(caseOf(() => agent, 'text').run()).rejects.toThrow(/text-delta/)
   })
+
+  describe('checks of the events of a run', () => {
+    /** A scripted agent for the scenario, with its events changed by `change`. */
+    const tampered = (
+      scenario: Parameters<typeof contractScript>[0],
+      change: (event: AgentEvent) => AgentEvent[],
+      script = contractScript(scenario),
+    ): ((context: ContractContext) => Agent) => {
+      return context => {
+        const inner = new ScriptedAgent('tampered', [script], { tools: context.tools })
+        return {
+          name: 'tampered',
+          async *run(input, options) {
+            const events = inner.run(input, options)
+            for (;;) {
+              const next = await events.next()
+              if (next.done) return next.value
+              yield* change(next.value)
+            }
+          },
+        }
+      }
+    }
+
+    it('fails a tool call that comes two times', async () => {
+      const create = tampered('tool', event =>
+        event.type === 'tool-call' ? [event, event] : [event],
+      )
+      await expect(caseOf(create, 'tool').run()).rejects.toThrow(/came two times/)
+    })
+
+    it('fails a machine event of a call with no tool-call event before it', async () => {
+      const create = tampered('tool', event => (event.type === 'tool-call' ? [] : [event]))
+      await expect(caseOf(create, 'tool').run()).rejects.toThrow(/has no tool-call event/)
+    })
+
+    it('fails a turn event with the id of another turn', async () => {
+      const create = tampered('text', event =>
+        event.type === 'machine' && event.machine === 'turn'
+          ? [{ ...event, id: 'other' }]
+          : [event],
+      )
+      await expect(caseOf(create, 'text').run()).rejects.toThrow(/has the turn id other/)
+    })
+
+    it('fails a turn event that the machine cannot take', async () => {
+      const create = tampered('text', event =>
+        event.type === 'machine' && event.machine === 'turn' ? [event, event] : [event],
+      )
+      await expect(caseOf(create, 'text').run()).rejects.toThrow(/the turn cannot take/)
+    })
+
+    it('fails a tool call event that the machine of the call cannot take', async () => {
+      const create = tampered('tool', event =>
+        event.type === 'machine' && event.machine === 'tool-call' ? [event, event] : [event],
+      )
+      await expect(caseOf(create, 'tool').run()).rejects.toThrow(/the tool call cannot take/)
+    })
+
+    it('fails a tool call that ends with no tool-result event', async () => {
+      const create = tampered('tool', event => (event.type === 'tool-result' ? [] : [event]))
+      await expect(caseOf(create, 'tool').run()).rejects.toThrow(/ended with no tool-result/)
+    })
+
+    it('fails a text-delta event with an id that is not valid', async () => {
+      const create = tampered('text', event =>
+        event.type === 'text-delta' ? [{ ...event, message: 'bad-id' }] : [event],
+      )
+      await expect(caseOf(create, 'text').run()).rejects.toThrow(/the text-delta id bad-id/)
+    })
+
+    it('fails a message event that differs from the messages of the result', async () => {
+      const create = tampered('text', event =>
+        event.type === 'message' ? [{ ...event, id: `${CONTRACT.turnId}-m2` }] : [event],
+      )
+      await expect(caseOf(create, 'text').run()).rejects.toThrow(
+        /the message events and the messages/,
+      )
+    })
+  })
+
+  describe('checks of the scenarios', () => {
+    it('fails a tool call with other arguments', async () => {
+      const call = { id: 'call-1', name: CONTRACT.toolName, arguments: { query: 'other' } }
+      const script = [
+        { toolCall: call, result: { ok: true as const, value: CONTRACT.toolResult } },
+        { text: CONTRACT.toolText },
+      ]
+      const create = (context: ContractContext) =>
+        new ScriptedAgent('other', [script], { tools: context.tools })
+      await expect(caseOf(create, 'tool').run()).rejects.toThrow(/the arguments of the tool call/)
+    })
+
+    it('fails a remote side that did not get the last user message', async () => {
+      const found = agentContract({
+        create: context => {
+          const agent = new ScriptedAgent('blind', [contractScript(context.scenario)], {
+            tools: context.tools,
+          })
+          return { agent, received: () => [] }
+        },
+        scenarios: ['history'],
+      })[0]
+      await expect(found.run()).rejects.toThrow(/did not get the last user message/)
+    })
+
+    it('fails an approval that nobody asked for', async () => {
+      const create = (context: ContractContext) =>
+        new ScriptedAgent('quiet', [[{ text: CONTRACT.deniedText }]], { tools: context.tools })
+      const found = agentContract({ create, scenarios: ['approval'] })[0]
+      await expect(found.run()).rejects.toThrow(/expected one tool call|approvals/)
+    })
+  })
 })

@@ -20,7 +20,7 @@ import type { JsonObject, JsonValue, ProviderMessage } from '@foreman-ts/protoco
 import { checkMachineEvent } from '@foreman-ts/protocol'
 import { ToolCallMachine, TurnMachine } from '@foreman-ts/machines'
 import type { TokenUsage } from './budget'
-import type { AgentTurnConfig, RemoteOutcome } from './agent-turn'
+import type { AgentTurn, AgentTurnConfig, RemoteOutcome } from './agent-turn'
 import { runAgentTurn } from './agent-turn'
 import type { Agent, AgentEvent, RunOptions, TurnInput, TurnResult } from './runner'
 import type { Tool } from './tools'
@@ -146,13 +146,21 @@ function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<
   })
 }
 
-async function runAgent(
-  agent: Agent,
-  input: TurnInput,
-  options: RunOptions,
-  onEvent: (event: AgentEvent) => void,
-  timeoutMs: number,
-): Promise<Run> {
+interface RunAgentOptions {
+  agent: Agent
+  input: TurnInput
+  options: RunOptions
+  onEvent: (event: AgentEvent) => void
+  timeoutMs: number
+}
+
+async function runAgent({
+  agent,
+  input,
+  options,
+  onEvent,
+  timeoutMs,
+}: RunAgentOptions): Promise<Run> {
   const turn = new TurnMachine()
   const events: AgentEvent[] = []
   const consume = async () => {
@@ -173,48 +181,82 @@ async function runAgent(
   return { events, result: last.result, turn }
 }
 
-/** The checks of every run: the machine events, the ids, the messages and the text. */
-function checkRun(run: Run, turnId: string) {
+/** Checks the machine events of a run against the protocol and against shadow machines. */
+function checkMachineEvents(run: Run, turnId: string) {
   const { events, result, turn } = run
   const shadow = new TurnMachine()
   const calls = new Map<string, ToolCallMachine>()
   const announced = new Set<string>()
   const results = new Set<string>()
   for (const [index, event] of events.entries()) {
-    if (event.type === 'tool-call') {
-      if (announced.has(event.toolCall)) fail(`the tool call ${event.toolCall} came two times`)
-      announced.add(event.toolCall)
-    }
-    if (event.type === 'tool-result') results.add(event.toolCall)
+    trackToolEvent(event, announced, results)
     if (event.type !== 'machine') continue
     const where = `event ${index} (${event.machine} ${event.event})`
     const problem = checkMachineEvent(event.machine, event.event, event.args)
     if (problem) fail(`${where} does not pass the protocol: ${problem}`)
-    if (event.machine === 'turn') {
-      if (event.id !== turnId) fail(`${where} has the turn id ${event.id}, not ${turnId}`)
-      if (!shadow.can[event.event])
-        fail(`${where}: the turn cannot take ${event.event} in ${shadow.state.value}`)
-      shadow.send(event.event, ...event.args.map(String))
-    } else {
-      if (!announced.has(event.id))
-        fail(`${where}: the tool call ${event.id} has no tool-call event before it`)
-      const machine = calls.get(event.id) ?? new ToolCallMachine()
-      calls.set(event.id, machine)
-      if (!machine.can[event.event])
-        fail(`${where}: the tool call cannot take ${event.event} in ${machine.state.value}`)
-      machine.send(event.event, ...event.args.map(String))
-    }
+    if (event.machine === 'turn') sendTurnEvent({ machine: shadow, turnId }, event, where)
+    else sendCallEvent({ calls, announced }, event, where)
   }
+  checkEnd(shadow, turn, result)
+  for (const [id, machine] of calls)
+    if (!results.has(id) && ['succeeded', 'failed'].includes(String(machine.state.value)))
+      fail(`the tool call ${id} ended with no tool-result event`)
+}
+
+/** Records the ids of the tool calls and of the tool results of the events. */
+function trackToolEvent(event: AgentEvent, announced: Set<string>, results: Set<string>) {
+  if (event.type === 'tool-call') {
+    if (announced.has(event.toolCall)) fail(`the tool call ${event.toolCall} came two times`)
+    announced.add(event.toolCall)
+  }
+  if (event.type === 'tool-result') results.add(event.toolCall)
+}
+
+/** Checks that the shadow machine and the machine of the caller end in the result state. */
+function checkEnd(shadow: TurnMachine, turn: TurnMachine, result: TurnResult) {
   if (shadow.state.value !== result.state)
     fail(`the machine events end in ${shadow.state.value}, but the result is ${result.state}`)
   if (turn.state.value !== result.state)
     fail(
       `the turn machine of the caller is ${turn.state.value}, but the result is ${result.state}; the agent must drive the turn machine of the caller`,
     )
-  for (const [id, machine] of calls)
-    if (machine.state.value === 'succeeded' || machine.state.value === 'failed')
-      if (!results.has(id)) fail(`the tool call ${id} ended with no tool-result event`)
+}
 
+type MachineEvent = Extract<AgentEvent, { type: 'machine' }>
+
+/** Sends one turn event to the shadow turn machine. */
+function sendTurnEvent(
+  shadow: { machine: TurnMachine; turnId: string },
+  event: MachineEvent,
+  where: string,
+) {
+  const { machine, turnId } = shadow
+  if (event.machine !== 'turn') return
+  if (event.id !== turnId) fail(`${where} has the turn id ${event.id}, not ${turnId}`)
+  if (!machine.can[event.event])
+    fail(`${where}: the turn cannot take ${event.event} in ${machine.state.value}`)
+  machine.send(event.event, ...event.args.map(String))
+}
+
+/** Sends one tool-call event to the shadow machine of its call. */
+function sendCallEvent(
+  shadow: { calls: Map<string, ToolCallMachine>; announced: Set<string> },
+  event: MachineEvent,
+  where: string,
+) {
+  const { calls, announced } = shadow
+  if (event.machine !== 'tool-call') return
+  if (!announced.has(event.id))
+    fail(`${where}: the tool call ${event.id} has no tool-call event before it`)
+  const machine = calls.get(event.id) ?? new ToolCallMachine()
+  calls.set(event.id, machine)
+  if (!machine.can[event.event])
+    fail(`${where}: the tool call cannot take ${event.event} in ${machine.state.value}`)
+  machine.send(event.event, ...event.args.map(String))
+}
+
+/** Checks the ids of the messages, and that the message events give the result messages. */
+function checkMessages(events: AgentEvent[], result: TurnResult, turnId: string) {
   const idPattern = new RegExp(`^${turnId}-m(\\d+)$`)
   const messages = events.flatMap(event => (event.type === 'message' ? [event] : []))
   equal(
@@ -227,20 +269,34 @@ function checkRun(run: Run, turnId: string) {
     if (!match) fail(`the message id ${message.id} is not ${turnId}-m<n>`)
     if (Number(match[1]) !== index + 1) fail(`the message id ${message.id} is not in order`)
   }
+  checkTexts(events, messages, idPattern)
+}
+
+/** Checks that the text-delta events of each message give the text of the message. */
+function checkTexts(
+  events: AgentEvent[],
+  messages: Extract<AgentEvent, { type: 'message' }>[],
+  idPattern: RegExp,
+) {
   const texts = new Map<string, string>()
-  for (const event of events)
-    if (event.type === 'text-delta') {
-      if (!idPattern.test(event.message)) fail(`the text-delta id ${event.message} is not valid`)
-      texts.set(event.message, (texts.get(event.message) ?? '') + event.text)
-    }
+  for (const event of events) {
+    if (event.type !== 'text-delta') continue
+    if (!idPattern.test(event.message)) fail(`the text-delta id ${event.message} is not valid`)
+    texts.set(event.message, (texts.get(event.message) ?? '') + event.text)
+  }
   for (const [id, text] of texts) {
     const message = messages.find(m => m.id === id)
-    if (!message) continue
-    if (textOf(message.message) !== text)
+    if (message && textOf(message.message) !== text)
       fail(
         `the text-delta events of ${id} give "${text}", but the message has "${textOf(message.message)}"`,
       )
   }
+}
+
+/** The checks of every run: the machine events, the ids, the messages and the text. */
+function checkRun(run: Run, turnId: string) {
+  checkMachineEvents(run, turnId)
+  checkMessages(run.events, run.result, turnId)
 }
 
 /** The text of the last assistant message of the turn. */
@@ -276,96 +332,115 @@ const DESCRIPTIONS: Record<ContractScenario, string> = {
   approval: 'asks for an approval of a Foreman tool, and continues after a denial',
 }
 
+/** What a scenario check gets: the run, the approvals that the agent asked for, the subject. */
+interface ScenarioContext {
+  run: Run
+  asked: string[]
+  subject: ContractSubject
+}
+
+const expectOneToolCall = (run: Run) => {
+  const calls = toolCallsOf(run)
+  if (calls.length !== 1) fail(`expected one tool call, got ${calls.length}`)
+  return calls[0]
+}
+
+function checkHistory({ run, subject }: ScenarioContext) {
+  expectDone(run, CONTRACT.historyText)
+  const received = subject.received?.()
+  if (received && !received.some(text => text.includes(CONTRACT.historyPrompt)))
+    fail(`the remote side did not get the last user message; it got ${JSON.stringify(received)}`)
+}
+
+function checkTool({ run }: ScenarioContext) {
+  expectDone(run, CONTRACT.toolText)
+  const call = expectOneToolCall(run)
+  equal(call.name, CONTRACT.toolName, 'the name of the tool call')
+  equal(call.arguments, CONTRACT.toolArguments, 'the arguments of the tool call')
+  equal(callState(run, call.toolCall), 'succeeded', 'the state of the tool call')
+  const outcome = run.events.find(
+    event => event.type === 'tool-result' && event.toolCall === call.toolCall,
+  )
+  if (outcome?.type !== 'tool-result' || !outcome.outcome.ok)
+    fail('the tool call has no result that is ok')
+  equal(outcome.outcome.text, CONTRACT.toolResult, 'the tool result')
+}
+
+function checkApproval({ run, asked }: ScenarioContext) {
+  expectDone(run, CONTRACT.deniedText)
+  equal(asked, [CONTRACT.toolName], 'the approvals that the agent asked for')
+  equal(callState(run, expectOneToolCall(run).toolCall), 'denied', 'the state of the tool call')
+}
+
+function checkError({ run }: ScenarioContext) {
+  equal(run.result.state, 'error', 'the state of the turn')
+  if (!run.result.error?.includes(CONTRACT.error))
+    fail(`the error "${run.result.error}" does not include "${CONTRACT.error}"`)
+}
+
+const SCENARIO_CHECKS: Record<ContractScenario, (context: ScenarioContext) => void> = {
+  text: ({ run }) => {
+    expectDone(run, CONTRACT.text)
+    equal(run.result.finishReason, 'stop', 'the finish reason')
+  },
+  history: checkHistory,
+  tool: checkTool,
+  error: checkError,
+  cancel: ({ run }) => {
+    equal(run.result.state, 'cancelled', 'the state of the turn')
+    equal(run.result.finishReason, 'cancelled', 'the finish reason')
+  },
+  approval: checkApproval,
+}
+
+/** Runs one scenario on the agent that `create` gives, and checks the run. */
+async function runScenario(
+  scenario: ContractScenario,
+  options: AgentContractOptions,
+  timeoutMs: number,
+) {
+  const tools = [contractTool(scenario === 'approval' ? 'ask' : 'auto')]
+  const made = await options.create({ scenario, tools })
+  const subject: ContractSubject = isSubject(made) ? made : { agent: made }
+  const { agent } = subject
+  try {
+    if (typeof agent.name !== 'string' || agent.name === '') fail('the agent has no name')
+    const turnId = CONTRACT.turnId
+    const history = scenario === 'history' ? [...CONTRACT.history] : [userText(CONTRACT.prompt)]
+    const controller = new AbortController()
+    const asked: string[] = []
+    const run = await runAgent({
+      agent,
+      input: { turnId, history },
+      options: {
+        signal: controller.signal,
+        approve: async request => {
+          asked.push(request.name)
+          return { approved: false, reason: 'user' }
+        },
+      },
+      onEvent: event => {
+        if (scenario === 'cancel' && event.type === 'text-delta') controller.abort()
+      },
+      timeoutMs,
+    })
+    checkRun(run, turnId)
+    SCENARIO_CHECKS[scenario]({ run, asked, subject })
+  } finally {
+    await subject.dispose?.()
+  }
+}
+
 /** The cases of the agent contract suite. */
 export function agentContract(options: AgentContractOptions): AgentContractCase[] {
   const scenarios =
     options.scenarios ?? CONTRACT_SCENARIOS.filter(scenario => scenario !== 'approval')
   const timeoutMs = options.timeoutMs ?? 2000
 
-  const scenarioCase = (scenario: ContractScenario): AgentContractCase => ({
+  return scenarios.map(scenario => ({
     name: `${scenario}: ${DESCRIPTIONS[scenario]}`,
-    run: async () => {
-      const tools = [contractTool(scenario === 'approval' ? 'ask' : 'auto')]
-      const made = await options.create({ scenario, tools })
-      const subject: ContractSubject = isSubject(made) ? made : { agent: made }
-      const { agent } = subject
-      try {
-        if (typeof agent.name !== 'string' || agent.name === '') fail('the agent has no name')
-        const turnId = CONTRACT.turnId
-        const history = scenario === 'history' ? [...CONTRACT.history] : [userText(CONTRACT.prompt)]
-        const controller = new AbortController()
-        const asked: string[] = []
-        const runOptions: RunOptions = {
-          signal: controller.signal,
-          approve: async request => {
-            asked.push(request.name)
-            return { approved: false, reason: 'user' }
-          },
-        }
-        const run = await runAgent(
-          agent,
-          { turnId, history },
-          runOptions,
-          event => {
-            if (scenario === 'cancel' && event.type === 'text-delta') controller.abort()
-          },
-          timeoutMs,
-        )
-        checkRun(run, turnId)
-        switch (scenario) {
-          case 'text':
-            expectDone(run, CONTRACT.text)
-            equal(run.result.finishReason, 'stop', 'the finish reason')
-            break
-          case 'history': {
-            expectDone(run, CONTRACT.historyText)
-            const received = subject.received?.()
-            if (received && !received.some(text => text.includes(CONTRACT.historyPrompt)))
-              fail(
-                `the remote side did not get the last user message; it got ${JSON.stringify(received)}`,
-              )
-            break
-          }
-          case 'tool': {
-            expectDone(run, CONTRACT.toolText)
-            const calls = toolCallsOf(run)
-            if (calls.length !== 1) fail(`expected one tool call, got ${calls.length}`)
-            equal(calls[0].name, CONTRACT.toolName, 'the name of the tool call')
-            equal(calls[0].arguments, CONTRACT.toolArguments, 'the arguments of the tool call')
-            equal(callState(run, calls[0].toolCall), 'succeeded', 'the state of the tool call')
-            const outcome = run.events.find(
-              event => event.type === 'tool-result' && event.toolCall === calls[0].toolCall,
-            )
-            if (outcome?.type !== 'tool-result' || !outcome.outcome.ok)
-              fail('the tool call has no result that is ok')
-            equal(outcome.outcome.text, CONTRACT.toolResult, 'the tool result')
-            break
-          }
-          case 'approval': {
-            expectDone(run, CONTRACT.deniedText)
-            equal(asked, [CONTRACT.toolName], 'the approvals that the agent asked for')
-            const calls = toolCallsOf(run)
-            if (calls.length !== 1) fail(`expected one tool call, got ${calls.length}`)
-            equal(callState(run, calls[0].toolCall), 'denied', 'the state of the tool call')
-            break
-          }
-          case 'error':
-            equal(run.result.state, 'error', 'the state of the turn')
-            if (!run.result.error?.includes(CONTRACT.error))
-              fail(`the error "${run.result.error}" does not include "${CONTRACT.error}"`)
-            break
-          case 'cancel':
-            equal(run.result.state, 'cancelled', 'the state of the turn')
-            equal(run.result.finishReason, 'cancelled', 'the finish reason')
-            break
-        }
-      } finally {
-        await subject.dispose?.()
-      }
-    },
-  })
-
-  return scenarios.map(scenarioCase)
+    run: () => runScenario(scenario, options, timeoutMs),
+  }))
 }
 
 /** One step of a scripted turn. */
@@ -419,31 +494,59 @@ export class ScriptedAgent implements Agent {
     if (steps === undefined) throw new Error(`ScriptedAgent: no script for turn ${input.turnId}`)
     return runAgentTurn(input, options, this.#config, async function* (turn) {
       for (const step of steps) {
-        if ('text' in step) yield* turn.text(step.text)
-        else if ('thinking' in step) yield* turn.thinking(step.thinking, step.signature)
-        else if ('toolCall' in step) {
-          const { id, name, arguments: args } = step.toolCall
-          yield* turn.toolCall(id, name, args)
-          await Promise.resolve()
-          yield* turn.toolResult(id, step.result)
-        } else if ('localCall' in step) {
-          const { id, name, arguments: args } = step.localCall
-          yield* turn.toolCall(id, name, args, { local: true })
-          yield* turn.runTools()
-        } else if ('usage' in step) yield* turn.usage(step.usage)
-        else if ('error' in step) yield* turn.fail(step.error)
-        else {
-          yield* turn.start()
-          const signal = turn.signal
-          await new Promise<void>(resolve => {
-            if (signal.aborted) resolve()
-            signal.addEventListener('abort', () => resolve(), { once: true })
-          })
-        }
+        yield* playStep(turn, step)
         await Promise.resolve()
       }
     })
   }
+}
+
+/** Plays a step that has a tool call: a remote call with its result, or a local call. */
+async function* playToolStep(turn: AgentTurn, step: ScriptStep): AsyncGenerator<AgentEvent> {
+  if ('toolCall' in step) {
+    const { id, name, arguments: args } = step.toolCall
+    yield* turn.toolCall(id, name, args)
+    await Promise.resolve()
+    yield* turn.toolResult(id, step.result)
+  } else if ('localCall' in step) {
+    const { id, name, arguments: args } = step.localCall
+    yield* turn.toolCall(id, name, args, { local: true })
+    yield* turn.runTools()
+  }
+}
+
+/** Plays one step of a script on the turn. */
+async function* playStep(turn: AgentTurn, step: ScriptStep): AsyncGenerator<AgentEvent> {
+  if ('text' in step) {
+    yield* turn.text(step.text)
+    return
+  }
+  if ('thinking' in step) {
+    yield* turn.thinking(step.thinking, step.signature)
+    return
+  }
+  if ('usage' in step) {
+    yield* turn.usage(step.usage)
+    return
+  }
+  if ('error' in step) {
+    yield* turn.fail(step.error)
+    return
+  }
+  if ('hang' in step) {
+    yield* turn.start()
+    await untilSignal(turn.signal)
+    return
+  }
+  yield* playToolStep(turn, step)
+}
+
+/** Waits until the signal aborts. */
+function untilSignal(signal: AbortSignal): Promise<void> {
+  return new Promise<void>(resolve => {
+    if (signal.aborted) resolve()
+    signal.addEventListener('abort', () => resolve(), { once: true })
+  })
 }
 
 /** The script of `ScriptedAgent` for each scenario of the contract suite. */
