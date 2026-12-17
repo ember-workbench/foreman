@@ -76,8 +76,18 @@ export class InspectorMachine extends Machine<InspectorStates> {
 
   /** Goes to the tab with this name. Another name does not change the state. */
   show(tab: string): void {
-    if (tab === 'turns') this.showTurns()
-    else if (tab === 'machines') this.showMachines()
-    else if (tab === 'events') this.showEvents()
+    switch (tab) {
+      case 'turns':
+        this.showTurns()
+        return
+      case 'machines':
+        this.showMachines()
+        return
+      case 'events':
+        this.showEvents()
+        return
+      default:
+        return
+    }
   }
 }
