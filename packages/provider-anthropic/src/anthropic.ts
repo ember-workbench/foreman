@@ -201,18 +201,29 @@ function startBlock(state: StreamState, data: Record<string, unknown>): void {
     })
 }
 
+function addToolJson(state: StreamState, data: Record<string, unknown>, delta: Delta): void {
+  const tool = state.tools.get(Number(data.index))
+  if (tool) tool.json += str(delta.partial_json)
+}
+
+type Delta = Record<string, unknown>
+
 function* readDelta(state: StreamState, data: Record<string, unknown>): Generator<ProviderChunk> {
   const delta = data.delta
   if (!isObject(delta)) return
-  if (delta.type === 'text_delta' && str(delta.text))
-    yield { type: 'text-delta', text: str(delta.text) }
-  else if (delta.type === 'thinking_delta' && str(delta.thinking))
-    yield { type: 'thinking-delta', text: str(delta.thinking) }
-  else if (delta.type === 'signature_delta')
-    yield { type: 'thinking-signature', signature: str(delta.signature) }
-  else if (delta.type === 'input_json_delta') {
-    const tool = state.tools.get(Number(data.index))
-    if (tool) tool.json += str(delta.partial_json)
+  switch (delta.type) {
+    case 'text_delta':
+      if (str(delta.text)) yield { type: 'text-delta', text: str(delta.text) }
+      return
+    case 'thinking_delta':
+      if (str(delta.thinking)) yield { type: 'thinking-delta', text: str(delta.thinking) }
+      return
+    case 'signature_delta':
+      yield { type: 'thinking-signature', signature: str(delta.signature) }
+      return
+    case 'input_json_delta':
+      addToolJson(state, data, delta)
+      return
   }
 }
 
