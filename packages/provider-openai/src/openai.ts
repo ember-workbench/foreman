@@ -192,6 +192,12 @@ const streamError = (message: string, retryAfterMs?: number): ProviderChunk[] =>
   { type: 'finish', reason: 'error' },
 ]
 
+/** The data of an event, or null when it is not a JSON object. */
+function parseEvent(text: string): JsonObject | null {
+  const data: JsonValue = JSON.parse(text)
+  return isObject(data) ? data : null
+}
+
 /** The message of the error of an event, or null when the event has no error. */
 function errorMessage(data: JsonObject): string | null {
   if (!isObject(data.error)) return null
@@ -285,6 +291,16 @@ function usageChunk(usage: JsonObject): ProviderChunk {
   }
 }
 
+/**
+ * With no call, a `tool_calls` finish is a stop. With calls, the finish is `tool-use` (some
+ * servers send `stop`).
+ */
+function finishReason(finish: string | null, count: number): FinishReason {
+  if (count > 0) return 'tool-use'
+  const reason = FINISH[finish ?? 'stop'] ?? 'stop'
+  return reason === 'tool-use' ? 'stop' : reason
+}
+
 /** The chunks after the last event: the held text, the calls, the usage and the finish. */
 function* endChunks(state: StreamState, options: ParseOptions): Generator<ProviderChunk> {
   const ended = state.scanner?.end() ?? { text: '', calls: [] }
@@ -292,10 +308,7 @@ function* endChunks(state: StreamState, options: ParseOptions): Generator<Provid
   const count = yield* callChunks(state, ended, options)
   if (count < 0) return
   if (state.usage) yield usageChunk(state.usage)
-  // With no call, a `tool_calls` finish is a stop. With calls, the finish is `tool-use` (some
-  // servers send `stop`).
-  const reason = FINISH[state.finish ?? 'stop'] ?? 'stop'
-  yield { type: 'finish', reason: count > 0 ? 'tool-use' : reason === 'tool-use' ? 'stop' : reason }
+  yield { type: 'finish', reason: finishReason(state.finish, count) }
 }
 
 /** Maps the server-sent events of a chat completions stream to chunks. */
@@ -316,8 +329,8 @@ export async function* parseOpenAIStream(
       done = true
       break
     }
-    const data: JsonValue = JSON.parse(event.data)
-    if (!isObject(data)) continue
+    const data = parseEvent(event.data)
+    if (!data) continue
     const failure = errorMessage(data)
     if (failure !== null) {
       yield* streamError(failure, 0)
