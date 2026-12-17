@@ -254,7 +254,7 @@ follows the Skillsaw STE rule with its Brevity section
 use a table for options and fields, and cut each sentence that does not change what the
 reader does.
 
-**Coordinator.** All dependency changes; `CLAUDE.md` (the `vendor-link` step); the WarpDrive
+**Coordinator.** All dependency changes; `AGENTS.md` (the `vendor-link` step); the WarpDrive
 build config of `test-app`; a `release.yml` workflow and checked `setup-foreman.sh` and
 `ship-foreman.sh`; the opt-in `test:live:*` root scripts that agents propose; `docs/gate.md`.
 

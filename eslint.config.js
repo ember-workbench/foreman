@@ -4,7 +4,7 @@ import ember from 'eslint-plugin-ember/recommended'
 import prettier from 'eslint-config-prettier'
 import globals from 'globals'
 
-// The Ember packages and apps. The other packages are plain TypeScript (CLAUDE.md). Wave 3
+// The Ember packages and apps. The other packages are plain TypeScript (AGENTS.md). Wave 3
 // adds `packages/ember` and wave 5 adds `packages/inspector`.
 const emberFiles = ['packages/ember/**', 'packages/inspector/**', 'docs-app/**', 'test-app/**']
 

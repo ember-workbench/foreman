@@ -32,13 +32,13 @@ export function stepsFrom(from) {
   return STEPS.slice(index)
 }
 
-/** ESLint and the Ember builds need Node 24 (CLAUDE.md). */
+/** ESLint and the Ember builds need Node 24 (AGENTS.md). */
 export const NODE_MAJOR = 24
 
 function main() {
   const major = Number(process.versions.node.split('.')[0])
   if (major < NODE_MAJOR) {
-    console.error(`gate: Node ${process.versions.node}; use Node ${NODE_MAJOR} (CLAUDE.md)`)
+    console.error(`gate: Node ${process.versions.node}; use Node ${NODE_MAJOR} (AGENTS.md)`)
     process.exit(1)
   }
   const fromArg = process.argv.indexOf('--from')

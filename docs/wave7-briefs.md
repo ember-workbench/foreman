@@ -1,6 +1,6 @@
 # Wave 7 briefs
 
-Each wave 7 agent reads `docs/agents.md`, `CLAUDE.md`, `docs/plan.md` ("Wave 7" and "Changes
+Each wave 7 agent reads `docs/agents.md`, `AGENTS.md`, `docs/plan.md` ("Wave 7" and "Changes
 to the plan"), `docs/progress.md` (open items), `docs/protocol.md` and the ADRs of its
 packages. The scope and the features of each agent are in the "Wave 7" table of the plan.
 
