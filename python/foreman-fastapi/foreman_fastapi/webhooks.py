@@ -116,6 +116,7 @@ class Webhooks:
     (status, body bytes); the default uses urllib.
     """
 
+    # skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
     def __init__(self, allow, secret, allow_http=False, transport=None, timeout=10, clock=time.time, resolver=resolve, allow_private=False):
         """`resolver(host)` gives the addresses of a host (tests give a fake). `allow_private`
         lets a webhook on a private address through, for local development only."""
