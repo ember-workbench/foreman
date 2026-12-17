@@ -120,7 +120,7 @@ export class A2AAgent implements Agent {
     }
     return runAgentTurn(input, options, {}, async function* (turn: AgentTurn) {
       const client = await getClient()
-      const request = userRequest(input.turnId, contextId, openTask, text)
+      const request = userRequest({ turnId: input.turnId, contextId, openTask, text })
       const state: StreamState = { turn, taskId: openTask || null, answered: false, track }
       const signal = turn.signal
       const onAbort = () => cancelOpenTask(client, state.taskId)
@@ -138,12 +138,13 @@ export class A2AAgent implements Agent {
 }
 
 /** The request that sends one user text to the remote agent. */
-function userRequest(
-  turnId: string,
-  contextId: string,
-  openTask: string,
-  text: string,
-): SendMessageRequest {
+function userRequest(fields: {
+  turnId: string
+  contextId: string
+  openTask: string
+  text: string
+}): SendMessageRequest {
+  const { turnId, contextId, openTask, text } = fields
   const message: Message = {
     messageId: `${turnId}-u`,
     contextId,
