@@ -7,7 +7,7 @@ import {
   methods,
   ndJsonStream,
 } from '@agentclientprotocol/sdk'
-import type { SessionUpdate } from '@agentclientprotocol/sdk'
+import type { RequestPermissionResponse, SessionUpdate } from '@agentclientprotocol/sdk'
 
 const scenario = process.argv[2] ?? 'text'
 let onCancel = () => {}
@@ -129,12 +129,18 @@ const app = agent({ name: 'fake-acp-agent' })
         return { stopReason: 'end_turn' }
       }
       case 'permissions': {
-        const ask = async (toolCall: { toolCallId: string; title?: string }, kind: string) => {
-          const answer = await client.request(methods.client.session.requestPermission, {
-            sessionId: params.sessionId,
-            toolCall,
-            options: [{ optionId: 'only', name: 'Only', kind: kind as 'allow_once' }],
-          })
+        const ask = async (
+          toolCall: { toolCallId: string; title?: string },
+          kind: 'allow_once' | 'allow_always',
+        ): Promise<void> => {
+          const answer: RequestPermissionResponse = await client.request(
+            methods.client.session.requestPermission,
+            {
+              sessionId: params.sessionId,
+              toolCall,
+              options: [{ optionId: 'only', name: 'Only', kind }],
+            },
+          )
           await say(
             answer.outcome.outcome === 'selected'
               ? `selected ${answer.outcome.optionId}\n`
