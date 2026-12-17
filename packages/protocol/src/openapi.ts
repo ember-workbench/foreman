@@ -54,6 +54,31 @@ function relationshipSchema(definition: RelationshipDefinition): JsonSchema {
   return definition.readOnly ? { ...schema, readOnly: true } : schema
 }
 
+/** The body of a create or an update: the writable attributes and the relationships. */
+function writeSchema(type: ResourceType, writable: (readonly [string, JsonSchema | undefined])[]) {
+  return {
+    description: `The body of a create or an update. The server sets the read-only fields.`,
+    type: 'object',
+    required: ['data'],
+    properties: {
+      data: {
+        type: 'object',
+        required: ['type'],
+        properties: {
+          type: { const: type },
+          id: { type: 'string' },
+          attributes: {
+            type: 'object',
+            additionalProperties: false,
+            properties: Object.fromEntries(writable),
+          },
+          relationships: ref(`${pascal(type)}Relationships`),
+        },
+      },
+    },
+  }
+}
+
 function resourceSchemas(type: ResourceType): Record<string, JsonSchema> {
   const name = pascal(type)
   const definition = RESOURCES[type]
@@ -85,27 +110,10 @@ function resourceSchemas(type: ResourceType): Record<string, JsonSchema> {
         links: { type: 'object', properties: { self: { type: 'string' } } },
       },
     },
-    [`${name}Write`]: {
-      description: `The body of a create or an update. The server sets the read-only fields.`,
-      type: 'object',
-      required: ['data'],
-      properties: {
-        data: {
-          type: 'object',
-          required: ['type'],
-          properties: {
-            type: { const: type },
-            id: { type: 'string' },
-            attributes: {
-              type: 'object',
-              additionalProperties: false,
-              properties: Object.fromEntries(writable.map(key => [key, attributes[key]])),
-            },
-            relationships: ref(`${name}Relationships`),
-          },
-        },
-      },
-    },
+    [`${name}Write`]: writeSchema(
+      type,
+      writable.map(key => [key, attributes[key]] as const),
+    ),
   }
 }
 
@@ -134,104 +142,128 @@ function errorAnswers(extra: Record<string, string>) {
   return answers
 }
 
-function resourcePaths(type: ResourceType): Record<string, Record<string, JsonSchema>> {
+type Paths = Record<string, Record<string, JsonSchema>>
+
+const ID_PARAMETER = { $ref: '#/components/parameters/id' }
+
+/** The routes of the relationships of a resource: `GET /{type}/{id}/{relationship}`. */
+function relatedPaths(type: ResourceType): Paths {
   const name = pascal(type)
-  const one = { type: 'object', required: ['data'], properties: { data: ref(`${name}Resource`) } }
+  const relationships: Record<string, RelationshipDefinition> = RESOURCES[type].relationships
+  return Object.fromEntries(
+    Object.entries(relationships).map(([key, value]) => {
+      const resource = ref(`${pascal(value.type)}Resource`)
+      const data = value.many
+        ? { type: 'array', items: resource }
+        : { oneOf: [resource, { type: 'null' }] }
+      const answer = { type: 'object', required: ['data'], properties: { data } }
+      return [
+        `${resourcePath(type)}/{id}/${key}`,
+        {
+          get: {
+            operationId: `get${name}${key.charAt(0).toUpperCase()}${key.slice(1)}`,
+            tags: [type],
+            parameters: [ID_PARAMETER],
+            responses: {
+              '200': { description: `The ${key} of the ${type}.`, ...body(answer) },
+              ...errorAnswers({ '404': `No ${type} has this id.` }),
+            },
+          },
+        },
+      ] as const
+    }),
+  )
+}
+
+/** The `GET` and `POST` routes of the collection of a resource. */
+function collectionPath(type: ResourceType) {
+  const name = pascal(type)
+  const tag = [type]
   const list = {
     type: 'object',
     required: ['data'],
     properties: { data: { type: 'array', items: ref(`${name}Resource`) } },
   }
-  const id = { $ref: '#/components/parameters/id' }
-  const tag = [type]
-  const relationships: Record<string, RelationshipDefinition> = RESOURCES[type].relationships
-  const related = Object.entries(relationships).map(([key, value]) => {
-    const resource = ref(`${pascal(value.type)}Resource`)
-    const data = value.many
-      ? { type: 'array', items: resource }
-      : { oneOf: [resource, { type: 'null' }] }
-    const answer = { type: 'object', required: ['data'], properties: { data } }
-    return [
-      `${resourcePath(type)}/{id}/${key}`,
-      {
-        get: {
-          operationId: `get${name}${key.charAt(0).toUpperCase()}${key.slice(1)}`,
-          tags: tag,
-          parameters: [id],
-          responses: {
-            '200': { description: `The ${key} of the ${type}.`, ...body(answer) },
-            ...errorAnswers({ '404': `No ${type} has this id.` }),
-          },
-        },
-      },
-    ] as const
-  })
   return {
-    ...Object.fromEntries(related),
-    [resourcePath(type)]: {
-      get: {
-        operationId: `list${name}`,
-        tags: tag,
-        responses: {
-          '200': { description: `The ${type} resources.`, ...body(list) },
-          ...errorAnswers({}),
-        },
-      },
-      post: {
-        operationId: `create${name}`,
-        tags: tag,
-        requestBody: { required: true, ...body(ref(`${name}Write`)) },
-        responses: {
-          '201': { description: `The new ${type}.`, ...body(one) },
-          ...errorAnswers({
-            '409':
-              type === 'turn'
-                ? 'A turn with this id exists, or the session is busy (`session-busy`).'
-                : 'A resource with this id or name exists.',
-            '415': `The body is not ${MEDIA_TYPE}.`,
-            '422': 'An attribute is not valid.',
-          }),
-        },
+    get: {
+      operationId: `list${name}`,
+      tags: tag,
+      responses: {
+        '200': { description: `The ${type} resources.`, ...body(list) },
+        ...errorAnswers({}),
       },
     },
-    [`${resourcePath(type)}/{id}`]: {
-      get: {
-        operationId: `get${name}`,
-        tags: tag,
-        parameters: [id],
-        responses: {
-          '200': { description: `The ${type}.`, ...body(one) },
-          ...errorAnswers({ '404': `No ${type} has this id.` }),
-        },
-      },
-      patch: {
-        operationId: `update${name}`,
-        tags: tag,
-        parameters: [id],
-        requestBody: { required: true, ...body(ref(`${name}Write`)) },
-        responses: {
-          '200': { description: `The changed ${type}.`, ...body(one) },
-          ...errorAnswers({
-            '404': `No ${type} has this id.`,
-            '415': `The body is not ${MEDIA_TYPE}.`,
-            '422': 'An attribute is not valid.',
-          }),
-        },
-      },
-      delete: {
-        operationId: `delete${name}`,
-        tags: tag,
-        parameters: [id],
-        responses: {
-          '204': { description: `The ${type} is deleted.` },
-          ...errorAnswers({ '404': `No ${type} has this id.` }),
-        },
+    post: {
+      operationId: `create${name}`,
+      tags: tag,
+      requestBody: { required: true, ...body(ref(`${name}Write`)) },
+      responses: {
+        '201': { description: `The new ${type}.`, ...body(document(type)) },
+        ...errorAnswers({
+          '409':
+            type === 'turn'
+              ? 'A turn with this id exists, or the session is busy (`session-busy`).'
+              : 'A resource with this id or name exists.',
+          '415': `The body is not ${MEDIA_TYPE}.`,
+          '422': 'An attribute is not valid.',
+        }),
       },
     },
   }
 }
 
-const one = (type: ResourceType) => ({
+/** The `GET`, `PATCH` and `DELETE` routes of one resource. */
+function itemPath(type: ResourceType) {
+  const name = pascal(type)
+  const tag = [type]
+  const parameters = [ID_PARAMETER]
+  const notFound = { '404': `No ${type} has this id.` }
+  return {
+    get: {
+      operationId: `get${name}`,
+      tags: tag,
+      parameters,
+      responses: {
+        '200': { description: `The ${type}.`, ...body(document(type)) },
+        ...errorAnswers(notFound),
+      },
+    },
+    patch: {
+      operationId: `update${name}`,
+      tags: tag,
+      parameters,
+      requestBody: { required: true, ...body(ref(`${name}Write`)) },
+      responses: {
+        '200': { description: `The changed ${type}.`, ...body(document(type)) },
+        ...errorAnswers({
+          ...notFound,
+          '415': `The body is not ${MEDIA_TYPE}.`,
+          '422': 'An attribute is not valid.',
+        }),
+      },
+    },
+    delete: {
+      operationId: `delete${name}`,
+      tags: tag,
+      parameters,
+      responses: {
+        '204': { description: `The ${type} is deleted.` },
+        ...errorAnswers(notFound),
+      },
+    },
+  }
+}
+
+function resourcePaths(type: ResourceType): Paths {
+  return {
+    ...relatedPaths(type),
+    [resourcePath(type)]: collectionPath(type),
+    [`${resourcePath(type)}/{id}`]: itemPath(type),
+  }
+}
+
+/** The document of one resource. */
+const document = (type: ResourceType) => ({
   type: 'object',
   required: ['data'],
   properties: { data: ref(`${pascal(type)}Resource`) },
@@ -239,23 +271,31 @@ const one = (type: ResourceType) => ({
 
 const BYTES = { '*/*': { schema: { type: 'string', format: 'binary' } } }
 
-/** The routes that are not the routes of a resource: stop, whoami and uploads (ADR 0101). */
-function actionPaths(): OpenApiDocument['paths'] {
-  const id = { $ref: '#/components/parameters/id' }
+const STOP_DESCRIPTION =
+  'Stops a turn. The turn goes to `cancelled`, and each tool call of the turn that runs goes to `cancelled`. A turn that has ended does not change.'
+
+const UPLOAD_DESCRIPTION =
+  'Uploads the bytes of the file. The body is the file, with any media type. The server sets `size` and `url`.'
+
+function stopPaths(): OpenApiDocument['paths'] {
   return {
     [`${resourcePath('turn')}/{id}/stop`]: {
       post: {
         operationId: 'stopTurn',
         tags: ['turn'],
-        description:
-          'Stops a turn. The turn goes to `cancelled`, and each tool call of the turn that runs goes to `cancelled`. A turn that has ended does not change.',
-        parameters: [id],
+        description: STOP_DESCRIPTION,
+        parameters: [ID_PARAMETER],
         responses: {
-          '200': { description: 'The turn.', ...body(one('turn')) },
+          '200': { description: 'The turn.', ...body(document('turn')) },
           ...errorAnswers({ '404': 'No turn has this id.' }),
         },
       },
     },
+  }
+}
+
+function whoamiPaths(): OpenApiDocument['paths'] {
+  return {
     [`${API_BASE}/whoami`]: {
       get: {
         operationId: 'getWhoami',
@@ -266,11 +306,16 @@ function actionPaths(): OpenApiDocument['paths'] {
         },
       },
     },
+  }
+}
+
+function attachmentPaths(): OpenApiDocument['paths'] {
+  return {
     [`${resourcePath('attachment')}/{id}/content`]: {
       get: {
         operationId: 'getAttachmentContent',
         tags: ['attachment'],
-        parameters: [id],
+        parameters: [ID_PARAMETER],
         responses: {
           '200': { description: 'The bytes of the file, with its media type.', content: BYTES },
           ...errorAnswers({ '404': 'No attachment has this id, or it has no content.' }),
@@ -279,14 +324,13 @@ function actionPaths(): OpenApiDocument['paths'] {
       post: {
         operationId: 'uploadAttachment',
         tags: ['attachment'],
-        description:
-          'Uploads the bytes of the file. The body is the file, with any media type. The server sets `size` and `url`.',
-        parameters: [id],
+        description: UPLOAD_DESCRIPTION,
+        parameters: [ID_PARAMETER],
         requestBody: { required: true, content: BYTES },
         responses: {
           '200': {
             description: 'The attachment with its size and URL.',
-            ...body(one('attachment')),
+            ...body(document('attachment')),
           },
           ...errorAnswers({
             '404': 'No attachment has this id.',
@@ -299,9 +343,14 @@ function actionPaths(): OpenApiDocument['paths'] {
   }
 }
 
-/** The OpenAPI 3.1 document of the Foreman HTTP API. */
-export function openapiDocument(): OpenApiDocument {
-  const schemas: Record<string, JsonSchema> = {
+/** The routes that are not the routes of a resource: stop, whoami and uploads (ADR 0101). */
+function actionPaths(): OpenApiDocument['paths'] {
+  return { ...stopPaths(), ...whoamiPaths(), ...attachmentPaths() }
+}
+
+/** The schemas that are not the schemas of a resource. */
+function commonSchemas(): Record<string, JsonSchema> {
+  return {
     ...SHARED_SCHEMAS,
     ErrorDocument: {
       type: 'object',
@@ -344,7 +393,10 @@ export function openapiDocument(): OpenApiDocument {
       },
     },
   }
-  const paths: OpenApiDocument['paths'] = {
+}
+
+function versionPaths(): OpenApiDocument['paths'] {
+  return {
     [`${API_BASE}/version`]: {
       get: {
         operationId: 'getVersion',
@@ -360,6 +412,12 @@ export function openapiDocument(): OpenApiDocument {
       },
     },
   }
+}
+
+/** The OpenAPI 3.1 document of the Foreman HTTP API. */
+export function openapiDocument(): OpenApiDocument {
+  const schemas = commonSchemas()
+  const paths = versionPaths()
   for (const type of RESOURCE_TYPES) {
     Object.assign(schemas, resourceSchemas(type))
     Object.assign(paths, resourcePaths(type))
