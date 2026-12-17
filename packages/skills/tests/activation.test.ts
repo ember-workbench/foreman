@@ -34,6 +34,10 @@ describe('matchGlob', () => {
     ['docs/a+b (1).md', 'docs/a+b (1).md', true],
     ['./src/*.ts', 'src/a.ts', true],
     ['src/*.ts', './src/a.ts', true],
+    ['a[b.md', 'a[b.md', true],
+    ['a{b.md', 'a{b.md', true],
+    ['a**b', 'ax/yb', true],
+    ['x**/y', 'xab/y', true],
   ])('%s matches %s: %s', (glob, path, expected) => {
     expect(matchGlob(glob, path)).toBe(expected)
   })
