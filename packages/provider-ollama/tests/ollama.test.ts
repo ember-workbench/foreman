@@ -4,7 +4,7 @@ import type { ProviderRequest } from '@foreman-ts/protocol'
 import type { Provider } from '@foreman-ts/core'
 import { RecordedFetch } from '@foreman-ts/test-support'
 import type { PullProgress } from '../src/index.ts'
-import { OllamaProvider, toOllamaBody } from '../src/index.ts'
+import { OllamaProvider, parseOllamaStream, toOllamaBody } from '../src/index.ts'
 
 const recording = (name: string) =>
   readFileSync(new URL(`../recordings/${name}`, import.meta.url), 'utf8')
@@ -174,6 +174,58 @@ describe('OllamaProvider.stream', () => {
       },
       { type: 'finish', reason: 'error' },
     ])
+  })
+})
+
+describe('parseOllamaStream', () => {
+  const streamOf = (...lines: string[]) =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(lines.join('\n') + '\n'))
+        controller.close()
+      },
+    })
+  const parse = (...lines: string[]) => collect(parseOllamaStream(streamOf(...lines), () => 'new'))
+  const toolLine = (args: string) =>
+    `{"message":{"tool_calls":[{"function":{"name":"time","arguments":${args}}}]},"done":false}`
+
+  it('reads the arguments of a tool call that is a JSON string', async () => {
+    const chunks = await parse(toolLine('"{\\"a\\":1}"'), '{"done":true}')
+    expect(chunks[0]).toEqual({ type: 'tool-call', id: 'new', name: 'time', arguments: { a: 1 } })
+  })
+
+  it('reads empty arguments of a tool call as an empty object', async () => {
+    for (const args of ['""', 'null'])
+      expect((await parse(toolLine(args), '{"done":true}'))[0]).toEqual({
+        type: 'tool-call',
+        id: 'new',
+        name: 'time',
+        arguments: {},
+      })
+  })
+
+  it('gives an error when the arguments of a tool call are not JSON', async () => {
+    const message = 'The arguments of the tool call time are not JSON.'
+    for (const args of ['"nope"', '"[1]"', '5'])
+      expect(await parse(toolLine(args), '{"done":true}')).toEqual([
+        { type: 'error', message },
+        { type: 'finish', reason: 'error' },
+      ])
+  })
+
+  it('skips a line that is not an object, and an item that is not an object', async () => {
+    const lines = ['1', '{"message":{"tool_calls":[3]},"done":false}', '{"done":true}']
+    expect(await parse(...lines)).toEqual([
+      { type: 'usage', inputTokens: 0, outputTokens: 0 },
+      { type: 'finish', reason: 'stop' },
+    ])
+  })
+
+  it('gives an error line that is not a string as JSON', async () => {
+    expect((await parse('{"error":{"code":1}}'))[0]).toEqual({
+      type: 'error',
+      message: '{"code":1}',
+    })
   })
 })
 
