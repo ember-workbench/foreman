@@ -181,7 +181,7 @@ _JSON_TYPES = {
 
 
 def _json_type(kind, value):
-    check = _JSON_TYPES.get(kind)
+    check = _JSON_TYPES.get(kind) if isinstance(kind, str) else None
     return check is not None and check(value)
 
 
