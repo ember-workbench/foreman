@@ -120,80 +120,91 @@ export class A2AAgent implements Agent {
     }
     return runAgentTurn(input, options, {}, async function* (turn: AgentTurn) {
       const client = await getClient()
-      const message: Message = {
-        messageId: `${input.turnId}-u`,
-        contextId,
-        taskId: openTask,
-        role: Role.ROLE_USER,
-        parts: [
-          {
-            content: { $case: 'text', value: text },
-            metadata: undefined,
-            filename: '',
-            mediaType: '',
-          },
-        ],
-        metadata: undefined,
-        extensions: [],
-        referenceTaskIds: [],
-      }
-      const request: SendMessageRequest = {
-        tenant: '',
-        message,
-        configuration: undefined,
-        metadata: undefined,
-      }
-      let taskId: string | null = openTask || null
-      let answered = false
+      const request = userRequest(input.turnId, contextId, openTask, text)
+      const state: StreamState = { turn, taskId: openTask || null, answered: false, track }
       const signal = turn.signal
-      const onAbort = () => {
-        if (taskId !== null)
-          void client
-            .cancelTask({ tenant: '', id: taskId, metadata: undefined })
-            .catch(() => undefined)
-      }
+      const onAbort = () => cancelOpenTask(client, state.taskId)
       signal.addEventListener('abort', onAbort, { once: true })
       try {
         const stream: AsyncIterable<StreamResponse> = client.sendMessageStream(request, { signal })
         for await (const response of stream) {
-          const payload = response.payload
-          if (!payload) continue
-          switch (payload.$case) {
-            case 'message': {
-              const piece = partsText(payload.value.parts)
-              if (piece) answered = true
-              yield* turn.text(piece)
-              break
-            }
-            case 'task': {
-              const task: Task = payload.value
-              taskId = task.id
-              const piece = partsText(task.artifacts.flatMap(artifact => artifact.parts))
-              if (piece) answered = true
-              yield* turn.text(piece)
-              track(task.id, task.status)
-              yield* statusEvents(turn, task.status, answered)
-              break
-            }
-            case 'artifactUpdate': {
-              taskId = payload.value.taskId || taskId
-              const piece = partsText(payload.value.artifact?.parts)
-              if (piece) answered = true
-              yield* turn.text(piece)
-              break
-            }
-            case 'statusUpdate':
-              taskId = payload.value.taskId || taskId
-              if (taskId !== null) track(taskId, payload.value.status)
-              yield* statusEvents(turn, payload.value.status, answered)
-              break
-          }
+          if (response.payload) yield* payloadEvents(state, response.payload)
         }
       } finally {
         signal.removeEventListener('abort', onAbort)
       }
     })
   }
+}
+
+/** The request that sends one user text to the remote agent. */
+function userRequest(
+  turnId: string,
+  contextId: string,
+  openTask: string,
+  text: string,
+): SendMessageRequest {
+  const message: Message = {
+    messageId: `${turnId}-u`,
+    contextId,
+    taskId: openTask,
+    role: Role.ROLE_USER,
+    parts: [
+      { content: { $case: 'text', value: text }, metadata: undefined, filename: '', mediaType: '' },
+    ],
+    metadata: undefined,
+    extensions: [],
+    referenceTaskIds: [],
+  }
+  return { tenant: '', message, configuration: undefined, metadata: undefined }
+}
+
+/** The state of one stream: the turn, the task id, and whether text of an answer came. */
+interface StreamState {
+  turn: AgentTurn
+  taskId: string | null
+  answered: boolean
+  track: (id: string, status: Task['status']) => void
+}
+
+type StreamPayload = NonNullable<StreamResponse['payload']>
+
+function cancelOpenTask(client: A2AClient, taskId: string | null): void {
+  if (taskId === null) return
+  void client.cancelTask({ tenant: '', id: taskId, metadata: undefined }).catch(() => undefined)
+}
+
+/** The text events of a piece of text. A piece with text marks the turn as answered. */
+function pieceEvents(state: StreamState, piece: string): AgentEvent[] {
+  if (piece) state.answered = true
+  return state.turn.text(piece)
+}
+
+function* payloadEvents(state: StreamState, payload: StreamPayload): Generator<AgentEvent> {
+  switch (payload.$case) {
+    case 'message':
+      yield* pieceEvents(state, partsText(payload.value.parts))
+      break
+    case 'task':
+      yield* taskEvents(state, payload.value)
+      break
+    case 'artifactUpdate':
+      state.taskId = payload.value.taskId || state.taskId
+      yield* pieceEvents(state, partsText(payload.value.artifact?.parts))
+      break
+    case 'statusUpdate':
+      state.taskId = payload.value.taskId || state.taskId
+      if (state.taskId !== null) state.track(state.taskId, payload.value.status)
+      yield* statusEvents(state.turn, payload.value.status, state.answered)
+      break
+  }
+}
+
+function* taskEvents(state: StreamState, task: Task): Generator<AgentEvent> {
+  state.taskId = task.id
+  yield* pieceEvents(state, partsText(task.artifacts.flatMap(artifact => artifact.parts)))
+  state.track(task.id, task.status)
+  yield* statusEvents(state.turn, task.status, state.answered)
 }
 
 /** The events of a task status: a failure throws; the message of an answer is text. */
