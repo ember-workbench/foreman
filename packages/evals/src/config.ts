@@ -103,7 +103,13 @@ function judgeCheckOf(
   })
 }
 
-function checkOf(spec: CheckSpec, config: EvalConfig, where: string): Check {
+function basicCheckOf(
+  spec: Extract<
+    CheckSpec,
+    { type: 'textContains' | 'textExcludes' | 'toolCalled' | 'toolNotCalled' }
+  >,
+  where: string,
+): Check {
   switch (spec.type) {
     case 'textContains':
       return textContains(needle(spec, where))
@@ -113,6 +119,15 @@ function checkOf(spec: CheckSpec, config: EvalConfig, where: string): Check {
       return toolCalled(field(spec.name, 'name', where), spec.arguments)
     case 'toolNotCalled':
       return toolNotCalled(field(spec.name, 'name', where))
+    default: {
+      const type: unknown = (spec as { type?: unknown }).type
+      throw new Error(`runEval: ${where} has the unknown type ${JSON.stringify(type)}.`)
+    }
+  }
+}
+
+function checkOf(spec: CheckSpec, config: EvalConfig, where: string): Check {
+  switch (spec.type) {
     case 'turnState':
       return turnStateOf(spec, where)
     case 'maxSteps':
@@ -123,10 +138,8 @@ function checkOf(spec: CheckSpec, config: EvalConfig, where: string): Check {
       return maxCheckOf(spec, where)
     case 'judge':
       return judgeCheckOf(spec, config, where)
-    default: {
-      const type: unknown = (spec as { type?: unknown }).type
-      throw new Error(`runEval: ${where} has the unknown type ${JSON.stringify(type)}.`)
-    }
+    default:
+      return basicCheckOf(spec, where)
   }
 }
 
