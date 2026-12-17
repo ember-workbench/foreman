@@ -102,6 +102,15 @@ class ResourcesTest < Minitest::Test
     assert_match(/The livery is not valid/, error.message)
   end
 
+  def test_a_registry_resource_keeps_its_name_and_cannot_take_the_name_of_another
+    @resources.create("tool", body("tool", { "name" => "echo" }))
+    second = @resources.create("tool", body("tool", { "name" => "ping" }))
+    kept = @resources.update("tool", second["id"], body("tool", { "name" => "ping", "description" => "Pings." }))
+    assert_equal "Pings.", kept["attributes"]["description"]
+    refused("conflict", "/data/attributes/name") { @resources.update("tool", second["id"], body("tool", { "name" => "echo" })) }
+    @resources.create("provider", body("provider", { "name" => "echo", "kind" => "openai" }))
+  end
+
   def test_delete
     @resources.create("rule", body("rule", { "name" => "r" }))
     assert @resources.delete("rule", "id-1")

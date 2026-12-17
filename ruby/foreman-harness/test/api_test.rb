@@ -182,6 +182,25 @@ class ApiTest < Minitest::Test
     assert_equal [201, "error"], [status, json["data"]["attributes"]["state"]]
   end
 
+  def test_an_agent_turn_is_refused_while_an_agent_turn_of_the_session_runs
+    agent = create("agent", { "name" => "helper", "kind" => "loop" })[2]["data"]["id"]
+    session = @resources.insert("session", { "attributes" => { "mode" => "strict", "state" => "agentTurn" } })
+    status, _, json = create("turn", { "author" => "agent", "authorId" => agent },
+                             relationships: { "session" => ref("session", session["id"]) })
+    assert_equal "session-busy", json["errors"][0]["code"]
+    assert_equal 409, status
+  end
+
+  def test_an_agent_turn_is_refused_when_the_budget_of_the_session_is_spent
+    agent = create("agent", { "name" => "helper", "kind" => "loop" })[2]["data"]["id"]
+    budget = @resources.insert("budget", { "attributes" => { "scope" => "session", "maxSteps" => 0 } })
+    session = @resources.insert("session", { "attributes" => { "mode" => "strict" },
+                                             "relationships" => { "budget" => ref("budget", budget["id"]) } })
+    status, _, json = create("turn", { "author" => "agent", "authorId" => agent },
+                             relationships: { "session" => ref("session", session["id"]) })
+    assert_equal [429, "budget-exceeded"], [status, json["errors"][0]["code"]]
+  end
+
   def test_an_agent_turn_goes_to_the_run_turn_hook
     runs = []
     api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } },

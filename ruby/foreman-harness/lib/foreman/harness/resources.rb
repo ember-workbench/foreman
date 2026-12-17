@@ -194,35 +194,52 @@ module Foreman
       def invalid(field, message) = ResourceError.new("invalid", message, "/data/attributes/#{field}")
 
       def registry_rules(record, before)
+        check_unique_name(record, before)
         type = record["type"]
         attributes = record["attributes"]
-        name = attributes["name"]
-        if name.is_a?(String) && (before.nil? || before["attributes"]["name"] != name) &&
-           @store.list(type).any? { |other| other["id"] != record["id"] && other["attributes"]["name"] == name }
-          raise ResourceError.new("conflict", "A #{type} with the name #{name} exists.", "/data/attributes/name")
-        end
-
         case type
-        when "tool"
-          if attributes["execution"] == "webhook" && blank?(attributes["webhookUrl"])
-            raise invalid("webhookUrl", "A webhook tool needs a webhookUrl.")
-          end
-        when "provider"
-          ref = attributes["credentialRef"]
-          unless ref.nil? || CREDENTIAL_REF.match?(ref)
-            raise invalid("credentialRef", "A credentialRef names a secret, as vault:<name>. It is never the secret.")
-          end
-        when "mcp-server"
-          if attributes["transport"] == "stdio" && blank?(attributes["command"])
-            raise invalid("command", "A stdio MCP server needs a command.")
-          end
-          if attributes["transport"] == "streamable-http" && blank?(attributes["url"])
-            raise invalid("url", "A Streamable HTTP MCP server needs a url.")
-          end
-        when "livery"
-          problem = Schema.livery_problem(attributes["document"])
-          raise invalid("document", "The livery is not valid: #{problem}") if problem
+        when "tool" then check_tool(attributes)
+        when "provider" then check_provider(attributes)
+        when "mcp-server" then check_mcp_server(attributes)
+        when "livery" then check_livery(attributes)
         end
+      end
+
+      def check_unique_name(record, before)
+        type = record["type"]
+        name = record["attributes"]["name"]
+        return unless name.is_a?(String)
+        return if before && before["attributes"]["name"] == name
+        return unless @store.list(type).any? { |other| other["id"] != record["id"] && other["attributes"]["name"] == name }
+
+        raise ResourceError.new("conflict", "A #{type} with the name #{name} exists.", "/data/attributes/name")
+      end
+
+      def check_tool(attributes)
+        return unless attributes["execution"] == "webhook" && blank?(attributes["webhookUrl"])
+
+        raise invalid("webhookUrl", "A webhook tool needs a webhookUrl.")
+      end
+
+      def check_provider(attributes)
+        ref = attributes["credentialRef"]
+        return if ref.nil? || CREDENTIAL_REF.match?(ref)
+
+        raise invalid("credentialRef", "A credentialRef names a secret, as vault:<name>. It is never the secret.")
+      end
+
+      def check_mcp_server(attributes)
+        if attributes["transport"] == "stdio" && blank?(attributes["command"])
+          raise invalid("command", "A stdio MCP server needs a command.")
+        end
+        return unless attributes["transport"] == "streamable-http" && blank?(attributes["url"])
+
+        raise invalid("url", "A Streamable HTTP MCP server needs a url.")
+      end
+
+      def check_livery(attributes)
+        problem = Schema.livery_problem(attributes["document"])
+        raise invalid("document", "The livery is not valid: #{problem}") if problem
       end
 
       def blank?(value) = value.nil? || value == ""
