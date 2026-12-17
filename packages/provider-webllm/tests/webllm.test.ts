@@ -60,6 +60,21 @@ class FakeEngine implements WebLLMEngine {
   }
 }
 
+/** A fake engine that plays the given chunks for each request. */
+function scripted(chunks: unknown[]): WebLLMEngine {
+  return {
+    interruptGenerate: () => undefined,
+    chat: {
+      completions: {
+        create: async () =>
+          (async function* () {
+            for (const chunk of chunks) yield chunk as ChatCompletionChunk
+          })(),
+      },
+    },
+  }
+}
+
 const SCENARIOS: Record<string, Answer[]> = {
   text: ['text'],
   history: ['history'],
@@ -200,6 +215,76 @@ describe('WebLLMProvider', () => {
       })(),
     ).rejects.toMatchObject({ name: 'AbortError' })
     expect(engine.interrupted).toBe(1)
+  })
+
+  it('gives an error when strict arguments are not a JSON object', async () => {
+    const provider = new WebLLMProvider({
+      engine: scripted([
+        {
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: [
+                  { index: 0, id: 'c1', function: { name: 'lookup', arguments: '[1]' } },
+                ],
+              },
+              finish_reason: null,
+            },
+          ],
+        },
+      ]),
+      repairToolCalls: false,
+    })
+    expect(await collect(provider.stream(toolRequest))).toEqual([
+      { type: 'error', message: 'The model gave arguments for lookup that are not a JSON object.' },
+      { type: 'finish', reason: 'error' },
+    ])
+  })
+
+  it('reads empty strict arguments as an empty object, and makes an id when it has none', async () => {
+    const provider = new WebLLMProvider({
+      engine: scripted([
+        {
+          choices: [
+            {
+              index: 0,
+              delta: { tool_calls: [{ index: 0, function: { name: 'lookup', arguments: ' ' } }] },
+              finish_reason: 'tool_calls',
+            },
+          ],
+        },
+      ]),
+      repairToolCalls: false,
+    })
+    const chunks = await collect(provider.stream(toolRequest))
+    expect(chunks[0]).toMatchObject({ type: 'tool-call', name: 'lookup', arguments: {} })
+    expect((chunks[0] as { id: string }).id).toMatch(/^call_[0-9a-f]{24}$/)
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: 'tool-use' })
+  })
+
+  it('maps an unknown finish reason to stop, and an abort reason to cancelled', async () => {
+    const finishOf = async (reason: string) =>
+      (
+        await collect(
+          new WebLLMProvider({
+            engine: scripted([
+              { choices: [{ index: 0, delta: { content: 'x' }, finish_reason: reason }] },
+            ]),
+          }).stream(request),
+        )
+      ).at(-1)
+    expect(await finishOf('content_filter')).toEqual({ type: 'finish', reason: 'stop' })
+    expect(await finishOf('abort')).toEqual({ type: 'finish', reason: 'cancelled' })
+  })
+
+  it('throws an AbortError at once when the signal is already aborted', async () => {
+    const engine = new FakeEngine(['text'])
+    const provider = new WebLLMProvider({ engine })
+    await expect(
+      collect(provider.stream(request, { signal: AbortSignal.abort() })),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(engine.requests).toHaveLength(0)
   })
 
   it('loads the engine one time, from a loader', async () => {
