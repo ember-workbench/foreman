@@ -102,17 +102,21 @@ export class Timeline {
         this.#callEvent(event.toolCall, event.at)
         return
       case 'machine':
-        if (event.machine === 'turn') {
-          const times = this.#turnEvent(event.id, event.at)
-          if (TURN_ENDS.has(event.event)) times.endedAt = event.at
-        } else if (event.machine === 'tool-call') {
-          const times = this.#callEvent(event.id, event.at)
-          if (CALL_STARTS.has(event.event)) times.runAt ??= event.at
-          if (CALL_ENDS.has(event.event)) times.endedAt = event.at
-        }
+        this.#addMachine(event)
         return
       default:
         return
+    }
+  }
+
+  #addMachine(event: Extract<SessionEvent, { type: 'machine' }>): void {
+    if (event.machine === 'turn') {
+      const times = this.#turnEvent(event.id, event.at)
+      if (TURN_ENDS.has(event.event)) times.endedAt = event.at
+    } else if (event.machine === 'tool-call') {
+      const times = this.#callEvent(event.id, event.at)
+      if (CALL_STARTS.has(event.event)) times.runAt ??= event.at
+      if (CALL_ENDS.has(event.event)) times.endedAt = event.at
     }
   }
 
