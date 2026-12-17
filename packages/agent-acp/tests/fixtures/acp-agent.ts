@@ -7,7 +7,7 @@ import {
   methods,
   ndJsonStream,
 } from '@agentclientprotocol/sdk'
-import type { SessionUpdate } from '@agentclientprotocol/sdk'
+import type { RequestPermissionResponse, SessionUpdate } from '@agentclientprotocol/sdk'
 
 const scenario = process.argv[2] ?? 'text'
 let onCancel = () => {}
@@ -96,6 +96,63 @@ const app = agent({ name: 'fake-acp-agent' })
         await say(allowed ? 'The call was allowed.' : 'The call was denied.')
         return { stopReason: 'end_turn' }
       }
+      case 'variety': {
+        const call = (
+          id: string,
+          status: 'pending' | 'in_progress' | 'completed' | 'failed',
+          extra = {},
+        ) =>
+          update({
+            sessionUpdate: 'tool_call',
+            toolCallId: id,
+            title: `Title ${id}`,
+            status,
+            ...extra,
+          })
+        const change = (id: string, status: 'in_progress' | 'completed' | 'failed', extra = {}) =>
+          update({ sessionUpdate: 'tool_call_update', toolCallId: id, status, ...extra })
+        await update({
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'image', data: '', mimeType: 'image/png' },
+        })
+        await call('c1', 'in_progress')
+        await call('c2', 'completed', {
+          content: [{ type: 'content', content: { type: 'text', text: 'Done c2' } }],
+        })
+        await call('c3', 'failed', { rawOutput: 'Raw c3' })
+        await call('c4', 'pending')
+        await change('c4', 'completed', { rawOutput: { n: 1 } })
+        await call('c5', 'pending')
+        await change('c5', 'failed')
+        await call('c6', 'pending')
+        await change('c6', 'completed')
+        return { stopReason: 'end_turn' }
+      }
+      case 'permissions': {
+        const ask = async (
+          toolCall: { toolCallId: string; title?: string },
+          kind: 'allow_once' | 'allow_always',
+        ): Promise<void> => {
+          const answer: RequestPermissionResponse = await client.request(
+            methods.client.session.requestPermission,
+            {
+              sessionId: params.sessionId,
+              toolCall,
+              options: [{ optionId: 'only', name: 'Only', kind }],
+            },
+          )
+          await say(
+            answer.outcome.outcome === 'selected'
+              ? `selected ${answer.outcome.optionId}\n`
+              : 'cancelled\n',
+          )
+        }
+        await ask({ toolCallId: 'p1', title: 'Named by title' }, 'allow_always')
+        await ask({ toolCallId: 'p2' }, 'allow_once')
+        return { stopReason: 'end_turn' }
+      }
+      case 'refusal':
+        return { stopReason: 'refusal' }
       case 'error':
         await say('Part of ')
         throw new RequestError(-32603, 'The remote agent failed.')
