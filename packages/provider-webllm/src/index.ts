@@ -111,13 +111,6 @@ function userMessages(message: Message): ChatCompletionMessageParam[] {
   return out
 }
 
-function toolDefinitions(request: ProviderRequest): ChatCompletionTool[] {
-  return (request.tools ?? []).map(tool => ({
-    type: 'function',
-    function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
-  }))
-}
-
 /** The WebLLM request of a Foreman request. The system blocks become one system message. */
 export function toWebLLMRequest(request: ProviderRequest): ChatCompletionRequestStreaming {
   const messages: ChatCompletionMessageParam[] = []
@@ -127,7 +120,7 @@ export function toWebLLMRequest(request: ProviderRequest): ChatCompletionRequest
     messages.push(
       ...(message.role === 'assistant' ? [assistantMessage(message)] : userMessages(message)),
     )
-  const tools = toolDefinitions(request)
+  const tools = (request.tools ?? []).map(toolDefinition)
   return {
     model: request.model,
     stream: true,
@@ -298,4 +291,13 @@ export class WebLLMProvider implements Provider {
     }
     yield* finishChunks(state)
   }
+}
+
+function toolDefinition(tool: NonNullable<ProviderRequest['tools']>[number]): ChatCompletionTool {
+  const definition = {
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.inputSchema,
+  }
+  return { type: 'function', function: definition }
 }
