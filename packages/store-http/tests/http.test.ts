@@ -113,4 +113,61 @@ describe('httpSkillStore', () => {
       InvalidSkillError,
     )
   })
+  it('calls a headers function for each request', async () => {
+    const registry = fakeRegistry()
+    let calls = 0
+    const store = httpSkillStore({
+      baseUrl: `${base}///`,
+      fetch: registry.fetch,
+      headers: async () => {
+        calls += 1
+        return { authorization: 'Bearer good' }
+      },
+    })
+    await store.list()
+    await store.list()
+    expect(calls).toBe(2)
+    expect(registry.requests).toEqual(['GET /api/foreman/skills', 'GET /api/foreman/skills'])
+  })
+
+  it('names a thrown value that is not an Error', async () => {
+    const failing = async () => {
+      throw 'offline'
+    }
+    const store = httpSkillStore({ baseUrl: base, fetch: failing })
+    await expect(store.list()).rejects.toThrow(
+      'GET https://registry.test/api/foreman/skills failed: offline',
+    )
+  })
+
+  it('throws SkillStoreError for a body that is not JSON, and reads an empty body as no data', async () => {
+    const text = (body: string) => async () => new Response(body, { status: 200 })
+    await expect(httpSkillStore({ baseUrl: base, fetch: text('<html>') }).list()).rejects.toThrow(
+      'gave a body that is not JSON.',
+    )
+    expect(await httpSkillStore({ baseUrl: base, fetch: text('') }).list()).toEqual([])
+    expect(await httpSkillStore({ baseUrl: base, fetch: text('{}') }).list()).toEqual([])
+  })
+
+  it('reports the status when an error answer has no usable errors', async () => {
+    const answer = (status: number, body: string) => async () => new Response(body, { status })
+    const failure = (status: number, body: string) =>
+      httpSkillStore({ baseUrl: base, fetch: answer(status, body) }).list()
+    await expect(failure(500, '')).rejects.toThrow(/failed: 500$/)
+    await expect(failure(502, '{"errors":[{}]}')).rejects.toThrow(/failed: 502$/)
+    await expect(
+      failure(503, '{"errors":[{"title":"Busy"},{"detail":"Wait","title":"X"}]}'),
+    ).rejects.toThrow(/failed: 503: Busy; Wait$/)
+  })
+
+  it('returns false for a name that is not in the registry, and deletes a skill that is', async () => {
+    const registry = fakeRegistry()
+    const store = httpSkillStore({ baseUrl: base, fetch: registry.fetch })
+    await store.put({ name: 'a', description: 'A.', body: '' })
+    expect(await store.delete('missing')).toBe(false)
+    expect(await store.delete('Not A Name')).toBe(false)
+    expect(await store.delete('a')).toBe(true)
+    expect(registry.rows.size).toBe(0)
+    expect(await store.get('Not A Name')).toBeUndefined()
+  })
 })
