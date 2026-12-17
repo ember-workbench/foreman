@@ -12,7 +12,7 @@ import type { ApiRelationship, ForemanApi } from './api'
 import { isObject } from './api'
 import { CliError } from './io'
 import { attributeSpecs, nounOf, relationshipSpecs } from './kinds'
-import type { Kind } from './kinds'
+import type { Kind, RelationshipSpec } from './kinds'
 
 export type Entry = Record<string, unknown>
 
@@ -28,12 +28,14 @@ export function toJson(value: unknown, where: string): JsonValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number' && Number.isFinite(value)) return value
   if (Array.isArray(value)) return value.map((item, index) => toJson(item, `${where}[${index}]`))
-  if (isObject(value)) {
-    const out: Record<string, JsonValue> = {}
-    for (const [key, item] of Object.entries(value)) out[key] = toJson(item, `${where}.${key}`)
-    return out
-  }
+  if (isObject(value)) return toJsonObject(value, where)
   throw new CliError(`${where} is not a JSON value.`)
+}
+
+function toJsonObject(value: Record<string, unknown>, where: string): Record<string, JsonValue> {
+  const out: Record<string, JsonValue> = {}
+  for (const [key, item] of Object.entries(value)) out[key] = toJson(item, `${where}.${key}`)
+  return out
 }
 
 /** The data of a JSON or YAML file. */
@@ -60,6 +62,21 @@ export async function readText(path: string): Promise<string> {
 export const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
 
+/** The entry of a `SKILL.md` file. */
+async function loadSkillMd(path: string): Promise<Entry> {
+  const text = await readText(path)
+  let skill
+  try {
+    skill = skillMd.decode(text, { path })
+  } catch (error) {
+    throw new CliError(`The skill file ${path} is not valid: ${messageOf(error)}`)
+  }
+  return {
+    ...skillAttributes(skill),
+    ...(skill.livery === undefined ? {} : { livery: skill.livery }),
+  }
+}
+
 /**
  * The entry of a file: a `SKILL.md` file for a skill, or a JSON or YAML file. For a livery, a
  * file with no `document` field is the livery document itself.
@@ -68,17 +85,7 @@ export async function loadEntryFile(kind: Kind, path: string): Promise<Entry> {
   const extension = extname(path).toLowerCase()
   if (extension === '.md') {
     if (kind.type !== 'skill') throw new CliError(`A ${kind.noun} cannot come from a .md file.`)
-    const text = await readText(path)
-    let skill
-    try {
-      skill = skillMd.decode(text, { path })
-    } catch (error) {
-      throw new CliError(`The skill file ${path} is not valid: ${messageOf(error)}`)
-    }
-    return {
-      ...skillAttributes(skill),
-      ...(skill.livery === undefined ? {} : { livery: skill.livery }),
-    }
+    return loadSkillMd(path)
   }
   if (!['.json', '.yaml', '.yml'].includes(extension))
     throw new CliError(`The file ${path} must be .json, .yaml, .yml or .md.`)
@@ -106,6 +113,26 @@ export async function relatedId(api: ForemanApi, type: Kind['type'], ref: string
   return record.id
 }
 
+/** The relationship that an entry field writes: the ids of the resources that the field names. */
+async function relationshipOf(
+  api: ForemanApi,
+  field: { kind: Kind; key: string; link: RelationshipSpec; value: unknown },
+): Promise<ApiRelationship> {
+  const { kind, key, link, value } = field
+  if (link.many) {
+    const ids = []
+    for (const ref of Array.isArray(value) ? value : [value]) {
+      if (typeof ref !== 'string')
+        throw new CliError(`Each item of ${kind.noun}.${key} must be a name or an id.`)
+      ids.push({ type: link.type, id: await relatedId(api, link.type, ref) })
+    }
+    return { data: ids }
+  }
+  if (value === null) return { data: null }
+  if (typeof value !== 'string') throw new CliError(`${kind.noun}.${key} must be a name or an id.`)
+  return { data: { type: link.type, id: await relatedId(api, link.type, value) } }
+}
+
 /** The write of an entry: it checks each field and finds the id of each relationship. */
 export async function writeOf(api: ForemanApi, kind: Kind, entry: Entry): Promise<ResourceWrite> {
   const attributes: Record<string, JsonValue> = {}
@@ -120,22 +147,7 @@ export async function writeOf(api: ForemanApi, kind: Kind, entry: Entry): Promis
     }
     const link = links.find(spec => spec.name === key)
     if (link === undefined) throw new CliError(`A ${kind.noun} has no field ${key}.`)
-    if (link.many) {
-      const refs = Array.isArray(value) ? value : [value]
-      const ids = []
-      for (const ref of refs) {
-        if (typeof ref !== 'string')
-          throw new CliError(`Each item of ${kind.noun}.${key} must be a name or an id.`)
-        ids.push({ type: link.type, id: await relatedId(api, link.type, ref) })
-      }
-      relationships[key] = { data: ids }
-    } else if (value === null) {
-      relationships[key] = { data: null }
-    } else if (typeof value === 'string') {
-      relationships[key] = {
-        data: { type: link.type, id: await relatedId(api, link.type, value) },
-      }
-    } else throw new CliError(`${kind.noun}.${key} must be a name or an id.`)
+    relationships[key] = await relationshipOf(api, { kind, key, link, value })
   }
   const name = attributes['name']
   if (typeof name !== 'string' || name === '') throw new CliError(`A ${kind.noun} needs a name.`)

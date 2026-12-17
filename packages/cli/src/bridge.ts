@@ -50,25 +50,24 @@ function handlerOf(value: unknown): value is BridgeHandler {
   return typeof value === 'function'
 }
 
+/** The tool of one entry of `tools`: a function, or an object with a `run` function. */
+function loadTool(name: string, tool: unknown, path: string): LoadedTool {
+  const entry: Entry = { name, execution: 'bridge' }
+  if (handlerOf(tool)) return { name, run: tool, entry }
+  if (!isObject(tool) || !handlerOf(tool['run']))
+    throw new CliError(
+      `The tools.${name} of the module ${path} must be a function, or an object with a run function.`,
+    )
+  for (const key of ['description', 'inputSchema', 'approval'])
+    if (tool[key] !== undefined) entry[key] = toJson(tool[key], `tools.${name}.${key}`)
+  return { name, run: tool['run'], entry }
+}
+
 /** The tools of a bridge module. */
 export function bridgeTools(value: unknown, path: string): LoadedTool[] {
   if (!isObject(value) || !isObject(value['tools']))
     throw new CliError(`The module ${path} must export an object with tools.`)
-  const tools: LoadedTool[] = []
-  for (const [name, tool] of Object.entries(value['tools'])) {
-    const entry: Entry = { name, execution: 'bridge' }
-    if (handlerOf(tool)) {
-      tools.push({ name, run: tool, entry })
-      continue
-    }
-    if (!isObject(tool) || !handlerOf(tool['run']))
-      throw new CliError(
-        `The tools.${name} of the module ${path} must be a function, or an object with a run function.`,
-      )
-    for (const key of ['description', 'inputSchema', 'approval'])
-      if (tool[key] !== undefined) entry[key] = toJson(tool[key], `tools.${name}.${key}`)
-    tools.push({ name, run: tool['run'], entry })
-  }
+  const tools = Object.entries(value['tools']).map(([name, tool]) => loadTool(name, tool, path))
   if (tools.length === 0) throw new CliError(`The module ${path} has no tools.`)
   return tools
 }
@@ -79,6 +78,10 @@ export interface BridgeOptions extends ServerSettings {
   poll: string
   register?: boolean
 }
+
+type ToolResultBody =
+  | { toolCall: string; ok: true; result: JsonValue }
+  | { toolCall: string; ok: false; error: { message: string } }
 
 /** One running bridge. */
 class Bridge {
@@ -91,12 +94,24 @@ class Bridge {
   readonly #running = new Set<Promise<void>>()
   readonly #abort = new AbortController()
 
-  constructor(context: Context, api: ForemanApi, link: DovetailLink, tools: LoadedTool[]) {
+  constructor(
+    services: { context: Context; api: ForemanApi; link: DovetailLink },
+    tools: LoadedTool[],
+  ) {
+    const { context, api, link } = services
     this.#context = context
     this.#api = api
     this.#link = link
     this.#tools = new Map(tools.map(tool => [tool.name, tool]))
     link.onEvent(event => this.#event(event))
+  }
+
+  get link(): DovetailLink {
+    return this.#link
+  }
+
+  get toolCount(): number {
+    return this.#tools.size
   }
 
   get sessions(): number {
@@ -134,28 +149,34 @@ class Bridge {
     this.#running.add(running)
   }
 
+  /** True when the call waits for a result from a bridge tool. */
+  async #waits(tool: LoadedTool, event: ToolCallEvent): Promise<boolean> {
+    // A replay of the room can hold calls that have a result. Run only a call that waits.
+    const call = await this.#api.get('tool-call', event.toolCall)
+    if (call !== null && call.attributes['state'] !== 'running') return false
+    const registered = await this.#api.find('tool', tool.name)
+    return registered?.attributes['execution'] === 'bridge'
+  }
+
+  /** Runs the tool, and gives the body of the result that goes to the server. */
+  async #execute(tool: LoadedTool, event: ToolCallEvent): Promise<ToolResultBody> {
+    try {
+      const value = await tool.run(event.arguments, {
+        session: event.session,
+        turn: event.turn,
+        toolCall: event.toolCall,
+        signal: this.#abort.signal,
+      })
+      return { toolCall: event.toolCall, ok: true, result: toJson(value ?? null, 'result') }
+    } catch (error) {
+      return { toolCall: event.toolCall, ok: false, error: { message: messageOf(error) } }
+    }
+  }
+
   async #run(tool: LoadedTool, event: ToolCallEvent): Promise<void> {
     try {
-      // A replay of the room can hold calls that have a result. Run only a call that waits.
-      const call = await this.#api.get('tool-call', event.toolCall)
-      if (call !== null && call.attributes['state'] !== 'running') return
-      const registered = await this.#api.find('tool', tool.name)
-      const execution = registered?.attributes['execution']
-      if (execution !== 'bridge') return
-      let body:
-        | { toolCall: string; ok: true; result: JsonValue }
-        | { toolCall: string; ok: false; error: { message: string } }
-      try {
-        const value = await tool.run(event.arguments, {
-          session: event.session,
-          turn: event.turn,
-          toolCall: event.toolCall,
-          signal: this.#abort.signal,
-        })
-        body = { toolCall: event.toolCall, ok: true, result: toJson(value ?? null, 'result') }
-      } catch (error) {
-        body = { toolCall: event.toolCall, ok: false, error: { message: messageOf(error) } }
-      }
+      if (!(await this.#waits(tool, event))) return
+      const body = await this.#execute(tool, event)
       await this.#link.sendToolResult(event.session, body)
       this.#context.out(
         `Ran ${tool.name} for the call ${event.toolCall}: ${body.ok ? 'ok' : `failed: ${body.error.message}`}\n`,
@@ -190,6 +211,79 @@ async function checkRegistry(context: Context, api: ForemanApi, tools: LoadedToo
   }
 }
 
+/** The poll time of the `--poll` option, in milliseconds. Throws when it is not a time. */
+function pollTimeOf(text: string): number {
+  const poll = Number(text)
+  if (!Number.isFinite(poll) || poll < 1)
+    throw new CliError(`The poll time must be a positive number: ${text}`)
+  return poll
+}
+
+/** The value that the module at `path` exports: its default export, or what the default gives. */
+async function loadModuleValue(context: Context, path: string): Promise<unknown> {
+  let loaded: unknown
+  try {
+    loaded = await context.importModule(pathToFileURL(path).href)
+  } catch (error) {
+    throw new CliError(`The CLI cannot load ${path}: ${messageOf(error)}`)
+  }
+  const value = isObject(loaded) && 'default' in loaded ? loaded['default'] : loaded
+  return typeof value === 'function' ? await value() : value
+}
+
+/**
+ * Joins the sessions that `--session` names. With none named, joins each session and looks for
+ * new ones every `poll` ms. Gives the timer of that look, when there is one.
+ */
+async function joinSessions(
+  context: Context,
+  bridge: Bridge,
+  when: { sessions: string[] | undefined; poll: number },
+): Promise<ReturnType<typeof setInterval> | undefined> {
+  const { sessions, poll } = when
+  if (sessions !== undefined) {
+    for (const session of sessions) await bridge.join(session)
+    return undefined
+  }
+  await bridge.joinAll()
+  let polling = false
+  return setInterval(() => {
+    if (polling) return
+    polling = true
+    bridge
+      .joinAll()
+      .catch((error: unknown) =>
+        context.err(`foreman: The bridge cannot list the sessions: ${messageOf(error)}\n`),
+      )
+      .finally(() => {
+        polling = false
+      })
+  }, poll)
+}
+
+/** Joins the sessions, and runs the bridge until Ctrl+C or until the link closes. */
+async function serve(
+  context: Context,
+  bridge: Bridge,
+  when: { sessions: string[] | undefined; poll: number },
+): Promise<void> {
+  const link = bridge.link
+  let timer: ReturnType<typeof setInterval> | undefined
+  try {
+    timer = await joinSessions(context, bridge, when)
+    context.out(
+      `The bridge is ready: ${bridge.toolCount} tools, ${bridge.sessions} sessions. Press Ctrl+C to stop.\n`,
+    )
+    const closed = new Promise<void>(resolve => link.onClose(resolve))
+    await Promise.race([context.stopped(), closed])
+    if (link.isClosed) throw new CliError('The connection to the server closed.')
+  } finally {
+    if (timer !== undefined) clearInterval(timer)
+    await bridge.stop()
+    link.close()
+  }
+}
+
 /** Adds `bridge` to the program. */
 export function bridgeCommand(context: Context, program: Command): void {
   program
@@ -210,19 +304,9 @@ export function bridgeCommand(context: Context, program: Command): void {
     .option('--register', 'Add or update each tool of the module in the registry as a bridge tool.')
     .action(async (_options: unknown, cmd: Command) => {
       const options: BridgeOptions = cmd.optsWithGlobals()
-      const poll = Number(options.poll)
-      if (!Number.isFinite(poll) || poll < 1)
-        throw new CliError(`The poll time must be a positive number: ${options.poll}`)
+      const poll = pollTimeOf(options.poll)
       const path = context.path(options.module)
-      let loaded: unknown
-      try {
-        loaded = await context.importModule(pathToFileURL(path).href)
-      } catch (error) {
-        throw new CliError(`The CLI cannot load ${path}: ${messageOf(error)}`)
-      }
-      let value = isObject(loaded) && 'default' in loaded ? loaded['default'] : loaded
-      if (typeof value === 'function') value = await value()
-      const tools = bridgeTools(value, path)
+      const tools = bridgeTools(await loadModuleValue(context, path), path)
       const api = context.api(options)
       if (options.register === true)
         await applyConfig(api, { tools: tools.map(tool => tool.entry) }, context.cwd, change =>
@@ -235,37 +319,7 @@ export function bridgeCommand(context: Context, program: Command): void {
         fetch: context.fetch,
         ...(token === undefined ? {} : { token }),
       })
-      const bridge = new Bridge(context, api, link, tools)
-      let timer: ReturnType<typeof setInterval> | undefined
-      try {
-        if (options.session !== undefined) {
-          for (const session of options.session) await bridge.join(session)
-        } else {
-          await bridge.joinAll()
-          let polling = false
-          timer = setInterval(() => {
-            if (polling) return
-            polling = true
-            bridge
-              .joinAll()
-              .catch((error: unknown) =>
-                context.err(`foreman: The bridge cannot list the sessions: ${messageOf(error)}\n`),
-              )
-              .finally(() => {
-                polling = false
-              })
-          }, poll)
-        }
-        context.out(
-          `The bridge is ready: ${tools.length} tools, ${bridge.sessions} sessions. Press Ctrl+C to stop.\n`,
-        )
-        const closed = new Promise<void>(resolve => link.onClose(resolve))
-        await Promise.race([context.stopped(), closed])
-        if (link.isClosed) throw new CliError('The connection to the server closed.')
-      } finally {
-        if (timer !== undefined) clearInterval(timer)
-        await bridge.stop()
-        link.close()
-      }
+      const bridge = new Bridge({ context, api, link }, tools)
+      await serve(context, bridge, { sessions: options.session, poll })
     })
 }

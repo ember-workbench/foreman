@@ -7,8 +7,9 @@ import { bridgeCommand } from './bridge'
 import { chatCommand } from './chat'
 import { copyCommands } from './copy'
 import { devCommand } from './dev'
+import { messageOf } from './entries'
 import { evalCommand } from './eval'
-import { CliError, CliExit, Context } from './io'
+import { CliExit, Context } from './io'
 import type { CliIo } from './io'
 import { KINDS } from './kinds'
 import { kindCommand } from './resources'
@@ -49,6 +50,15 @@ export function createProgram(context: Context): Command {
   return program
 }
 
+/** Tells the user about an error, and gives the exit code. */
+function exitCodeOf(context: Context, error: unknown): number {
+  if (error instanceof CommanderError) return error.exitCode
+  if (error instanceof CliExit) return error.code
+  const text = error instanceof ApiError ? error.toString() : messageOf(error)
+  context.err(`foreman: ${text}\n`)
+  return 1
+}
+
 /** Runs the CLI with the arguments after the program name. It gives the exit code. */
 export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<number> {
   const context = new Context(io)
@@ -57,11 +67,6 @@ export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<n
     await program.parseAsync([...argv], { from: 'user' })
     return 0
   } catch (error) {
-    if (error instanceof CommanderError) return error.exitCode
-    if (error instanceof CliExit) return error.code
-    if (error instanceof ApiError) context.err(`foreman: ${error.toString()}\n`)
-    else if (error instanceof CliError) context.err(`foreman: ${error.message}\n`)
-    else context.err(`foreman: ${error instanceof Error ? error.message : String(error)}\n`)
-    return 1
+    return exitCodeOf(context, error)
   }
 }

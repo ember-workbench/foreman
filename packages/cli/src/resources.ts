@@ -9,49 +9,51 @@ import type { Entry } from './entries'
 import { CliError } from './io'
 import type { Context, ServerSettings } from './io'
 import { attributeSpecs, kebab, relationshipSpecs } from './kinds'
-import type { AttributeSpec, Kind } from './kinds'
+import type { AttributeSpec, Kind, RelationshipSpec } from './kinds'
 
 const collect = (value: string, previous: string[] | undefined) => [...(previous ?? []), value]
+
+/** What an option builder needs: the flag, the words about the attribute, and its spec. */
+interface OptionPlan {
+  flag: string
+  about: string
+  spec: AttributeSpec
+}
+
+const OPTION_BUILDERS: Record<AttributeSpec['value']['shape'], (plan: OptionPlan) => Option[]> = {
+  string: ({ flag, about, spec }) => {
+    const option = new Option(
+      `--${flag} <value>`,
+      `Set ${about}. "@<path>" reads the value from a file.`,
+    )
+    const choices = spec.value.shape === 'string' ? spec.value.choices : undefined
+    return [choices === undefined ? option : option.choices(choices)]
+  },
+  boolean: ({ flag, about }) => [
+    new Option(`--${flag}`, `Set ${about} to true.`),
+    new Option(`--no-${flag}`, `Set ${about} to false.`),
+  ],
+  strings: ({ flag, about }) => [
+    new Option(`--${flag} <value>`, `Add a value to ${about}. Use it again for more.`).argParser(
+      collect,
+    ),
+  ],
+  objects: ({ flag, about }) => [
+    new Option(
+      `--${flag} <json>`,
+      `Add a JSON value to ${about}. Use it again for more. "@<path>" reads a JSON or YAML file.`,
+    ).argParser(collect),
+  ],
+  json: ({ flag, about }) => [
+    new Option(`--${flag} <json>`, `Set ${about} as JSON. "@<path>" reads a JSON or YAML file.`),
+  ],
+}
 
 /** The options of `add` for one attribute. */
 function attributeOptions(kind: Kind, spec: AttributeSpec): Option[] {
   const flag = kebab(spec.name)
   const about = `the ${spec.name} of the ${kind.noun}`
-  switch (spec.value.shape) {
-    case 'string': {
-      const option = new Option(
-        `--${flag} <value>`,
-        `Set ${about}. "@<path>" reads the value from a file.`,
-      )
-      return [spec.value.choices === undefined ? option : option.choices(spec.value.choices)]
-    }
-    case 'boolean':
-      return [
-        new Option(`--${flag}`, `Set ${about} to true.`),
-        new Option(`--no-${flag}`, `Set ${about} to false.`),
-      ]
-    case 'strings':
-      return [
-        new Option(
-          `--${flag} <value>`,
-          `Add a value to ${about}. Use it again for more.`,
-        ).argParser(collect),
-      ]
-    case 'objects':
-      return [
-        new Option(
-          `--${flag} <json>`,
-          `Add a JSON value to ${about}. Use it again for more. "@<path>" reads a JSON or YAML file.`,
-        ).argParser(collect),
-      ]
-    case 'json':
-      return [
-        new Option(
-          `--${flag} <json>`,
-          `Set ${about} as JSON. "@<path>" reads a JSON or YAML file.`,
-        ),
-      ]
-  }
+  return OPTION_BUILDERS[spec.value.shape]({ flag, about, spec })
 }
 
 /** A JSON value of a flag: JSON text, or `@<path>` of a JSON or YAML file. */
@@ -61,6 +63,42 @@ async function jsonFlag(context: Context, flag: string, text: string): Promise<u
     return JSON.parse(text)
   } catch {
     throw new CliError(`The value of --${flag} is not valid JSON.`)
+  }
+}
+
+/** The items of a repeated JSON flag. A flag that holds a JSON array adds each item of it. */
+async function objectsOfFlag(context: Context, flag: string, value: unknown[]): Promise<unknown[]> {
+  const items: unknown[] = []
+  for (const item of value) {
+    const parsed = await jsonFlag(context, flag, String(item))
+    if (Array.isArray(parsed)) items.push(...parsed)
+    else items.push(parsed)
+  }
+  return items
+}
+
+/** The value of a string flag: the text, or the text of the file that `@<path>` names. */
+async function stringOfFlag(context: Context, value: string): Promise<string> {
+  return value.startsWith('@') ? readText(context.path(value.slice(1))) : value
+}
+
+/** The value that a flag gives to an attribute, or `undefined` when the flag does not fit it. */
+async function attributeOfFlag(
+  context: Context,
+  spec: AttributeSpec,
+  value: unknown,
+): Promise<unknown> {
+  const flag = kebab(spec.name)
+  switch (spec.value.shape) {
+    case 'string':
+      return typeof value === 'string' ? stringOfFlag(context, value) : undefined
+    case 'boolean':
+    case 'strings':
+      return value
+    case 'objects':
+      return Array.isArray(value) ? objectsOfFlag(context, flag, value) : undefined
+    case 'json':
+      return jsonFlag(context, flag, String(value))
   }
 }
 
@@ -74,33 +112,8 @@ async function entryOfFlags(
   for (const spec of attributeSpecs(kind.type)) {
     const value = options[spec.name]
     if (value === undefined || spec.name === 'name') continue
-    const flag = kebab(spec.name)
-    switch (spec.value.shape) {
-      case 'string':
-        if (typeof value === 'string')
-          entry[spec.name] = value.startsWith('@')
-            ? await readText(context.path(value.slice(1)))
-            : value
-        break
-      case 'boolean':
-      case 'strings':
-        entry[spec.name] = value
-        break
-      case 'objects':
-        if (Array.isArray(value)) {
-          const items: unknown[] = []
-          for (const item of value) {
-            const parsed = await jsonFlag(context, flag, String(item))
-            if (Array.isArray(parsed)) items.push(...parsed)
-            else items.push(parsed)
-          }
-          entry[spec.name] = items
-        }
-        break
-      case 'json':
-        entry[spec.name] = await jsonFlag(context, flag, String(value))
-        break
-    }
+    const attribute = await attributeOfFlag(context, spec, value)
+    if (attribute !== undefined) entry[spec.name] = attribute
   }
   for (const spec of relationshipSpecs(kind.type)) {
     const value = options[spec.name]
@@ -145,37 +158,36 @@ const label = (record: ApiRecord) => {
   return `${typeof name === 'string' ? name : record.id} (${record.id})`
 }
 
-/** The command of one kind, with `add`, `list`, `show` and `remove`. */
-export function kindCommand(context: Context, parent: Command, kind: Kind): Command {
-  const command = parent
-    .command(kind.command)
-    .description(`Manage the ${kind.plural} of the registry.`)
-  const settings = (cmd: Command): ServerSettings => cmd.optsWithGlobals()
+const settings = (cmd: Command): ServerSettings => cmd.optsWithGlobals()
 
+/** The help text of the `--file` option of `add`. */
+function fileHelp(kind: Kind): string {
+  if (kind.type === 'skill') return 'Read the fields from a SKILL.md, JSON or YAML file.'
+  if (kind.type === 'livery')
+    return 'Read the livery file (JSON or YAML), or an entry with a document.'
+  return 'Read the fields from a JSON or YAML file.'
+}
+
+/** The option of `add` for one relationship. */
+function relationshipOption(spec: RelationshipSpec): Option {
+  const flag = `--${kebab(spec.name)} <name>`
+  if (!spec.many) return new Option(flag, `Set the ${spec.type}, by name or id.`)
+  return new Option(flag, `Add a ${spec.type} by name or id. Use it again for more.`).argParser(
+    collect,
+  )
+}
+
+/** The subcommand `add` of a kind. */
+function addSubcommand(context: Context, command: Command, kind: Kind): void {
   const add = command
     .command('add')
     .description(`Add a ${kind.noun}. Give the fields as flags, or in a file with --file.`)
     .argument('[name]', `The name of the ${kind.noun}.`)
-    .option(
-      '-f, --file <path>',
-      kind.type === 'skill'
-        ? 'Read the fields from a SKILL.md, JSON or YAML file.'
-        : kind.type === 'livery'
-          ? 'Read the livery file (JSON or YAML), or an entry with a document.'
-          : 'Read the fields from a JSON or YAML file.',
-    )
+    .option('-f, --file <path>', fileHelp(kind))
   for (const spec of attributeSpecs(kind.type))
     if (spec.name !== 'name')
       for (const option of attributeOptions(kind, spec)) add.addOption(option)
-  for (const spec of relationshipSpecs(kind.type))
-    add.addOption(
-      spec.many
-        ? new Option(
-            `--${kebab(spec.name)} <name>`,
-            `Add a ${spec.type} by name or id. Use it again for more.`,
-          ).argParser(collect)
-        : new Option(`--${kebab(spec.name)} <name>`, `Set the ${spec.type}, by name or id.`),
-    )
+  for (const spec of relationshipSpecs(kind.type)) add.addOption(relationshipOption(spec))
   add.action(async (name: string | undefined, options: Record<string, unknown>, cmd: Command) => {
     const file = options['file']
     let entry: Entry = {}
@@ -194,30 +206,35 @@ export function kindCommand(context: Context, parent: Command, kind: Kind): Comm
     )
     context.out(`Added ${kind.noun} ${label(record)}.\n`)
   })
+}
 
+/** The table of the `list` subcommand: a header and a row for each record. */
+function listTable(kind: Kind, records: ApiRecord[]): string {
+  const header = ['NAME', 'ID', ...kind.columns.map(column => kebab(column).toUpperCase())]
+  const rows = records.map(record => [
+    cellOf(record.attributes['name']),
+    record.id,
+    ...kind.columns.map(column => cellOf(record.attributes[column])),
+  ])
+  return `${table([header, ...rows])}\n`
+}
+
+/** The subcommand `list` of a kind. */
+function listSubcommand(context: Context, command: Command, kind: Kind): void {
   command
     .command('list')
     .description(`List the ${kind.plural}.`)
     .option('--json', 'Write the resources as JSON.')
     .action(async (options: { json?: boolean }, cmd: Command) => {
       const records = await context.api(settings(cmd)).list(kind.type)
-      if (options.json === true) {
-        context.out(`${JSON.stringify(records, null, 2)}\n`)
-        return
-      }
-      if (records.length === 0) {
-        context.out(`No ${kind.plural}.\n`)
-        return
-      }
-      const header = ['NAME', 'ID', ...kind.columns.map(column => kebab(column).toUpperCase())]
-      const rows = records.map(record => [
-        cellOf(record.attributes['name']),
-        record.id,
-        ...kind.columns.map(column => cellOf(record.attributes[column])),
-      ])
-      context.out(`${table([header, ...rows])}\n`)
+      if (options.json === true) context.out(`${JSON.stringify(records, null, 2)}\n`)
+      else if (records.length === 0) context.out(`No ${kind.plural}.\n`)
+      else context.out(listTable(kind, records))
     })
+}
 
+/** The subcommand `show` of a kind. */
+function showSubcommand(context: Context, command: Command, kind: Kind): void {
   command
     .command('show')
     .description(`Show one ${kind.noun}.`)
@@ -227,7 +244,10 @@ export function kindCommand(context: Context, parent: Command, kind: Kind): Comm
       const record = await found(context, kind, settings(cmd), ref)
       context.out(options.yaml === true ? toYaml(record) : `${JSON.stringify(record, null, 2)}\n`)
     })
+}
 
+/** The subcommand `remove` of a kind. */
+function removeSubcommand(context: Context, command: Command, kind: Kind): void {
   command
     .command('remove')
     .alias('rm')
@@ -239,6 +259,16 @@ export function kindCommand(context: Context, parent: Command, kind: Kind): Comm
       await context.api(flags).remove(kind.type, record.id)
       context.out(`Removed ${kind.noun} ${label(record)}.\n`)
     })
+}
 
+/** The command of one kind, with `add`, `list`, `show` and `remove`. */
+export function kindCommand(context: Context, parent: Command, kind: Kind): Command {
+  const command = parent
+    .command(kind.command)
+    .description(`Manage the ${kind.plural} of the registry.`)
+  addSubcommand(context, command, kind)
+  listSubcommand(context, command, kind)
+  showSubcommand(context, command, kind)
+  removeSubcommand(context, command, kind)
   return command
 }

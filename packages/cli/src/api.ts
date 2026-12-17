@@ -82,12 +82,31 @@ function jsonOf(value: unknown): JsonValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number') return value
   if (Array.isArray(value)) return value.map(jsonOf)
-  if (isObject(value)) {
-    const out: Record<string, JsonValue> = {}
-    for (const [key, item] of Object.entries(value)) out[key] = jsonOf(item)
-    return out
+  return isObject(value) ? jsonObjectOf(value) : null
+}
+
+function jsonObjectOf(value: Record<string, unknown>): Record<string, JsonValue> {
+  const out: Record<string, JsonValue> = {}
+  for (const [key, item] of Object.entries(value)) out[key] = jsonOf(item)
+  return out
+}
+
+/** The relationship of a JSON:API value, or null when it has no `data`. */
+function relationshipOf(relationship: unknown): ApiRelationship | null {
+  if (!isObject(relationship) || !('data' in relationship)) return null
+  const data = relationship['data']
+  if (Array.isArray(data)) return { data: data.flatMap(item => refOf(item) ?? []) }
+  return { data: data === null ? null : refOf(data) }
+}
+
+/** The relationships of a resource object. */
+function relationshipsOf(source: Record<string, unknown>): Record<string, ApiRelationship> {
+  const relationships: Record<string, ApiRelationship> = {}
+  for (const [name, relationship] of Object.entries(source)) {
+    const parsed = relationshipOf(relationship)
+    if (parsed !== null) relationships[name] = parsed
   }
-  return null
+  return relationships
 }
 
 /** The resource object of a value, or null when it is not one. */
@@ -98,21 +117,8 @@ export function recordOf(value: unknown): ApiRecord | null {
   if (isObject(value['attributes']))
     for (const [key, item] of Object.entries(value['attributes'])) attributes[key] = jsonOf(item)
   const record: ApiRecord = { ...ref, attributes }
-  if (isObject(value['relationships'])) {
-    const relationships: Record<string, ApiRelationship> = {}
-    for (const [name, relationship] of Object.entries(value['relationships'])) {
-      if (!isObject(relationship) || !('data' in relationship)) continue
-      const data = relationship['data']
-      relationships[name] = {
-        data: Array.isArray(data)
-          ? data.flatMap(item => refOf(item) ?? [])
-          : data === null
-            ? null
-            : refOf(data),
-      }
-    }
-    record.relationships = relationships
-  }
+  if (isObject(value['relationships']))
+    record.relationships = relationshipsOf(value['relationships'])
   return record
 }
 
