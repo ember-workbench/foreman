@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/agent-a2a",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Remote agents over A2A for Foreman.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

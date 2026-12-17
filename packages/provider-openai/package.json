@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/provider-openai",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The OpenAI provider of Foreman, for OpenAI and every OpenAI-compatible endpoint, with tool-call repair for open models.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

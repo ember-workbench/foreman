@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/memory",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The retrieval memory of Foreman: a memory store on pgvector, a store in memory, and a Scribe adapter.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",
