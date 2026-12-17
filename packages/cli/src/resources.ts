@@ -64,6 +64,42 @@ async function jsonFlag(context: Context, flag: string, text: string): Promise<u
   }
 }
 
+/** The items of a repeated JSON flag. A flag that holds a JSON array adds each item of it. */
+async function objectsOfFlag(context: Context, flag: string, value: unknown[]): Promise<unknown[]> {
+  const items: unknown[] = []
+  for (const item of value) {
+    const parsed = await jsonFlag(context, flag, String(item))
+    if (Array.isArray(parsed)) items.push(...parsed)
+    else items.push(parsed)
+  }
+  return items
+}
+
+/** The value of a string flag: the text, or the text of the file that `@<path>` names. */
+async function stringOfFlag(context: Context, value: string): Promise<string> {
+  return value.startsWith('@') ? readText(context.path(value.slice(1))) : value
+}
+
+/** The value that a flag gives to an attribute, or `undefined` when the flag does not fit it. */
+async function attributeOfFlag(
+  context: Context,
+  spec: AttributeSpec,
+  value: unknown,
+): Promise<unknown> {
+  const flag = kebab(spec.name)
+  switch (spec.value.shape) {
+    case 'string':
+      return typeof value === 'string' ? stringOfFlag(context, value) : undefined
+    case 'boolean':
+    case 'strings':
+      return value
+    case 'objects':
+      return Array.isArray(value) ? objectsOfFlag(context, flag, value) : undefined
+    case 'json':
+      return jsonFlag(context, flag, String(value))
+  }
+}
+
 /** The entry of the flags of `add`. */
 async function entryOfFlags(
   context: Context,
@@ -74,33 +110,8 @@ async function entryOfFlags(
   for (const spec of attributeSpecs(kind.type)) {
     const value = options[spec.name]
     if (value === undefined || spec.name === 'name') continue
-    const flag = kebab(spec.name)
-    switch (spec.value.shape) {
-      case 'string':
-        if (typeof value === 'string')
-          entry[spec.name] = value.startsWith('@')
-            ? await readText(context.path(value.slice(1)))
-            : value
-        break
-      case 'boolean':
-      case 'strings':
-        entry[spec.name] = value
-        break
-      case 'objects':
-        if (Array.isArray(value)) {
-          const items: unknown[] = []
-          for (const item of value) {
-            const parsed = await jsonFlag(context, flag, String(item))
-            if (Array.isArray(parsed)) items.push(...parsed)
-            else items.push(parsed)
-          }
-          entry[spec.name] = items
-        }
-        break
-      case 'json':
-        entry[spec.name] = await jsonFlag(context, flag, String(value))
-        break
-    }
+    const attribute = await attributeOfFlag(context, spec, value)
+    if (attribute !== undefined) entry[spec.name] = attribute
   }
   for (const spec of relationshipSpecs(kind.type)) {
     const value = options[spec.name]

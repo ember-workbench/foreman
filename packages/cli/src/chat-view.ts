@@ -1,6 +1,6 @@
 // The view model of the chat (ADR 0172): a plain reducer over the session events and the
 // resources of the store feed. The Ink UI renders its state; the tests check it with no terminal.
-import type { SessionEvent } from '@foreman-ts/protocol'
+import type { JsonValue, SessionEvent } from '@foreman-ts/protocol'
 import type { ApiRecord } from './api'
 
 /** One line of the chat. */
@@ -63,35 +63,45 @@ function upsert(
   return [...lines.slice(0, at), line, ...lines.slice(at)]
 }
 
+type EventOf<T extends SessionEvent['type']> = Extract<SessionEvent, { type: T }>
+
+/** A token of an agent turn: it goes to the last line when that is the same turn. */
+function onToken(state: ChatState, event: EventOf<'token.delta'>): ChatState {
+  const last = state.lines.at(-1)
+  if (last?.kind === 'agent' && last.turn === event.turn)
+    return {
+      ...state,
+      current: event.turn,
+      lines: [...state.lines.slice(0, -1), { ...last, text: last.text + event.text }],
+    }
+  const author = state.authors[event.turn]
+  const name = (author === undefined ? undefined : state.names[author]) ?? 'Agent'
+  return {
+    ...state,
+    current: event.turn,
+    lines: [...state.lines, { kind: 'agent', turn: event.turn, name, text: event.text }],
+  }
+}
+
+/** A change of the turn machine: a stream starts, or a turn ends with a notice. */
+function onMachine(state: ChatState, event: EventOf<'machine'>): ChatState {
+  if (event.machine !== 'turn') return state
+  if (event.event === 'stream') return { ...state, current: event.id }
+  if (!['finish', 'fail', 'cancel'].includes(event.event)) return state
+  const text = END_TEXT[event.event]?.(event.args)
+  return {
+    ...state,
+    current: state.current === event.id ? null : state.current,
+    lines: text === undefined ? state.lines : [...state.lines, { kind: 'notice', text }],
+  }
+}
+
 function onEvent(state: ChatState, event: SessionEvent): ChatState {
   switch (event.type) {
-    case 'token.delta': {
-      const last = state.lines.at(-1)
-      if (last?.kind === 'agent' && last.turn === event.turn)
-        return {
-          ...state,
-          current: event.turn,
-          lines: [...state.lines.slice(0, -1), { ...last, text: last.text + event.text }],
-        }
-      const author = state.authors[event.turn]
-      const name = (author === undefined ? undefined : state.names[author]) ?? 'Agent'
-      return {
-        ...state,
-        current: event.turn,
-        lines: [...state.lines, { kind: 'agent', turn: event.turn, name, text: event.text }],
-      }
-    }
-    case 'machine': {
-      if (event.machine !== 'turn') return state
-      if (event.event === 'stream') return { ...state, current: event.id }
-      if (!['finish', 'fail', 'cancel'].includes(event.event)) return state
-      const text = END_TEXT[event.event]?.(event.args)
-      return {
-        ...state,
-        current: state.current === event.id ? null : state.current,
-        lines: text === undefined ? state.lines : [...state.lines, { kind: 'notice', text }],
-      }
-    }
+    case 'token.delta':
+      return onToken(state, event)
+    case 'machine':
+      return onMachine(state, event)
     case 'presence':
       return { ...state, members: event.members.map(member => member.name ?? member.id) }
     case 'error':
@@ -101,69 +111,91 @@ function onEvent(state: ChatState, event: SessionEvent): ChatState {
   }
 }
 
-function onRecord(state: ChatState, record: ApiRecord): ChatState {
+/** A turn record: it tells which agent wrote the turn. */
+function onTurnRecord(state: ChatState, record: ApiRecord): ChatState {
   const { attributes } = record
+  if (attributes['author'] !== 'agent' || typeof attributes['authorId'] !== 'string') return state
+  return { ...state, authors: { ...state.authors, [record.id]: attributes['authorId'] } }
+}
+
+function onToolCallRecord(state: ChatState, record: ApiRecord): ChatState {
+  const { attributes } = record
+  const line: ChatLine = {
+    kind: 'tool',
+    id: record.id,
+    name: String(attributes['name']),
+    arguments: JSON.stringify(attributes['arguments'] ?? {}),
+    state: String(attributes['state']),
+  }
+  return {
+    ...state,
+    lines: upsert(state.lines, line, item => item.kind === 'tool' && item.id === record.id),
+  }
+}
+
+function onApprovalRecord(state: ChatState, record: ApiRecord): ChatState {
+  const { attributes } = record
+  if (attributes['state'] !== 'pending')
+    return state.approval?.id === record.id ? { ...state, approval: null } : state
+  const call = relatedId(record, 'toolCall')
+  const tool = state.lines.find(line => line.kind === 'tool' && line.id === call)
+  const prompt = attributes['prompt']
+  return {
+    ...state,
+    approval: {
+      id: record.id,
+      prompt: typeof prompt === 'string' ? prompt : 'Approve?',
+      arguments: tool?.kind === 'tool' ? tool.arguments : '',
+    },
+  }
+}
+
+/** The text of the thinking parts of a message, or '' when it has none. */
+function thinkingOf(parts: JsonValue[]): string {
+  return parts
+    .flatMap(part =>
+      typeof part === 'object' &&
+      part !== null &&
+      !Array.isArray(part) &&
+      part['type'] === 'thinking' &&
+      typeof part['text'] === 'string'
+        ? [part['text']]
+        : [],
+    )
+    .join('\n')
+}
+
+/** A message record: its thinking text goes in a line before the answer of the same turn. */
+function onMessageRecord(state: ChatState, record: ApiRecord): ChatState {
+  const { attributes } = record
+  const parts = attributes['parts']
+  if (attributes['role'] !== 'assistant' || !Array.isArray(parts)) return state
+  const text = thinkingOf(parts)
+  if (text === '') return state
+  const turn = relatedId(record, 'turn')
+  const answer = state.lines.findIndex(line => line.kind === 'agent' && line.turn === turn)
+  const line: ChatLine = { kind: 'thinking', id: record.id, text }
+  return {
+    ...state,
+    lines: upsert(
+      state.lines,
+      line,
+      item => item.kind === 'thinking' && item.id === record.id,
+      answer >= 0 ? answer : state.lines.length,
+    ),
+  }
+}
+
+function onRecord(state: ChatState, record: ApiRecord): ChatState {
   switch (record.type) {
     case 'turn':
-      if (attributes['author'] !== 'agent' || typeof attributes['authorId'] !== 'string')
-        return state
-      return { ...state, authors: { ...state.authors, [record.id]: attributes['authorId'] } }
-    case 'tool-call': {
-      const line: ChatLine = {
-        kind: 'tool',
-        id: record.id,
-        name: String(attributes['name']),
-        arguments: JSON.stringify(attributes['arguments'] ?? {}),
-        state: String(attributes['state']),
-      }
-      return {
-        ...state,
-        lines: upsert(state.lines, line, item => item.kind === 'tool' && item.id === record.id),
-      }
-    }
-    case 'approval': {
-      if (attributes['state'] !== 'pending')
-        return state.approval?.id === record.id ? { ...state, approval: null } : state
-      const call = relatedId(record, 'toolCall')
-      const tool = state.lines.find(line => line.kind === 'tool' && line.id === call)
-      const prompt = attributes['prompt']
-      return {
-        ...state,
-        approval: {
-          id: record.id,
-          prompt: typeof prompt === 'string' ? prompt : 'Approve?',
-          arguments: tool?.kind === 'tool' ? tool.arguments : '',
-        },
-      }
-    }
-    case 'message': {
-      const parts = attributes['parts']
-      if (attributes['role'] !== 'assistant' || !Array.isArray(parts)) return state
-      const text = parts
-        .flatMap(part =>
-          typeof part === 'object' &&
-          part !== null &&
-          !Array.isArray(part) &&
-          part['type'] === 'thinking' &&
-          typeof part['text'] === 'string'
-            ? [part['text']]
-            : [],
-        )
-        .join('\n')
-      if (text === '') return state
-      const turn = relatedId(record, 'turn')
-      const answer = state.lines.findIndex(line => line.kind === 'agent' && line.turn === turn)
-      const line: ChatLine = { kind: 'thinking', id: record.id, text }
-      return {
-        ...state,
-        lines: upsert(
-          state.lines,
-          line,
-          item => item.kind === 'thinking' && item.id === record.id,
-          answer >= 0 ? answer : state.lines.length,
-        ),
-      }
-    }
+      return onTurnRecord(state, record)
+    case 'tool-call':
+      return onToolCallRecord(state, record)
+    case 'approval':
+      return onApprovalRecord(state, record)
+    case 'message':
+      return onMessageRecord(state, record)
     default:
       return state
   }

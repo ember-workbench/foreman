@@ -119,16 +119,8 @@ export function sameAsRecord(record: ApiRecord, write: ResourceWrite): boolean {
   return true
 }
 
-/**
- * Applies a config. The kinds go in the order of KINDS, so a relationship can name a resource
- * that an earlier kind of the same config makes.
- */
-export async function applyConfig(
-  api: ForemanApi,
-  config: ForemanConfig,
-  base: string,
-  onChange: (change: ApplyChange) => void = () => {},
-): Promise<ApplyChange[]> {
+/** The entries of a config by kind, with each `file` read. It fails on two names in one kind. */
+async function expandedEntries(config: ForemanConfig, base: string): Promise<Map<Kind, Entry[]>> {
   const entries = new Map<Kind, Entry[]>()
   for (const kind of KINDS) {
     const expanded: Entry[] = []
@@ -145,26 +137,48 @@ export async function applyConfig(
     }
     entries.set(kind, expanded)
   }
+  return entries
+}
+
+/** Creates, updates or leaves one resource, and tells what it did. */
+async function applyEntry(
+  api: ForemanApi,
+  kind: Kind,
+  entry: Entry,
+  existing: ApiRecord[],
+): Promise<ApplyChange> {
+  const write = await writeOf(api, kind, entry)
+  const record = existing.find(item => item.attributes['name'] === write.name)
+  const relationships =
+    Object.keys(write.relationships).length === 0 ? undefined : write.relationships
+  if (record === undefined) {
+    const created = await api.create(kind.type, write.attributes, relationships)
+    return { action: 'created', kind, name: write.name, id: created.id }
+  }
+  if (sameAsRecord(record, write))
+    return { action: 'unchanged', kind, name: write.name, id: record.id }
+  await api.update(kind.type, record.id, write.attributes, relationships)
+  return { action: 'updated', kind, name: write.name, id: record.id }
+}
+
+/**
+ * Applies a config. The kinds go in the order of KINDS, so a relationship can name a resource
+ * that an earlier kind of the same config makes.
+ */
+export async function applyConfig(
+  api: ForemanApi,
+  config: ForemanConfig,
+  base: string,
+  onChange: (change: ApplyChange) => void = () => {},
+): Promise<ApplyChange[]> {
+  const entries = await expandedEntries(config, base)
   const changes: ApplyChange[] = []
   for (const kind of KINDS) {
     const list = entries.get(kind) ?? []
     if (list.length === 0) continue
     const existing = await api.list(kind.type)
     for (const entry of list) {
-      const write = await writeOf(api, kind, entry)
-      const record = existing.find(item => item.attributes['name'] === write.name)
-      const relationships =
-        Object.keys(write.relationships).length === 0 ? undefined : write.relationships
-      let change: ApplyChange
-      if (record === undefined) {
-        const created = await api.create(kind.type, write.attributes, relationships)
-        change = { action: 'created', kind, name: write.name, id: created.id }
-      } else if (sameAsRecord(record, write)) {
-        change = { action: 'unchanged', kind, name: write.name, id: record.id }
-      } else {
-        await api.update(kind.type, record.id, write.attributes, relationships)
-        change = { action: 'updated', kind, name: write.name, id: record.id }
-      }
+      const change = await applyEntry(api, kind, entry, existing)
       changes.push(change)
       onChange(change)
     }

@@ -342,7 +342,8 @@ test('--dry-run, --diff and --view write nothing', async () => {
 
 test('--diff without a path shows the first five changed files and counts the others', async () => {
   const tree = { ...REPO }
-  for (let n = 1; n <= 7; n++) tree[`packages/ember/src/components/item${n}.gts`] = `export const n = ${n}\n`
+  for (let n = 1; n <= 7; n++)
+    tree[`packages/ember/src/components/item${n}.gts`] = `export const n = ${n}\n`
   const { outDir } = registry(tree)
   const cwd = app()
   const diff = await cli(outDir, cwd, ['add', '--all', '--diff'])

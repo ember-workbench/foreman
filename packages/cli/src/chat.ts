@@ -142,17 +142,23 @@ export class ChatSession {
   }
 
   #event(event: SessionEvent): void {
-    if (event.type === 'token.delta' && this.#plain) {
-      if (this.#speaker !== event.turn) {
-        const { names, authors } = this.store.state
-        const name = names[authors[event.turn] ?? ''] ?? 'Agent'
-        this.#context.out(`${this.#speaker === null ? '' : '\n'}${name}: `)
-        this.#speaker = event.turn
-      }
-      this.#context.out(event.text)
-      return
+    if (event.type === 'token.delta' && this.#plain) this.#printToken(event)
+    else if (event.type === 'machine' && event.machine === 'turn') this.#recordEnd(event)
+  }
+
+  /** Prints the text of a token, with the name of the agent when the agent changes. */
+  #printToken(event: Extract<SessionEvent, { type: 'token.delta' }>): void {
+    if (this.#speaker !== event.turn) {
+      const { names, authors } = this.store.state
+      const name = names[authors[event.turn] ?? ''] ?? 'Agent'
+      this.#context.out(`${this.#speaker === null ? '' : '\n'}${name}: `)
+      this.#speaker = event.turn
     }
-    if (event.type !== 'machine' || event.machine !== 'turn') return
+    this.#context.out(event.text)
+  }
+
+  /** Records the end of an agent turn, and wakes the `send` that waits for it. */
+  #recordEnd(event: Extract<SessionEvent, { type: 'machine' }>): void {
     const state = END_EVENTS[event.event]
     const waiting = this.#waiting
     // Only the end of an agent turn counts: the store knows the author of each agent turn.
@@ -173,16 +179,19 @@ export class ChatSession {
     answer?.(yes)
   }
 
+  /** The tool call that an approval is for, or null when it has none. */
+  async #toolCallOf(approval: ApiRecord): Promise<ApiRecord | null> {
+    const callId = approval.relationships?.['toolCall']?.data
+    if (callId === null || callId === undefined || Array.isArray(callId)) return null
+    return this.#api.get('tool-call', callId.id)
+  }
+
   /** Asks the user to approve or deny a tool call, and sends the answer. */
   async #approve(approval: ApiRecord): Promise<void> {
     if (this.#answered.has(approval.id)) return
     this.#answered.add(approval.id)
     const prompt = approval.attributes['prompt']
-    const callId = approval.relationships?.['toolCall']?.data
-    const call =
-      callId !== null && callId !== undefined && !Array.isArray(callId)
-        ? await this.#api.get('tool-call', callId.id)
-        : null
+    const call = await this.#toolCallOf(approval)
     const yes = await this.#ask({
       id: approval.id,
       prompt: typeof prompt === 'string' ? prompt : 'Approve?',
@@ -295,23 +304,26 @@ async function plainChat(
   }
 }
 
+/** The id of the session of a chat: the one that `--session` names, or a new one. */
+async function sessionOf(api: ForemanApi, options: ChatOptions): Promise<string> {
+  if (options.session !== undefined) {
+    const record = await api.get('session', options.session)
+    if (record === null) throw new CliError(`No session has the id ${options.session}.`)
+    return record.id
+  }
+  const record = await api.create('session', {
+    mode: 'strict',
+    ...(options.title === undefined ? {} : { title: options.title }),
+  })
+  return record.id
+}
+
 /** Runs a chat. It gives the exit code. */
 export async function runChat(context: Context, options: ChatOptions): Promise<number> {
   const api = context.api(options)
   const user = options.user || context.env['FOREMAN_USER'] || (await api.whoami())
   const agents = await chatAgents(api, options.agent)
-  let session: string
-  if (options.session !== undefined) {
-    const record = await api.get('session', options.session)
-    if (record === null) throw new CliError(`No session has the id ${options.session}.`)
-    session = record.id
-  } else {
-    const record = await api.create('session', {
-      mode: 'strict',
-      ...(options.title === undefined ? {} : { title: options.title }),
-    })
-    session = record.id
-  }
+  const session = await sessionOf(api, options)
   const { baseUrl, token } = context.settings(options)
   const link = await DovetailLink.connect({
     baseUrl,

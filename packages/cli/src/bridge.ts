@@ -190,6 +190,56 @@ async function checkRegistry(context: Context, api: ForemanApi, tools: LoadedToo
   }
 }
 
+/** The poll time of the `--poll` option, in milliseconds. Throws when it is not a time. */
+function pollTimeOf(text: string): number {
+  const poll = Number(text)
+  if (!Number.isFinite(poll) || poll < 1)
+    throw new CliError(`The poll time must be a positive number: ${text}`)
+  return poll
+}
+
+/** The value that the module at `path` exports: its default export, or what the default gives. */
+async function loadModuleValue(context: Context, path: string): Promise<unknown> {
+  let loaded: unknown
+  try {
+    loaded = await context.importModule(pathToFileURL(path).href)
+  } catch (error) {
+    throw new CliError(`The CLI cannot load ${path}: ${messageOf(error)}`)
+  }
+  const value = isObject(loaded) && 'default' in loaded ? loaded['default'] : loaded
+  return typeof value === 'function' ? await value() : value
+}
+
+/**
+ * Joins the sessions that `--session` names. With none named, joins each session and looks for
+ * new ones every `poll` ms. Gives the timer of that look, when there is one.
+ */
+async function joinSessions(
+  context: Context,
+  bridge: Bridge,
+  sessions: string[] | undefined,
+  poll: number,
+): Promise<ReturnType<typeof setInterval> | undefined> {
+  if (sessions !== undefined) {
+    for (const session of sessions) await bridge.join(session)
+    return undefined
+  }
+  await bridge.joinAll()
+  let polling = false
+  return setInterval(() => {
+    if (polling) return
+    polling = true
+    bridge
+      .joinAll()
+      .catch((error: unknown) =>
+        context.err(`foreman: The bridge cannot list the sessions: ${messageOf(error)}\n`),
+      )
+      .finally(() => {
+        polling = false
+      })
+  }, poll)
+}
+
 /** Adds `bridge` to the program. */
 export function bridgeCommand(context: Context, program: Command): void {
   program
@@ -210,19 +260,9 @@ export function bridgeCommand(context: Context, program: Command): void {
     .option('--register', 'Add or update each tool of the module in the registry as a bridge tool.')
     .action(async (_options: unknown, cmd: Command) => {
       const options: BridgeOptions = cmd.optsWithGlobals()
-      const poll = Number(options.poll)
-      if (!Number.isFinite(poll) || poll < 1)
-        throw new CliError(`The poll time must be a positive number: ${options.poll}`)
+      const poll = pollTimeOf(options.poll)
       const path = context.path(options.module)
-      let loaded: unknown
-      try {
-        loaded = await context.importModule(pathToFileURL(path).href)
-      } catch (error) {
-        throw new CliError(`The CLI cannot load ${path}: ${messageOf(error)}`)
-      }
-      let value = isObject(loaded) && 'default' in loaded ? loaded['default'] : loaded
-      if (typeof value === 'function') value = await value()
-      const tools = bridgeTools(value, path)
+      const tools = bridgeTools(await loadModuleValue(context, path), path)
       const api = context.api(options)
       if (options.register === true)
         await applyConfig(api, { tools: tools.map(tool => tool.entry) }, context.cwd, change =>
@@ -238,24 +278,7 @@ export function bridgeCommand(context: Context, program: Command): void {
       const bridge = new Bridge(context, api, link, tools)
       let timer: ReturnType<typeof setInterval> | undefined
       try {
-        if (options.session !== undefined) {
-          for (const session of options.session) await bridge.join(session)
-        } else {
-          await bridge.joinAll()
-          let polling = false
-          timer = setInterval(() => {
-            if (polling) return
-            polling = true
-            bridge
-              .joinAll()
-              .catch((error: unknown) =>
-                context.err(`foreman: The bridge cannot list the sessions: ${messageOf(error)}\n`),
-              )
-              .finally(() => {
-                polling = false
-              })
-          }, poll)
-        }
+        timer = await joinSessions(context, bridge, options.session, poll)
         context.out(
           `The bridge is ready: ${tools.length} tools, ${bridge.sessions} sessions. Press Ctrl+C to stop.\n`,
         )

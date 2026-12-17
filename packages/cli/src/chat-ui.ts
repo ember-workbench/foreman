@@ -74,28 +74,24 @@ export function ChatApp({
       type: 'notice',
       text: error instanceof Error ? error.message : String(error),
     })
+  const submit = () => {
+    const message = input.trim()
+    if (/^\/(exit|quit)$/.test(message)) return exit()
+    if (message === '' || busy) return
+    setInput('')
+    setBusy(true)
+    chat
+      .send(message)
+      .catch(fail)
+      .finally(() => setBusy(false))
+  }
   useInput((text, key) => {
     if (state.approval !== null) {
       if (text === 'y' || text === 'n' || key.return) chat.answer(text === 'y')
-      return
-    }
-    if (key.escape) {
+    } else if (key.escape) {
       if (busy) chat.stop().catch(fail)
-      return
-    }
-    if (key.return) {
-      const message = input.trim()
-      if (/^\/(exit|quit)$/.test(message)) return exit()
-      if (message === '' || busy) return
-      setInput('')
-      setBusy(true)
-      chat
-        .send(message)
-        .catch(fail)
-        .finally(() => setBusy(false))
-      return
-    }
-    if (key.backspace || key.delete) setInput(value => value.slice(0, -1))
+    } else if (key.return) submit()
+    else if (key.backspace || key.delete) setInput(value => value.slice(0, -1))
     else if (!key.ctrl && !key.meta) setInput(value => value + text)
   })
   return h(ChatView, { state, input, busy })
