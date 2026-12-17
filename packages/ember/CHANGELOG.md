@@ -1,5 +1,15 @@
 # @foreman-ts/ember
 
+## 0.3.0
+
+### Patch Changes
+
+- @foreman-ts/core@0.3.0
+  - @foreman-ts/livery@0.3.0
+  - @foreman-ts/machines@0.3.0
+  - @foreman-ts/protocol@0.3.0
+  - @foreman-ts/voice@0.3.0
+
 ## 0.2.0
 
 ### Patch Changes

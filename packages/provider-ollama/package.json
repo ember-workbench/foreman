@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/provider-ollama",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The native Ollama provider of Foreman: chat stream, model pull, list and keep-alive.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

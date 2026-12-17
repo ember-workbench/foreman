@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/store-browser",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Foreman skill stores for the browser: IndexedDB and memory, with versions.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

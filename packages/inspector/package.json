@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/inspector",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The inspector panel of Foreman: turns, prompts, cache hits, tool calls, tokens, cost, latency and machine state.",
   "keywords": [
     "ember-addon",

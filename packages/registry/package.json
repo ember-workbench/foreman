@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/registry",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The registry of Foreman: tools, rules, skills, agents, providers, MCP servers, hooks and liveries, with a pluggable store.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",
