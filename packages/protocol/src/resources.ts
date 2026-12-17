@@ -286,10 +286,13 @@ export interface RelationshipDefinition {
   readOnly?: boolean
 }
 
-const one = (type: ResourceType, extra: { nullable?: true; readOnly?: true } = {}) =>
-  ({ type, many: false, ...extra }) as const
-const many = (type: ResourceType, extra: { readOnly?: true } = {}) =>
-  ({ type, many: true, ...extra }) as const
+function one(type: ResourceType, extra: { nullable?: true; readOnly?: true } = {}) {
+  return { type, many: false, ...extra } as const
+}
+
+function many(type: ResourceType, extra: { readOnly?: true } = {}) {
+  return { type, many: true, ...extra } as const
+}
 
 /** The resource types of docs/protocol.md, in order. */
 export const RESOURCE_TYPES = [
