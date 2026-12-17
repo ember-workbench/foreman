@@ -118,6 +118,53 @@ function argumentsOf(value: JsonValue | undefined): JsonObject | undefined {
   }
 }
 
+function toolCallChunk(item: JsonObject, newToolCallId: () => string): ProviderChunk {
+  const fn = isObject(item.function) ? item.function : {}
+  const args = argumentsOf(fn.arguments)
+  if (!args)
+    return {
+      type: 'error',
+      message: `The arguments of the tool call ${str(fn.name)} are not JSON.`,
+    }
+  return {
+    type: 'tool-call',
+    id: str(item.id) || newToolCallId(),
+    name: str(fn.name),
+    arguments: args,
+  }
+}
+
+/** The chunks of the message of one line. The list ends with an error chunk at the first bad call. */
+function messageChunks(message: JsonObject, newToolCallId: () => string): ProviderChunk[] {
+  const chunks: ProviderChunk[] = []
+  const text = str(message.content)
+  if (text) chunks.push({ type: 'text-delta', text })
+  const items = Array.isArray(message.tool_calls) ? message.tool_calls.filter(isObject) : []
+  for (const item of items) {
+    const chunk = toolCallChunk(item, newToolCallId)
+    chunks.push(chunk)
+    if (chunk.type === 'error') break
+  }
+  return chunks
+}
+
+function failure(message: string, retryAfterMs?: number): ProviderChunk[] {
+  const error: ProviderChunk = { type: 'error', message }
+  if (retryAfterMs !== undefined) error.retryAfterMs = retryAfterMs
+  return [error, { type: 'finish', reason: 'error' }]
+}
+
+function endChunks(line: JsonObject, calls: number): ProviderChunk[] {
+  const usage: ProviderChunk = {
+    type: 'usage',
+    inputTokens: num(line.prompt_eval_count),
+    outputTokens: num(line.eval_count),
+  }
+  const length = line.done_reason === 'length'
+  const reason = calls > 0 ? 'tool-use' : length ? 'max-tokens' : 'stop'
+  return [usage, { type: 'finish', reason }]
+}
+
 /** Maps the NDJSON lines of `POST /api/chat` to chunks. */
 export async function* parseOllamaStream(
   body: ReadableStream<Uint8Array>,
@@ -127,51 +174,22 @@ export async function* parseOllamaStream(
   for await (const line of readNdjson(body)) {
     if (!isObject(line)) continue
     if (line.error !== undefined) {
-      yield { type: 'error', message: str(line.error) || JSON.stringify(line.error) }
+      yield* failure(str(line.error) || JSON.stringify(line.error))
+      return
+    }
+    const chunks = messageChunks(isObject(line.message) ? line.message : {}, newToolCallId)
+    yield* chunks
+    if (chunks.at(-1)?.type === 'error') {
       yield { type: 'finish', reason: 'error' }
       return
     }
-    const message = isObject(line.message) ? line.message : {}
-    const text = str(message.content)
-    if (text) yield { type: 'text-delta', text }
-    if (Array.isArray(message.tool_calls))
-      for (const item of message.tool_calls) {
-        if (!isObject(item)) continue
-        const fn = isObject(item.function) ? item.function : {}
-        const args = argumentsOf(fn.arguments)
-        if (!args) {
-          yield {
-            type: 'error',
-            message: `The arguments of the tool call ${str(fn.name)} are not JSON.`,
-          }
-          yield { type: 'finish', reason: 'error' }
-          return
-        }
-        calls += 1
-        yield {
-          type: 'tool-call',
-          id: str(item.id) || newToolCallId(),
-          name: str(fn.name),
-          arguments: args,
-        }
-      }
+    calls += chunks.filter(chunk => chunk.type === 'tool-call').length
     if (line.done === true) {
-      yield {
-        type: 'usage',
-        inputTokens: num(line.prompt_eval_count),
-        outputTokens: num(line.eval_count),
-      }
-      const reason = calls > 0 ? 'tool-use' : line.done_reason === 'length' ? 'max-tokens' : 'stop'
-      yield { type: 'finish', reason }
+      yield* endChunks(line, calls)
       return
     }
   }
-  yield {
-    type: 'error',
-    message: 'The stream stopped before the end of the message.',
-    retryAfterMs: 0,
-  }
-  yield { type: 'finish', reason: 'error' }
+  yield* failure('The stream stopped before the end of the message.', 0)
 }
 
 /** One line of the progress of a pull. */
@@ -191,6 +209,14 @@ export interface OllamaModel {
   family: string | null
   parameterSize: string | null
   quantization: string | null
+}
+
+function pullProgress(line: JsonObject): PullProgress {
+  const progress: PullProgress = { status: str(line.status) }
+  if (typeof line.digest === 'string') progress.digest = line.digest
+  if (typeof line.total === 'number') progress.total = line.total
+  if (typeof line.completed === 'number') progress.completed = line.completed
+  return progress
 }
 
 const randomId = () => `call_${crypto.randomUUID().replaceAll('-', '').slice(0, 24)}`
@@ -259,11 +285,7 @@ export class OllamaProvider implements Provider, EmbeddingProvider {
     for await (const line of readNdjson(response.body)) {
       if (!isObject(line)) continue
       if (line.error !== undefined) throw new Error(str(line.error) || JSON.stringify(line.error))
-      const progress: PullProgress = { status: str(line.status) }
-      if (typeof line.digest === 'string') progress.digest = line.digest
-      if (typeof line.total === 'number') progress.total = line.total
-      if (typeof line.completed === 'number') progress.completed = line.completed
-      yield progress
+      yield pullProgress(line)
     }
   }
 
