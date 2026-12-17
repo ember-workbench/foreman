@@ -193,31 +193,27 @@ def _placeholder(expected, actual, path, captures):
         raise Mismatch(path, f"unknown placeholder {expected}")
 
 
-def _check_list(expected, actual, path, todo):
+def _check_list(expected, actual, path, captures):
     if not isinstance(actual, list):
         raise Mismatch(path, f"expected a list, got {_show(actual)}")
     if len(actual) != len(expected):
         raise Mismatch(path, f"expected {len(expected)} items, got {len(actual)}")
-    for index in range(len(expected) - 1, -1, -1):
-        todo.append((expected[index], actual[index], _join(path, index), None))
+    for index, item in enumerate(expected):
+        _check(item, actual[index], _join(path, index), captures)
 
 
-def _check_field(item, actual, path, key, todo):
-    present = key in actual
-    if item == "$absent":
-        if present:
-            raise Mismatch(_join(path, key), "must be absent")
-        return
-    if not present:
-        raise Mismatch(_join(path, key), "is missing")
-    todo.append((item, actual[key], _join(path, key), None))
-
-
-def _check_object(expected, actual, path, todo):
+def _check_object(expected, actual, path, captures):
     if not isinstance(actual, dict):
         raise Mismatch(path, f"expected an object, got {_show(actual)}")
-    for key, item in reversed(list(expected.items())):
-        todo.append((item, actual, path, key))
+    for key, item in expected.items():
+        present = key in actual
+        if item == "$absent":
+            if present:
+                raise Mismatch(_join(path, key), "must be absent")
+            continue
+        if not present:
+            raise Mismatch(_join(path, key), "is missing")
+        _check(item, actual[key], _join(path, key), captures)
 
 
 def _is_placeholder(text):
@@ -228,36 +224,20 @@ def _literal(text, captures):
     return text[1:] if text.startswith("$$") else interpolate(text, captures)
 
 
-def _visit(step, captures, todo):
-    """Checks one value. A list or an object puts the checks of its items on `todo`.
-
-    A step is (expected, actual, path, key). With a key, it is the check of one field of
-    the object `actual`, and `path` is the path of that object.
-    """
-    expected, actual, path, key = step
-    if key is not None:
-        _check_field(expected, actual, path, key, todo)
-        return
+def _check(expected, actual, path, captures):
     if isinstance(expected, str):
         if _is_placeholder(expected):
             _placeholder(expected, actual, path, captures)
             return
         expected = _literal(expected, captures)
     if isinstance(expected, list):
-        _check_list(expected, actual, path, todo)
+        _check_list(expected, actual, path, captures)
     elif isinstance(expected, dict):
-        _check_object(expected, actual, path, todo)
+        _check_object(expected, actual, path, captures)
     else:
         same_kind = type(expected) is type(actual) or (_is_number(expected) and _is_number(actual))
         if not (same_kind and expected == actual):
             raise Mismatch(path, f"expected {_show(expected)}, got {_show(actual)}")
-
-
-def _check(expected, actual, captures):
-    """Checks in the order of a depth-first walk. The walk keeps its own list of checks."""
-    todo = [(expected, actual, "", None)]
-    while todo:
-        _visit(todo.pop(), captures, todo)
 
 
 def match(expected, actual, captures=None):
@@ -267,7 +247,7 @@ def match(expected, actual, captures=None):
     """
     found = dict(captures or {})
     try:
-        _check(expected, actual, found)
+        _check(expected, actual, "", found)
     except Mismatch as error:
         return {"ok": False, "path": error.path, "message": error.message}
     return {"ok": True, "captures": found}

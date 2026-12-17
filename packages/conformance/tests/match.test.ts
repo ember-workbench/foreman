@@ -63,30 +63,4 @@ describe('match', () => {
   it('reads `$$` as a literal `$`', () => {
     expect(match({ price: '$$5' }, { price: '$5' }).ok).toBe(true)
   })
-
-  describe('deep values', () => {
-    const nest = (depth: number, wrap: (inner: unknown) => unknown, leaf: unknown) => {
-      let value = leaf
-      for (let level = 0; level < depth; level++) value = wrap(value)
-      return value
-    }
-    const inObject = (inner: unknown) => ({ a: inner })
-    const inList = (inner: unknown) => [inner]
-
-    // The old matcher failed at 5371 nested objects and 1757 nested lists (Node 24).
-    it.each([
-      ['objects', inObject, 6000],
-      ['lists', inList, 2500],
-    ])('matches %s nested deeper than the old limit', (_name, wrap, depth) => {
-      const expected = nest(depth, wrap, '$capture:x')
-      const actual = nest(depth, wrap, 'deep')
-      expect(match(expected, actual)).toEqual({ ok: true, captures: { x: 'deep' } })
-    })
-
-    it('gives the path of a mismatch in a deep object', () => {
-      const result = match(nest(6000, inObject, 1), nest(6000, inObject, 2))
-      expect(result).toMatchObject({ ok: false, message: 'expected 1, got 2' })
-      expect(result.ok === false && result.path).toBe(Array(6000).fill('a').join('.'))
-    })
-  })
 })

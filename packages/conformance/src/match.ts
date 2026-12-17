@@ -70,6 +70,11 @@ interface Here {
   captures: Captures
 }
 
+const below = (here: Here, key: string | number): Here => ({
+  path: join(here.path, key),
+  captures: here.captures,
+})
+
 const fail = (here: Here, what: string, actual: unknown): never => {
   throw new Mismatch(here.path, `expected ${what}, got ${show(actual)}`)
 }
@@ -102,44 +107,26 @@ function placeholder(expected: string, actual: unknown, here: Here) {
   tagged[1](expected.slice(tagged[0].length), actual, here)
 }
 
-/**
- * A check that waits. A value check has the expectation, the answer and the path of the value.
- * A field check has the `key` too: the path is the path of the object.
- */
-interface Step {
-  expected: unknown
-  actual: unknown
-  path: string
-  key?: string
-}
-
-function checkList(expected: unknown[], actual: unknown, here: Here, todo: Step[]) {
+function checkList(expected: unknown[], actual: unknown, here: Here) {
   if (!Array.isArray(actual)) throw new Mismatch(here.path, `expected a list, got ${show(actual)}`)
   if (actual.length !== expected.length)
     throw new Mismatch(here.path, `expected ${expected.length} items, got ${actual.length}`)
-  for (let index = expected.length - 1; index >= 0; index--)
-    todo.push({ expected: expected[index], actual: actual[index], path: join(here.path, index) })
+  expected.forEach((item, index) => check(item, actual[index], below(here, index)))
 }
 
-function checkField(step: Step & { key: string }, todo: Step[]) {
-  const { key, path } = step
-  const actual = step.actual as Record<string, unknown>
+function checkField(key: string, item: unknown, actual: Record<string, unknown>, here: Here) {
   const present = Object.hasOwn(actual, key)
-  if (step.expected === '$absent') {
-    if (present) throw new Mismatch(join(path, key), 'must be absent')
+  if (item === '$absent') {
+    if (present) throw new Mismatch(join(here.path, key), 'must be absent')
     return
   }
-  if (!present) throw new Mismatch(join(path, key), 'is missing')
-  todo.push({ expected: step.expected, actual: actual[key], path: join(path, key) })
+  if (!present) throw new Mismatch(join(here.path, key), 'is missing')
+  check(item, actual[key], below(here, key))
 }
 
-function checkObject(expected: Record<string, unknown>, actual: unknown, here: Here, todo: Step[]) {
+function checkObject(expected: Record<string, unknown>, actual: unknown, here: Here) {
   if (!isObject(actual)) throw new Mismatch(here.path, `expected an object, got ${show(actual)}`)
-  const entries = Object.entries(expected)
-  for (let index = entries.length - 1; index >= 0; index--) {
-    const [key, item] = entries[index] as [string, unknown]
-    todo.push({ expected: item, actual, path: here.path, key })
-  }
+  for (const [key, item] of Object.entries(expected)) checkField(key, item, actual, here)
 }
 
 const isPlaceholder = (text: string) =>
@@ -148,29 +135,15 @@ const isPlaceholder = (text: string) =>
 const literalText = (text: string, captures: Captures) =>
   text.startsWith('$$') ? text.slice(1) : interpolate(text, captures)
 
-/** Checks one value. A list or an object puts the checks of its items on `todo`. */
-function visit(step: Step, captures: Captures, todo: Step[]): void {
-  if (step.key !== undefined) return checkField({ ...step, key: step.key }, todo)
-  const here = { path: step.path, captures }
-  let { expected } = step
-  const { actual } = step
+function check(expected: unknown, actual: unknown, here: Here): void {
   if (typeof expected === 'string') {
     if (isPlaceholder(expected)) return placeholder(expected, actual, here)
-    expected = literalText(expected, captures)
+    expected = literalText(expected, here.captures)
   }
-  if (Array.isArray(expected)) return checkList(expected, actual, here, todo)
-  if (isObject(expected)) return checkObject(expected, actual, here, todo)
+  if (Array.isArray(expected)) return checkList(expected, actual, here)
+  if (isObject(expected)) return checkObject(expected, actual, here)
   if (expected !== actual)
     throw new Mismatch(here.path, `expected ${show(expected)}, got ${show(actual)}`)
-}
-
-/**
- * Checks the answer in the order of a depth-first walk. The walk keeps its own list of checks,
- * so a deep value does not use the stack of the program.
- */
-function check(expected: unknown, actual: unknown, captures: Captures): void {
-  const todo: Step[] = [{ expected, actual, path: '' }]
-  for (let step = todo.pop(); step; step = todo.pop()) visit(step, captures, todo)
 }
 
 /**
@@ -180,7 +153,7 @@ function check(expected: unknown, actual: unknown, captures: Captures): void {
 export function match(expected: unknown, actual: unknown, captures: Captures = {}): MatchResult {
   const next = { ...captures }
   try {
-    check(expected, actual, next)
+    check(expected, actual, { path: '', captures: next })
     return { ok: true, captures: next }
   } catch (error) {
     if (error instanceof Mismatch) return { ok: false, path: error.path, message: error.message }

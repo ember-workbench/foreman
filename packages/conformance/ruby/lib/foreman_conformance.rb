@@ -127,7 +127,7 @@ module ForemanConformance
   # { ok: false, path:, message: }.
   def match(expected, actual, captures = {})
     found = captures.dup
-    check(expected, actual, found)
+    check(expected, actual, "", found)
     { ok: true, captures: found }
   rescue Mismatch => e
     { ok: false, path: e.path, message: e.message }
@@ -171,29 +171,27 @@ module ForemanConformance
     end
   end
 
-  def check_list(expected, actual, path, todo)
+  def check_list(expected, actual, path, captures)
     raise Mismatch.new(path, "expected a list, got #{show(actual)}") unless actual.is_a?(Array)
     raise Mismatch.new(path, "expected #{expected.length} items, got #{actual.length}") unless actual.length == expected.length
 
-    (expected.length - 1).downto(0) { |index| todo.push([expected[index], actual[index], join(path, index), nil]) }
+    expected.each_with_index { |item, index| check(item, actual[index], join(path, index), captures) }
   end
 
-  def check_field(item, actual, path, key, todo)
-    present = actual.key?(key)
-    if item == "$absent"
-      raise Mismatch.new(join(path, key), "must be absent") if present
-
-      return
-    end
-    raise Mismatch.new(join(path, key), "is missing") unless present
-
-    todo.push([item, actual[key], join(path, key), nil])
-  end
-
-  def check_object(expected, actual, path, todo)
+  def check_object(expected, actual, path, captures)
     raise Mismatch.new(path, "expected an object, got #{show(actual)}") unless actual.is_a?(Hash)
 
-    expected.to_a.reverse_each { |key, item| todo.push([item, actual, path, [key]]) }
+    expected.each do |key, item|
+      present = actual.key?(key)
+      if item == "$absent"
+        raise Mismatch.new(join(path, key), "must be absent") if present
+
+        next
+      end
+      raise Mismatch.new(join(path, key), "is missing") unless present
+
+      check(item, actual[key], join(path, key), captures)
+    end
   end
 
   def placeholder?(text)
@@ -209,26 +207,14 @@ module ForemanConformance
     raise Mismatch.new(path, "expected #{show(expected)}, got #{show(actual)}") unless same && expected == actual
   end
 
-  # Checks one value. A list or an object puts the checks of its items on `todo`. A step is
-  # [expected, actual, path, field]: with a field (in an array, as [key]), it is the check of
-  # that field of the object `actual`, and `path` is the path of that object.
-  def visit(step, captures, todo)
-    expected, actual, path, field = step
-    return check_field(expected, actual, path, field.first, todo) if field
-
+  def check(expected, actual, path, captures)
     return placeholder(expected, actual, path, captures) if expected.is_a?(String) && placeholder?(expected)
 
     expected = literal(expected, captures) if expected.is_a?(String)
     case expected
-    when Array then check_list(expected, actual, path, todo)
-    when Hash then check_object(expected, actual, path, todo)
+    when Array then check_list(expected, actual, path, captures)
+    when Hash then check_object(expected, actual, path, captures)
     else check_value(expected, actual, path)
     end
-  end
-
-  # Checks in the order of a depth-first walk. The walk keeps its own list of checks.
-  def check(expected, actual, captures)
-    todo = [[expected, actual, "", nil]]
-    visit(todo.pop, captures, todo) until todo.empty?
   end
 end
