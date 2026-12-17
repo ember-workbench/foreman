@@ -44,16 +44,20 @@ function valueAt(args: JsonObject, path: string): JsonValue | undefined {
 
 const same = (a: JsonValue, b: JsonValue) => JSON.stringify(a) === JSON.stringify(b)
 
+/** The tests of a rule for a value. A test that the rule does not set passes. */
+const RULE_TESTS: ((rule: ArgumentRule, value: JsonValue) => boolean)[] = [
+  (rule, value) => rule.equals === undefined || same(rule.equals, value),
+  (rule, value) => rule.oneOf === undefined || rule.oneOf.some(item => same(item, value)),
+  (rule, value) =>
+    rule.pattern === undefined ||
+    (typeof value === 'string' && new RegExp(rule.pattern).test(value)),
+  (rule, value) =>
+    rule.prefix === undefined || (typeof value === 'string' && value.startsWith(rule.prefix)),
+]
+
 function matches(rule: ArgumentRule, args: JsonObject): boolean {
   const value = valueAt(args, rule.argument)
-  if (value === undefined) return false
-  if (rule.equals !== undefined && !same(rule.equals, value)) return false
-  if (rule.oneOf !== undefined && !rule.oneOf.some(item => same(item, value))) return false
-  if (rule.pattern !== undefined)
-    if (typeof value !== 'string' || !new RegExp(rule.pattern).test(value)) return false
-  if (rule.prefix !== undefined)
-    if (typeof value !== 'string' || !value.startsWith(rule.prefix)) return false
-  return true
+  return value !== undefined && RULE_TESTS.every(test => test(rule, value))
 }
 
 /**

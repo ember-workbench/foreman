@@ -40,6 +40,17 @@ export interface Compacted {
 const startsTurn = (message: ProviderMessage) =>
   message.role === 'user' && !message.content.some(part => part.type === 'tool-result')
 
+/** The index of the first message to keep: the earliest user turn within `keep` tokens. */
+function cutPoint(history: readonly ProviderMessage[], covers: number, keep: number): number {
+  let cut = -1
+  for (let index = history.length - 1; index > covers; index--) {
+    if (!startsTurn(history[index])) continue
+    if (cut >= 0 && estimateTokens(history.slice(index)) > keep) break
+    cut = index
+  }
+  return cut
+}
+
 /** Makes a new summary when the thread passes the threshold. */
 export async function compactHistory(
   history: readonly ProviderMessage[],
@@ -53,12 +64,7 @@ export async function compactHistory(
   if (estimateTokens(recent) <= options.thresholdTokens) return unchanged
 
   const keep = options.keepTokens ?? Math.floor(options.thresholdTokens / 2)
-  let cut = -1
-  for (let index = history.length - 1; index > covers; index--) {
-    if (!startsTurn(history[index])) continue
-    if (cut < 0 || estimateTokens(history.slice(index)) <= keep) cut = index
-    else break
-  }
+  const cut = cutPoint(history, covers, keep)
   if (cut <= covers) return unchanged
 
   const text = await options.summarize({
