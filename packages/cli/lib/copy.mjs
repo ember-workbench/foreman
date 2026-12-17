@@ -4,15 +4,14 @@
 // says what each item is, and names the command, the record file and the default folder.
 //
 // This file is the same in each Ember Workbench library. Change the copy in each repo together.
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { createInterface } from 'node:readline/promises'
 import { basename, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { normalize, unifiedDiff } from './diff.mjs'
+import { defaultConfirm, defaultInstall, installCommand, packageManager } from './install.mjs'
 
-export { unifiedDiff }
+export { installCommand, unifiedDiff }
 
 const REGISTRY = join(dirname(fileURLToPath(import.meta.url)), '../registry')
 const SHOWN = 5 // --diff and --view without a path show this many files, as shadcn's do
@@ -105,43 +104,6 @@ const baseVersion = range =>
 const older = (a, b) => {
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i]
   return false
-}
-
-/** The package manager the lockfile names, as shadcn picks it. */
-function packageManager(cwd) {
-  if (existsSync(join(cwd, 'pnpm-lock.yaml'))) return 'pnpm'
-  if (existsSync(join(cwd, 'yarn.lock'))) return 'yarn'
-  if (existsSync(join(cwd, 'bun.lock')) || existsSync(join(cwd, 'bun.lockb'))) return 'bun'
-  return 'npm'
-}
-
-/**
- * How to run the install. Windows needs a shell to run `pnpm.cmd` and the like, and cmd.exe
- * treats a bare `^` as an escape, so `lucide@^0.474.0` would install exactly 0.474.0: quoted,
- * it stays a range.
- */
-export function installCommand(pm, specs, platform = process.platform) {
-  const windows = platform === 'win32'
-  return {
-    command: pm,
-    args: [pm === 'npm' ? 'install' : 'add', ...(windows ? specs.map(spec => `"${spec}"`) : specs)],
-    shell: windows,
-  }
-}
-
-function defaultInstall(pm, specs, cwd) {
-  const { command, args, shell } = installCommand(pm, specs)
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit', shell })
-  if (result.status !== 0) throw new Error(`${pm} could not install ${specs.join(' ')}`)
-}
-
-async function defaultConfirm(question) {
-  const rl = createInterface({ input: process.stdin, output: process.stdout })
-  try {
-    return /^y(es)?$/i.test((await rl.question(`${question} (y/N) `)).trim())
-  } finally {
-    rl.close()
-  }
 }
 
 /** What the record file keeps of a copy: the hash of the text the CLI wrote. */
@@ -252,7 +214,7 @@ function checkPath({ options, config, path, cwd }, manifest, env) {
 }
 
 /** The record file of the app, the folder of the copies and what the record keeps. */
-function readConfig(options, manifest, cwd, env) {
+function readConfig({ options, manifest }, cwd, env) {
   const configFile = join(cwd, manifest.config)
   const config = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : null
   const path = options.path ?? config?.path ?? manifest.path
@@ -427,7 +389,7 @@ function reportNotes(plan, declared, log) {
 
 /** What an `add` does: the items, the files, the packages and where the record is. Or an exit code. */
 function planAdd({ options, manifest }, env, cwd) {
-  const place = readConfig(options, manifest, cwd, env)
+  const place = readConfig({ options, manifest }, cwd, env)
   if (place.code) return place
   const wanted = wantedItems(options, manifest)
   const items = [...wanted]
@@ -469,7 +431,7 @@ function parseOrReport(rest, manifest, env) {
 }
 
 /** The options of an `add`, or the exit code `{ code }` of a request that does not add. */
-function readRequest(command, rest, manifest, env) {
+function readRequest({ command, rest }, manifest, env) {
   const info = answerInfo(command, manifest, env)
   if (info !== null) return { code: info }
   const options = parseOrReport(rest, manifest, env)
@@ -489,7 +451,7 @@ export async function run(argv, io = {}) {
   const env = ioOf(io)
   const [command, ...rest] = argv
   const manifest = readManifest(env.registryDir)
-  const request = readRequest(command, rest, manifest, env)
+  const request = readRequest({ command, rest }, manifest, env)
   if (request.code !== undefined) return request.code
   const { options } = request
 

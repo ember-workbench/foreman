@@ -82,12 +82,13 @@ function jsonOf(value: unknown): JsonValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number') return value
   if (Array.isArray(value)) return value.map(jsonOf)
-  if (isObject(value)) {
-    const out: Record<string, JsonValue> = {}
-    for (const [key, item] of Object.entries(value)) out[key] = jsonOf(item)
-    return out
-  }
-  return null
+  return isObject(value) ? jsonObjectOf(value) : null
+}
+
+function jsonObjectOf(value: Record<string, unknown>): Record<string, JsonValue> {
+  const out: Record<string, JsonValue> = {}
+  for (const [key, item] of Object.entries(value)) out[key] = jsonOf(item)
+  return out
 }
 
 /** The relationship of a JSON:API value, or null when it has no `data`. */
