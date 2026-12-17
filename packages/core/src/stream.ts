@@ -34,6 +34,15 @@ export interface SseEvent {
   data: string
 }
 
+/** Splits a line of an event stream into its field and its value. A comment has no field. */
+function splitField(line: string): [string, string] {
+  if (line.startsWith(':')) return ['', '']
+  const colon = line.indexOf(':')
+  if (colon < 0) return [line, '']
+  const value = line.slice(colon + 1)
+  return [line.slice(0, colon), value.startsWith(' ') ? value.slice(1) : value]
+}
+
 /** Gives each server-sent event of a byte stream. An event ends with an empty line. */
 export async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<SseEvent> {
   let event = ''
@@ -50,11 +59,7 @@ export async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator
       if (result) yield result
       continue
     }
-    if (line.startsWith(':')) continue
-    const colon = line.indexOf(':')
-    const field = colon < 0 ? line : line.slice(0, colon)
-    let value = colon < 0 ? '' : line.slice(colon + 1)
-    if (value.startsWith(' ')) value = value.slice(1)
+    const [field, value] = splitField(line)
     if (field === 'event') event = value
     else if (field === 'data') data.push(value)
   }
@@ -82,16 +87,20 @@ export function retryAfterMs(headers: Headers, now = Date.now()): number | undef
   return Number.isNaN(date) ? undefined : Math.max(0, date - now)
 }
 
+/** The message of a JSON error body, or an empty text when the body has none. */
+function jsonMessage(value: unknown): string {
+  if (!value || typeof value !== 'object') return ''
+  if ('error' in value) {
+    const error = value.error
+    if (typeof error === 'string') return error
+    if (error && typeof error === 'object' && 'message' in error) return String(error.message)
+  }
+  return 'message' in value ? String(value.message) : ''
+}
+
 function messageOf(text: string): string {
   try {
-    const value: unknown = JSON.parse(text)
-    if (value && typeof value === 'object' && 'error' in value) {
-      const error = value.error
-      if (typeof error === 'string') return error
-      if (error && typeof error === 'object' && 'message' in error) return String(error.message)
-    }
-    if (value && typeof value === 'object' && 'message' in value) return String(value.message)
-    return ''
+    return jsonMessage(JSON.parse(text))
   } catch {
     // The body is not JSON: use its text.
   }

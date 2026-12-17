@@ -36,6 +36,49 @@ function resultOf(part: Extract<MessagePart, { type: 'tool-result' }>): Result {
     : { type: 'tool-result', id: part.toolCall, result: resultText(part.result) }
 }
 
+/** Adds the results of the tool messages after `index` to `results`. Gives the last index. */
+function collectResults(
+  messages: readonly StoredMessage[],
+  index: number,
+  results: Map<string, Result>,
+): number {
+  let last = index
+  while (messages[last + 1]?.role === 'tool') {
+    last += 1
+    for (const part of messages[last].parts)
+      if (part.type === 'tool-result') results.set(part.toolCall, resultOf(part))
+  }
+  return last
+}
+
+const textsOf = (message: StoredMessage): ContentPart[] =>
+  message.parts.flatMap(part =>
+    part.type === 'text' && part.text !== '' ? [{ type: 'text' as const, text: part.text }] : [],
+  )
+
+/** The tool calls of a message that have a result and a stored call. */
+function callsOf(
+  message: StoredMessage,
+  results: ReadonlyMap<string, Result>,
+  toolCall: (id: string) => StoredToolCall | undefined,
+): Call[] {
+  return message.parts.flatMap((part): Call[] => {
+    if (part.type !== 'tool-call' || !results.has(part.toolCall)) return []
+    const stored = toolCall(part.toolCall)
+    return stored
+      ? [{ type: 'tool-call', id: part.toolCall, name: stored.name, arguments: stored.arguments }]
+      : []
+  })
+}
+
+/** The signed thinking parts of a message. An unsigned one is left out. */
+const thinkingOf = (message: StoredMessage): Thinking[] =>
+  message.parts.flatMap((part): Thinking[] =>
+    part.type === 'thinking' && typeof part.signature === 'string'
+      ? [{ type: 'thinking', text: part.text, signature: part.signature }]
+      : [],
+  )
+
 /**
  * The provider messages of a stored history. System messages and parts that a model cannot
  * read (`ui`, `file`) are left out. A signed `thinking` part stays first in its assistant
@@ -52,32 +95,16 @@ export function modelHistory(
   for (let index = 0; index < messages.length; index++) {
     const message = messages[index]
     if (message.role === 'system' || message.role === 'tool') continue
-    const texts: ContentPart[] = message.parts.flatMap(part =>
-      part.type === 'text' && part.text !== '' ? [{ type: 'text' as const, text: part.text }] : [],
-    )
+    const texts = textsOf(message)
     if (message.role === 'user') {
       if (texts.length > 0) history.push({ role: 'user', content: texts })
       continue
     }
     // The results of the tool messages just after this assistant message.
     const results = new Map<string, Result>()
-    while (messages[index + 1]?.role === 'tool') {
-      index += 1
-      for (const part of messages[index].parts)
-        if (part.type === 'tool-result') results.set(part.toolCall, resultOf(part))
-    }
-    const calls = message.parts.flatMap((part): Call[] => {
-      if (part.type !== 'tool-call' || !results.has(part.toolCall)) return []
-      const stored = toolCall(part.toolCall)
-      return stored
-        ? [{ type: 'tool-call', id: part.toolCall, name: stored.name, arguments: stored.arguments }]
-        : []
-    })
-    const thinking = message.parts.flatMap((part): Thinking[] =>
-      part.type === 'thinking' && typeof part.signature === 'string'
-        ? [{ type: 'thinking', text: part.text, signature: part.signature }]
-        : [],
-    )
+    index = collectResults(messages, index, results)
+    const calls = callsOf(message, results, toolCall)
+    const thinking = thinkingOf(message)
     if (texts.length + calls.length > 0)
       history.push({ role: 'assistant', content: [...thinking, ...texts, ...calls] })
     const kept = calls.flatMap(call => results.get(call.id) ?? [])
