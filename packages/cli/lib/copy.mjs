@@ -236,31 +236,38 @@ function wantedItems(options, manifest) {
   return wanted
 }
 
-/** The record file of the app, the folder of the copies and what the record keeps. */
-function readConfig(options, manifest, cwd, env) {
-  const configFile = join(cwd, manifest.config)
-  const config = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : null
+/** The exit code of a `--path` that the record or the app does not allow, or null. */
+function checkPath({ options, config, path, cwd }, manifest, env) {
   if (config && options.path && posix.normalize(options.path) !== posix.normalize(config.path)) {
     env.stderr(
       `${manifest.config} keeps the copies in ${config.path}. To move them, move the files and edit its "path".\n`,
     )
-    return { code: 1 }
+    return 1
   }
-  const path = options.path ?? config?.path ?? manifest.path
   if (isAbsolute(path) || relative(cwd, resolve(cwd, path)).startsWith('..')) {
     env.stderr(`The copies' path must be inside the app, relative to it: "${path}" isn't.\n`)
-    return { code: 1 }
+    return 1
   }
+  return null
+}
+
+/** The record file of the app, the folder of the copies and what the record keeps. */
+function readConfig(options, manifest, cwd, env) {
+  const configFile = join(cwd, manifest.config)
+  const config = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : null
+  const path = options.path ?? config?.path ?? manifest.path
+  const code = checkPath({ options, config, path, cwd }, manifest, env)
+  if (code !== null) return { code }
   return { configFile, config, path, recorded: config?.files ?? {} }
 }
 
 /**
  * `update`: the copy is what an earlier add wrote, untouched. `overwrite`: it was edited.
  */
-function statusOf(file, yours, theirs, recorded) {
+function statusOf(yours, theirs, recordedHash) {
   if (yours === null) return 'create'
   if (normalize(yours) === normalize(theirs)) return 'unchanged'
-  return recorded[file] === hash(yours) ? 'update' : 'overwrite'
+  return recordedHash === hash(yours) ? 'update' : 'overwrite'
 }
 
 /** Each file that the items need, with the text of this version, the text in the app and the status. */
@@ -270,7 +277,7 @@ function filesToCopy(items, manifest, place) {
     const target = join(cwd, path, file)
     const theirs = readFileSync(join(registryDir, 'files', file), 'utf8')
     const yours = existsSync(target) ? readFileSync(target, 'utf8') : null
-    const status = statusOf(file, yours, theirs, recorded)
+    const status = statusOf(yours, theirs, recorded[file])
     return { file, shown: posix.join(path, file), target, theirs, yours, status }
   })
 }
@@ -326,10 +333,11 @@ function showView(options, files, log) {
   return true
 }
 
-function showDiff(options, files, version, log) {
+function showDiff(options, plan, log) {
+  const { files, manifest } = plan
   const chosen = pickFiles(files, options.diff).filter(f => f.status !== 'unchanged')
   for (const f of chosen.slice(0, options.diff === true ? SHOWN : chosen.length)) {
-    log(unifiedDiff(f.shown, f.yours ?? '', f.theirs, version))
+    log(unifiedDiff(f.shown, f.yours ?? '', f.theirs, manifest.version))
   }
   if (options.diff === true && chosen.length > SHOWN) {
     log(`… and ${chosen.length - SHOWN} more changed files. Name one: --diff <file>.\n`)
@@ -350,7 +358,7 @@ function showPreview(plan, log) {
 /** Shows what --view, --diff and --dry-run ask for, and returns true when one of them did. */
 function preview(options, plan, log) {
   if (options.view) return showView(options, plan.files, log)
-  if (options.diff) return showDiff(options, plan.files, plan.manifest.version, log)
+  if (options.diff) return showDiff(options, plan, log)
   if (options.dryRun) return showPreview(plan, log)
   return false
 }
@@ -418,7 +426,7 @@ function reportNotes(plan, declared, log) {
 }
 
 /** What an `add` does: the items, the files, the packages and where the record is. Or an exit code. */
-function planAdd(options, manifest, env, cwd) {
+function planAdd({ options, manifest }, env, cwd) {
   const place = readConfig(options, manifest, cwd, env)
   if (place.code) return place
   const wanted = wantedItems(options, manifest)
@@ -432,11 +440,12 @@ function planAdd(options, manifest, env, cwd) {
   const app = readApp(cwd)
   const declared = { ...app.devDependencies, ...app.dependencies }
   const specs = packagesToInstall(items, manifest, declared)
-  return { ...place, manifest, wanted, items, files, specs, declared }
+  return { ...place, cwd, manifest, wanted, items, files, specs, declared }
 }
 
 /** Writes the files, the record and the report of an `add`, and installs the packages. */
-async function applyAdd(options, plan, env, cwd) {
+async function applyAdd(options, plan, env) {
+  const { cwd } = plan
   const log = options.silent ? () => {} : env.stdout
   const { written, skipped } = await writeFiles(plan.files, options, env)
   writeRecord(plan, written)
@@ -485,11 +494,11 @@ export async function run(argv, io = {}) {
   const { options } = request
 
   const cwd = resolve(env.cwd ?? process.cwd(), options.cwd ?? '.')
-  const plan = planAdd(options, manifest, env, cwd)
+  const plan = planAdd({ options, manifest }, env, cwd)
   if (plan.code) return plan.code
   const unpicked = checkPicked(options, plan.files, env)
   if (unpicked !== null) return unpicked
   if (preview(options, plan, options.silent ? () => {} : env.stdout)) return 0
-  await applyAdd(options, plan, env, cwd)
+  await applyAdd(options, plan, env)
   return 0
 }
