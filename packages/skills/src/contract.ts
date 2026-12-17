@@ -84,6 +84,116 @@ function isTime(text: string): boolean {
   return !Number.isNaN(Date.parse(text))
 }
 
+const WRITE_CASES: [string, (store: SkillStore) => Promise<void>][] = [
+  [
+    'puts a new skill and gets it',
+    async store => {
+      const skill: Skill = {
+        name: 'delta',
+        description: 'New.',
+        body: 'D\n',
+        files: { 'a.md': 'A' },
+      }
+      const stored = await store.put(skill)
+      sameFields(store, stored.skill, skill, 'put result')
+      sameFields(store, (await store.get('delta'))?.skill, skill, 'get after put')
+      equal(
+        (await store.list()).map(item => item.name),
+        ['alpha', 'beta', 'delta', 'gamma-2'],
+        'list after put',
+      )
+    },
+  ],
+  [
+    'replaces a skill, and drops the files that the new skill does not have',
+    async store => {
+      const first = CONTRACT_SKILLS[0] as Skill
+      const next: Skill = { ...first, body: 'Changed.\n', files: { 'notes.md': 'New notes.\n' } }
+      const stored = await store.put(next)
+      sameFields(store, (await store.get(first.name))?.skill, next, 'get after replace')
+      const before = (await store.list()).find(item => item.name === first.name)
+      equal(before?.version, stored.version, 'list version after replace')
+    },
+  ],
+  [
+    'keeps the version when the content does not change',
+    async store => {
+      const before = await store.get('beta')
+      const again = await store.put(canonicalSkill(CONTRACT_SKILLS[1] as Skill))
+      equal(again.version, before?.version, 'version after the same put')
+      if (store.versions) equal((await store.versions('beta')).length, 1, 'versions')
+    },
+  ],
+  [
+    'refuses a skill that is not valid',
+    async store => {
+      const bad = { name: 'Bad Name', description: '', body: 1 } as unknown as Skill
+      await rejects(() => store.put(bad), 'InvalidSkillError', 'put')
+      const escape: Skill = { name: 'evil', description: 'E.', body: '', files: { '../x': 'x' } }
+      await rejects(() => store.put(escape), 'InvalidSkillError', 'put with a bad path')
+      equal(await store.get('evil'), undefined, 'get after a bad put')
+    },
+  ],
+  [
+    'deletes a skill',
+    async store => {
+      equal(await store.delete('beta'), true, 'delete')
+      equal(await store.get('beta'), undefined, 'get after delete')
+      equal(
+        (await store.list()).map(item => item.name),
+        ['alpha', 'gamma-2'],
+        'list after delete',
+      )
+      equal(await store.delete('beta'), false, 'second delete')
+      equal(await store.delete('../alpha'), false, 'delete of a bad name')
+    },
+  ],
+  [
+    'puts a skill again after a delete',
+    async store => {
+      await store.delete('gamma-2')
+      const skill: Skill = { name: 'gamma-2', description: 'Back.', body: 'Back.\n' }
+      await store.put(skill)
+      sameFields(store, (await store.get('gamma-2'))?.skill, skill, 'get after put again')
+    },
+  ],
+]
+
+const VERSION_CASES: [string, (store: SkillStore) => Promise<void>][] = [
+  [
+    'keeps each version, oldest first, and gets one version',
+    async store => {
+      const versions = store.versions?.bind(store) ?? fail('no versions')
+      const first = CONTRACT_SKILLS[2] as Skill
+      const second: Skill = { ...first, body: 'Two.\n' }
+      const third: Skill = { ...first, body: 'Three.\n', files: { 'x.md': 'X' } }
+      const v2 = await store.put(second)
+      const v3 = await store.put(third)
+      const list = await versions(first.name)
+      equal(
+        list.map(item => item.version),
+        [1, 2, 3],
+        'versions',
+      )
+      equal([v2.version, v3.version], [2, 3], 'put versions')
+      for (const item of list) if (!isTime(item.updatedAt)) fail(`updatedAt ${item.updatedAt}`)
+      sameFields(store, (await store.get(first.name, { version: 1 }))?.skill, first, 'version 1')
+      sameFields(store, (await store.get(first.name, { version: 2 }))?.skill, second, 'version 2')
+      sameFields(store, (await store.get(first.name))?.skill, third, 'current')
+      equal((await store.get(first.name))?.version, 3, 'current version')
+      equal(await store.get(first.name, { version: 9 }), undefined, 'unknown version')
+    },
+  ],
+  [
+    'gives no versions for an unknown skill',
+    async store => {
+      const versions = store.versions?.bind(store) ?? fail('no versions')
+      equal(await versions('delta'), [], 'versions')
+      equal(await versions('../alpha'), [], 'versions of a bad name')
+    },
+  ],
+]
+
 /** The cases for a store. The write and version cases are only for a store that has them. */
 export function skillStoreContract(options: StoreContractOptions): StoreContractCase[] {
   const cases: StoreContractCase[] = []
@@ -136,116 +246,6 @@ export function skillStoreContract(options: StoreContractOptions): StoreContract
     }
   })
 
-  const writeCases: [string, (store: SkillStore) => Promise<void>][] = [
-    [
-      'puts a new skill and gets it',
-      async store => {
-        const skill: Skill = {
-          name: 'delta',
-          description: 'New.',
-          body: 'D\n',
-          files: { 'a.md': 'A' },
-        }
-        const stored = await store.put(skill)
-        sameFields(store, stored.skill, skill, 'put result')
-        sameFields(store, (await store.get('delta'))?.skill, skill, 'get after put')
-        equal(
-          (await store.list()).map(item => item.name),
-          ['alpha', 'beta', 'delta', 'gamma-2'],
-          'list after put',
-        )
-      },
-    ],
-    [
-      'replaces a skill, and drops the files that the new skill does not have',
-      async store => {
-        const first = CONTRACT_SKILLS[0] as Skill
-        const next: Skill = { ...first, body: 'Changed.\n', files: { 'notes.md': 'New notes.\n' } }
-        const stored = await store.put(next)
-        sameFields(store, (await store.get(first.name))?.skill, next, 'get after replace')
-        const before = (await store.list()).find(item => item.name === first.name)
-        equal(before?.version, stored.version, 'list version after replace')
-      },
-    ],
-    [
-      'keeps the version when the content does not change',
-      async store => {
-        const before = await store.get('beta')
-        const again = await store.put(canonicalSkill(CONTRACT_SKILLS[1] as Skill))
-        equal(again.version, before?.version, 'version after the same put')
-        if (store.versions) equal((await store.versions('beta')).length, 1, 'versions')
-      },
-    ],
-    [
-      'refuses a skill that is not valid',
-      async store => {
-        const bad = { name: 'Bad Name', description: '', body: 1 } as unknown as Skill
-        await rejects(() => store.put(bad), 'InvalidSkillError', 'put')
-        const escape: Skill = { name: 'evil', description: 'E.', body: '', files: { '../x': 'x' } }
-        await rejects(() => store.put(escape), 'InvalidSkillError', 'put with a bad path')
-        equal(await store.get('evil'), undefined, 'get after a bad put')
-      },
-    ],
-    [
-      'deletes a skill',
-      async store => {
-        equal(await store.delete('beta'), true, 'delete')
-        equal(await store.get('beta'), undefined, 'get after delete')
-        equal(
-          (await store.list()).map(item => item.name),
-          ['alpha', 'gamma-2'],
-          'list after delete',
-        )
-        equal(await store.delete('beta'), false, 'second delete')
-        equal(await store.delete('../alpha'), false, 'delete of a bad name')
-      },
-    ],
-    [
-      'puts a skill again after a delete',
-      async store => {
-        await store.delete('gamma-2')
-        const skill: Skill = { name: 'gamma-2', description: 'Back.', body: 'Back.\n' }
-        await store.put(skill)
-        sameFields(store, (await store.get('gamma-2'))?.skill, skill, 'get after put again')
-      },
-    ],
-  ]
-
-  const versionCases: [string, (store: SkillStore) => Promise<void>][] = [
-    [
-      'keeps each version, oldest first, and gets one version',
-      async store => {
-        const versions = store.versions?.bind(store) ?? fail('no versions')
-        const first = CONTRACT_SKILLS[2] as Skill
-        const second: Skill = { ...first, body: 'Two.\n' }
-        const third: Skill = { ...first, body: 'Three.\n', files: { 'x.md': 'X' } }
-        const v2 = await store.put(second)
-        const v3 = await store.put(third)
-        const list = await versions(first.name)
-        equal(
-          list.map(item => item.version),
-          [1, 2, 3],
-          'versions',
-        )
-        equal([v2.version, v3.version], [2, 3], 'put versions')
-        for (const item of list) if (!isTime(item.updatedAt)) fail(`updatedAt ${item.updatedAt}`)
-        sameFields(store, (await store.get(first.name, { version: 1 }))?.skill, first, 'version 1')
-        sameFields(store, (await store.get(first.name, { version: 2 }))?.skill, second, 'version 2')
-        sameFields(store, (await store.get(first.name))?.skill, third, 'current')
-        equal((await store.get(first.name))?.version, 3, 'current version')
-        equal(await store.get(first.name, { version: 9 }), undefined, 'unknown version')
-      },
-    ],
-    [
-      'gives no versions for an unknown skill',
-      async store => {
-        const versions = store.versions?.bind(store) ?? fail('no versions')
-        equal(await versions('delta'), [], 'versions')
-        equal(await versions('../alpha'), [], 'versions of a bad name')
-      },
-    ],
-  ]
-
   add(
     'states the capabilities of the options',
     async store => {
@@ -254,10 +254,10 @@ export function skillStoreContract(options: StoreContractOptions): StoreContract
     },
     [],
   )
-  if (options.writable) for (const [name, body] of writeCases) add(name, body)
+  if (options.writable) for (const [name, body] of WRITE_CASES) add(name, body)
   // The version cases make versions with `put`, so they need a writable store.
   if (options.writable && options.versions) {
-    for (const [name, body] of versionCases) add(name, body)
+    for (const [name, body] of VERSION_CASES) add(name, body)
   }
   if (!options.writable) {
     add('a read-only store refuses put and delete', async store => {
