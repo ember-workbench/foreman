@@ -110,28 +110,28 @@ const EMBER_MODULE = /^@(?:ember|glimmer)\//
 const CODE = /\.(?:[cm]?[jt]sx?|g[jt]s)$/
 const TEST = /(?:\.test|\.spec|-test)\.[^/]+$/
 
+/** The pattern of the glob text at `i`, how many characters it has, and the new brace depth. */
+function globToken(glob, i, braces) {
+  const c = glob[i]
+  if (glob.startsWith('**/', i)) return { out: '(?:.*/)?', length: 3, braces }
+  if (glob.startsWith('**', i)) return { out: '.*', length: 2, braces }
+  if (c === '*') return { out: '[^/]*', length: 1, braces }
+  if (c === '?') return { out: '[^/]', length: 1, braces }
+  if (c === '{') return { out: '(?:', length: 1, braces: braces + 1 }
+  if (c === '}' && braces > 0) return { out: ')', length: 1, braces: braces - 1 }
+  if (c === ',' && braces > 0) return { out: '|', length: 1, braces }
+  return { out: c.replace(/[.+^$()|[\]{}\\]/g, '\\$&'), length: 1, braces }
+}
+
 /** A glob as a regular expression: `**` is any number of folders, `*` is part of one name. */
 export function globPattern(glob) {
   let out = ''
   let braces = 0
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i]
-    if (glob.startsWith('**/', i)) {
-      out += '(?:.*/)?'
-      i += 2
-    } else if (glob.startsWith('**', i)) {
-      out += '.*'
-      i += 1
-    } else if (c === '*') out += '[^/]*'
-    else if (c === '?') out += '[^/]'
-    else if (c === '{') {
-      out += '(?:'
-      braces++
-    } else if (c === '}' && braces > 0) {
-      out += ')'
-      braces--
-    } else if (c === ',' && braces > 0) out += '|'
-    else out += c.replace(/[.+^$()|[\]{}\\]/g, '\\$&')
+  for (let i = 0; i < glob.length;) {
+    const token = globToken(glob, i, braces)
+    out += token.out
+    braces = token.braces
+    i += token.length
   }
   return new RegExp(`^${out}$`)
 }
@@ -196,79 +196,74 @@ function workspacePackages(root) {
   return out
 }
 
+/** The package names of a package.json that a copy installs, with their ranges for the app. */
+function installable(pkg, range) {
+  const dependencies = {}
+  for (const [name, declared] of Object.entries({ ...pkg.peerDependencies, ...pkg.dependencies })) {
+    if (!PROVIDED.has(name)) dependencies[name] = range(name, declared)
+  }
+  // The package itself, when a file of it imports one of its own entries.
+  dependencies[pkg.name] = `^${pkg.version}`
+  return dependencies
+}
+
 /**
- * Builds the registry. Give `configFile` (copy.config.json), or `config` and `root`. Writes into
- * `outDir` when it is given. Returns the manifest.
+ * A .d.ts file that declares an untyped package (`declare module 'js-quantities'`). An item
+ * that imports the package gets the file. A pattern (`declare module '*.css'`) is not copied.
  */
-export function buildRegistry({ configFile, config, root, outDir, version }) {
-  if (configFile) {
-    config = JSON.parse(readFileSync(configFile, 'utf8'))
-    root = resolve(dirname(configFile), config.root ?? '../..')
-    version ??= JSON.parse(readFileSync(join(dirname(configFile), 'package.json'), 'utf8')).version
+function ambientModules(found, srcDir) {
+  const ambient = new Map()
+  for (const file of found.filter(f => f.endsWith('.d.ts'))) {
+    const text = readFileSync(join(srcDir, file), 'utf8')
+    for (const [, name] of text.matchAll(/declare\s+module\s+['"]([^'"*]+)['"]/g)) {
+      if (!ambient.has(name)) ambient.set(name, file)
+    }
   }
-  for (const key of ['command', 'config', 'path', 'noun', 'sources']) {
-    if (config[key] === undefined) throw new Error(`${CONFIG_FILE} has no "${key}"`)
+  return ambient
+}
+
+/** The items of a source: its globs, then the items that its config names. */
+function sourceItems(source, all, srcName) {
+  const include = (source.include ?? []).map(globPattern)
+  const exclude = (source.exclude ?? []).map(globPattern)
+  const entries = all.filter(
+    file =>
+      !(CODE.test(file) && TEST.test(file)) &&
+      include.some(glob => glob.test(file)) &&
+      !exclude.some(glob => glob.test(file)),
+  )
+  const items = entries.map(file => [`${source.prefix ?? ''}${itemName(file)}`, file])
+  for (const [name, file] of Object.entries(source.items ?? {})) {
+    if (!all.includes(file))
+      throw new Error(`${source.package}/${srcName}/${file} does not exist (item "${name}")`)
+    items.push([name, file])
   }
-  const workspace = workspacePackages(root)
-  const ignore = new Set(config.ignore ?? [])
-  const single = config.sources.length === 1
+  return items
+}
 
-  /** A range for the app: a package of the repo gets ^ its version, not `workspace:`. */
-  const range = (name, declared) =>
-    workspace.has(name) && (declared === undefined || declared.startsWith('workspace:'))
-      ? `^${workspace.get(name)}`
-      : declared
+/** A source of the config, with its package, its files and its items. */
+function loadSource(source, { root, single, range }) {
+  const dir = join(root, source.package)
+  const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+  const srcName = source.src ?? 'src'
+  const srcDir = join(dir, srcName)
+  const as = source.as ?? (single ? '' : basename(source.package))
+  const dependencies = installable(pkg, range)
+  // A file with a test name can still be a module that a source file imports (a generated
+  // `push-subscription-test.ts`), so imports resolve against it. It is never an item from a
+  // glob, and it is copied only when an item imports it.
+  const found = filesOf(srcDir)
+  const all = found.filter(file => !file.endsWith('.d.ts'))
+  const ambient = ambientModules(found, srcDir)
+  const items = sourceItems(source, all, srcName)
+  const files = new Set([...all, ...ambient.values()])
+  return { ...source, pkg, srcName, srcDir, as, dependencies, files, ambient, items }
+}
 
-  const sources = config.sources.map(source => {
-    const dir = join(root, source.package)
-    const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
-    const srcName = source.src ?? 'src'
-    const srcDir = join(dir, srcName)
-    const as = source.as ?? (single ? '' : basename(source.package))
-    const dependencies = {}
-    for (const [name, declared] of Object.entries({
-      ...pkg.peerDependencies,
-      ...pkg.dependencies,
-    })) {
-      if (!PROVIDED.has(name)) dependencies[name] = range(name, declared)
-    }
-    // The package itself, when a file of it imports one of its own entries.
-    dependencies[pkg.name] = `^${pkg.version}`
-    // A file with a test name can still be a module that a source file imports (a generated
-    // `push-subscription-test.ts`), so imports resolve against it. It is never an item from a
-    // glob, and it is copied only when an item imports it.
-    const found = filesOf(srcDir)
-    const all = found.filter(file => !file.endsWith('.d.ts'))
-    // A .d.ts file that declares an untyped package (`declare module 'js-quantities'`). An item
-    // that imports the package gets the file. A pattern (`declare module '*.css'`) is not copied.
-    const ambient = new Map()
-    for (const file of found.filter(f => f.endsWith('.d.ts'))) {
-      const text = readFileSync(join(srcDir, file), 'utf8')
-      for (const [, name] of text.matchAll(/declare\s+module\s+['"]([^'"*]+)['"]/g)) {
-        if (!ambient.has(name)) ambient.set(name, file)
-      }
-    }
-    const include = (source.include ?? []).map(globPattern)
-    const exclude = (source.exclude ?? []).map(globPattern)
-    const entries = all.filter(
-      file =>
-        !(CODE.test(file) && TEST.test(file)) &&
-        include.some(glob => glob.test(file)) &&
-        !exclude.some(glob => glob.test(file)),
-    )
-    const items = entries.map(file => [`${source.prefix ?? ''}${itemName(file)}`, file])
-    for (const [name, file] of Object.entries(source.items ?? {})) {
-      if (!all.includes(file))
-        throw new Error(`${source.package}/${srcName}/${file} does not exist (item "${name}")`)
-      items.push([name, file])
-    }
-    const files = new Set([...all, ...ambient.values()])
-    return { ...source, pkg, srcName, srcDir, as, dependencies, files, ambient, items }
-  })
+const copyPath = (source, file) => (source.as ? posix.join(source.as, file) : file)
 
-  const copyPath = (source, file) => (source.as ? posix.join(source.as, file) : file)
-
-  // Each item, by name and by the copy path of its entry file.
+/** Each item by name and by the copy path of its entry file. */
+function indexItems(sources) {
   const byName = new Map()
   const byEntry = new Map()
   for (const source of sources) {
@@ -285,74 +280,139 @@ export function buildRegistry({ configFile, config, root, outDir, version }) {
   }
   if (byName.size === 0)
     throw new Error(`${CONFIG_FILE} gives no items: check "include" and "items"`)
+  return { byName, byEntry }
+}
 
-  const resolveImport = (source, from, spec) => {
-    const path = posix.normalize(posix.join(posix.dirname(from), spec))
-    if (path.startsWith('../')) {
+/** The file that a relative import names. */
+function resolveImport(source, from, spec) {
+  const path = posix.normalize(posix.join(posix.dirname(from), spec))
+  if (path.startsWith('../')) {
+    throw new Error(
+      `${source.package}: ${from} imports "${spec}", which is outside ${source.srcName}/`,
+    )
+  }
+  const found = candidates(path).find(file => source.files.has(file))
+  if (!found)
+    throw new Error(`${source.package}: ${from} imports "${spec}", and no file has that name`)
+  return found
+}
+
+/** Follows the imports of one item: its files, the items and the npm packages that it uses. */
+function followItem(item, { byEntry, ignore, used }) {
+  const { source } = item
+  const own = []
+  const others = new Set()
+  const packages = new Set()
+
+  const followRelative = (file, spec) => {
+    const target = resolveImport(source, file, spec)
+    const other = byEntry.get(copyPath(source, target))
+    if (other !== undefined && other !== item.name) others.add(other)
+    else if (other === undefined) visit(target)
+  }
+  const followPackage = (file, spec) => {
+    const name = packageName(spec)
+    const declaration = source.ambient.get(spec) ?? source.ambient.get(name)
+    if (declaration !== undefined) visit(declaration)
+    if (spec.startsWith('node:') || isBuiltin(spec) || PROVIDED.has(name) || ignore.has(name))
+      return
+    if (source.dependencies[name] !== undefined) {
+      packages.add(name)
+      used[name] = source.dependencies[name]
+    } else if (!EMBER_MODULE.test(name)) {
       throw new Error(
-        `${source.package}: ${from} imports "${spec}", which is outside ${source.srcName}/`,
+        `${source.package}: ${file} imports "${spec}", which is not a dependency or a peer dependency of ${source.pkg.name}. Add it there, or to "ignore" in ${CONFIG_FILE}.`,
       )
     }
-    const found = candidates(path).find(file => source.files.has(file))
-    if (!found)
-      throw new Error(`${source.package}: ${from} imports "${spec}", and no file has that name`)
-    return found
   }
-
-  const used = {}
-  const items = {}
-  for (const item of [...byName.values()].sort((a, b) => a.name.localeCompare(b.name))) {
-    const { source } = item
-    const own = []
-    const others = new Set()
-    const packages = new Set()
-    const visit = file => {
-      if (own.includes(copyPath(source, file))) return
-      own.push(copyPath(source, file))
-      if (!CODE.test(file)) return
-      for (const spec of imports(readFileSync(join(source.srcDir, file), 'utf8'))) {
-        if (spec.startsWith('.')) {
-          const target = resolveImport(source, file, spec)
-          const other = byEntry.get(copyPath(source, target))
-          if (other !== undefined && other !== item.name) others.add(other)
-          else if (other === undefined) visit(target)
-          continue
-        }
-        if (spec.startsWith('#')) {
-          throw new Error(
-            `${source.package}: ${file} imports "${spec}". A copy cannot use the "imports" field of package.json`,
-          )
-        }
-        const name = packageName(spec)
-        const declaration = source.ambient.get(spec) ?? source.ambient.get(name)
-        if (declaration !== undefined) visit(declaration)
-        if (spec.startsWith('node:') || isBuiltin(spec) || PROVIDED.has(name) || ignore.has(name))
-          continue
-        if (source.dependencies[name] !== undefined) {
-          packages.add(name)
-          used[name] = source.dependencies[name]
-        } else if (!EMBER_MODULE.test(name)) {
-          throw new Error(
-            `${source.package}: ${file} imports "${spec}", which is not a dependency or a peer dependency of ${source.pkg.name}. Add it there, or to "ignore" in ${CONFIG_FILE}.`,
-          )
-        }
-      }
+  const followImport = (file, spec) => {
+    if (spec.startsWith('.')) return followRelative(file, spec)
+    if (spec.startsWith('#')) {
+      throw new Error(
+        `${source.package}: ${file} imports "${spec}". A copy cannot use the "imports" field of package.json`,
+      )
     }
-    visit(item.file)
-    items[item.name] = {
-      package: source.pkg.name,
-      files: own,
-      registryDependencies: [...others].sort(),
-      dependencies: [...packages].sort(),
+    followPackage(file, spec)
+  }
+  const visit = file => {
+    if (own.includes(copyPath(source, file))) return
+    own.push(copyPath(source, file))
+    if (!CODE.test(file)) return
+    for (const spec of imports(readFileSync(join(source.srcDir, file), 'utf8'))) {
+      followImport(file, spec)
     }
   }
+  visit(item.file)
+  return {
+    package: source.pkg.name,
+    files: own,
+    registryDependencies: [...others].sort(),
+    dependencies: [...packages].sort(),
+  }
+}
 
-  for (const note of config.notes ?? []) {
+/** Throws when a note names an item that the registry does not have. */
+function checkNotes(notes, items) {
+  for (const note of notes) {
     for (const name of note.items ?? []) {
       if (!Object.hasOwn(items, name))
         throw new Error(`A note names the item "${name}", which the registry does not have`)
     }
   }
+}
+
+/** Writes the files that an item uses, and the manifest, into `outDir`. */
+function writeRegistry(outDir, { sources, items, manifest }) {
+  rmSync(outDir, { recursive: true, force: true })
+  for (const source of sources) {
+    for (const file of source.files) {
+      const copy = copyPath(source, file)
+      if (!Object.values(items).some(item => item.files.includes(copy))) continue
+      mkdirSync(dirname(join(outDir, 'files', copy)), { recursive: true })
+      cpSync(join(source.srcDir, file), join(outDir, 'files', copy))
+    }
+  }
+  writeFileSync(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+}
+
+/** The config, the repo root and the version of a build, with the config file read and checked. */
+function readBuildArgs({ configFile, config, root, outDir, version }) {
+  if (configFile) {
+    config = JSON.parse(readFileSync(configFile, 'utf8'))
+    root = resolve(dirname(configFile), config.root ?? '../..')
+    version ??= JSON.parse(readFileSync(join(dirname(configFile), 'package.json'), 'utf8')).version
+  }
+  for (const key of ['command', 'config', 'path', 'noun', 'sources']) {
+    if (config[key] === undefined) throw new Error(`${CONFIG_FILE} has no "${key}"`)
+  }
+  return { config, root, outDir, version }
+}
+
+/**
+ * Builds the registry. Give `configFile` (copy.config.json), or `config` and `root`. Writes into
+ * `outDir` when it is given. Returns the manifest.
+ */
+export function buildRegistry(args) {
+  const { config, root, outDir, version } = readBuildArgs(args)
+  const workspace = workspacePackages(root)
+  const ignore = new Set(config.ignore ?? [])
+  const single = config.sources.length === 1
+
+  /** A range for the app: a package of the repo gets ^ its version, not `workspace:`. */
+  const range = (name, declared) =>
+    workspace.has(name) && (declared === undefined || declared.startsWith('workspace:'))
+      ? `^${workspace.get(name)}`
+      : declared
+
+  const sources = config.sources.map(source => loadSource(source, { root, single, range }))
+  const { byName, byEntry } = indexItems(sources)
+
+  const used = {}
+  const items = {}
+  for (const item of [...byName.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+    items[item.name] = followItem(item, { byEntry, ignore, used })
+  }
+  checkNotes(config.notes ?? [], items)
 
   const manifest = {
     version,
@@ -365,19 +425,7 @@ export function buildRegistry({ configFile, config, root, outDir, version }) {
     dependencies: Object.fromEntries(Object.entries(used).sort(([a], [b]) => a.localeCompare(b))),
     items,
   }
-
-  if (outDir) {
-    rmSync(outDir, { recursive: true, force: true })
-    for (const source of sources) {
-      for (const file of source.files) {
-        const copy = copyPath(source, file)
-        if (!Object.values(items).some(item => item.files.includes(copy))) continue
-        mkdirSync(dirname(join(outDir, 'files', copy)), { recursive: true })
-        cpSync(join(source.srcDir, file), join(outDir, 'files', copy))
-      }
-    }
-    writeFileSync(join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
-  }
+  if (outDir) writeRegistry(outDir, { sources, items, manifest })
   return manifest
 }
 

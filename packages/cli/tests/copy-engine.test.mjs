@@ -340,6 +340,17 @@ test('--dry-run, --diff and --view write nothing', async () => {
   assert.equal(unknown.code, 1)
 })
 
+test('--diff without a path shows the first five changed files and counts the others', async () => {
+  const tree = { ...REPO }
+  for (let n = 1; n <= 7; n++) tree[`packages/ember/src/components/item${n}.gts`] = `export const n = ${n}\n`
+  const { outDir } = registry(tree)
+  const cwd = app()
+  const diff = await cli(outDir, cwd, ['add', '--all', '--diff'])
+  assert.equal(diff.code, 0)
+  assert.equal(diff.output.match(/^--- /gm).length, 5)
+  assert.match(diff.output, /… and \d+ more changed files\. Name one: --diff <file>\./)
+})
+
 test('--path sets the folder, and the record keeps it', async () => {
   const { outDir } = registry()
   const cwd = app()
