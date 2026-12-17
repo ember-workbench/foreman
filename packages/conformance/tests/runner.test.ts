@@ -120,6 +120,41 @@ describe('the runner', () => {
     })
   })
 
+  it('reports a header that is wrong or missing, and an answer that differs at the root', async () => {
+    const wrong = fakeServer([
+      {
+        status: 201,
+        body: { data: { type: 'session', id: 's1' } },
+        headers: { 'content-type': 'text/plain' },
+      },
+    ])
+    expect(await runCase(created, { baseUrl: 'http://x', fetch: wrong.fetch })).toMatchObject({
+      ok: false,
+      step: 0,
+      path: 'headers.content-type',
+      message: 'expected a value that starts with "application/vnd.api+json", got "text/plain"',
+    })
+    const missing: FetchLike = async () =>
+      new Response(new Blob([JSON.stringify({ data: { type: 'session', id: 's1' } })]), {
+        status: 201,
+      })
+    expect(await runCase(created, { baseUrl: 'http://x', fetch: missing })).toMatchObject({
+      ok: false,
+      path: 'headers.content-type',
+      message: 'is missing',
+    })
+    const root: ConformanceCase = {
+      ...created,
+      steps: [{ request: created.steps[0]!.request, expect: { status: 201, body: ['x'] } }],
+    }
+    const listed = fakeServer([{ status: 201, body: { data: 1 } }])
+    expect(await runCase(root, { baseUrl: 'http://x', fetch: listed.fetch })).toMatchObject({
+      ok: false,
+      path: 'body',
+      message: 'expected a list, got {"data":1}',
+    })
+  })
+
   const polled: ConformanceCase = {
     id: 'turn-poll',
     title: 'The runner asks again until the turn is done',

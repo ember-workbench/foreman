@@ -22,63 +22,76 @@ const ID = /^[a-z0-9]+(-[a-z0-9]+)*$/
 const isOneOf = (list: readonly string[], value: unknown) =>
   typeof value === 'string' && list.includes(value)
 
-function checkStrings(value: unknown, path: string, problems: string[]) {
-  if (value === undefined) return
-  if (!isObject(value)) {
-    problems.push(`${path} must be an object`)
-    return
-  }
-  for (const [key, item] of Object.entries(value))
-    if (typeof item !== 'string') problems.push(`${path}.${key} must be a string`)
+function checkStrings(value: unknown, path: string): string[] {
+  if (value === undefined) return []
+  if (!isObject(value)) return [`${path} must be an object`]
+  return Object.entries(value)
+    .filter(([, item]) => typeof item !== 'string')
+    .map(([key]) => `${path}.${key} must be a string`)
 }
 
-function checkStep(step: unknown, path: string, problems: string[]) {
-  if (!isObject(step)) {
-    problems.push(`${path} must be an object`)
-    return
-  }
-  const { request, expect } = step
-  if (!isObject(request)) problems.push(`${path}.request must be an object`)
-  else {
-    if (!isOneOf(METHODS, request['method']))
-      problems.push(`${path}.request.method must be one of ${METHODS.join(', ')}`)
-    if (typeof request['path'] !== 'string' || !request['path'].startsWith('/'))
-      problems.push(`${path}.request.path must start with /`)
-    if (request['auth'] !== undefined && !isOneOf(AUTHS, request['auth']))
-      problems.push(`${path}.request.auth must be one of ${AUTHS.join(', ')}`)
-    checkStrings(request['headers'], `${path}.request.headers`, problems)
-  }
-  if (step['poll'] !== undefined && typeof step['poll'] !== 'boolean')
-    problems.push(`${path}.poll must be a boolean`)
-  if (!isObject(expect)) problems.push(`${path}.expect must be an object`)
-  else {
-    const status = expect['status']
-    if (typeof status !== 'number' || !Number.isInteger(status) || status < 100 || status > 599)
-      problems.push(`${path}.expect.status must be an HTTP status`)
-    checkStrings(expect['headers'], `${path}.expect.headers`, problems)
-  }
+const isHttpStatus = (status: unknown) =>
+  typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599
+
+/** Each field of the request that is wrong: the check and the text of the problem. */
+const REQUEST_CHECKS: [(request: Record<string, unknown>) => boolean, string][] = [
+  [request => isOneOf(METHODS, request['method']), `.method must be one of ${METHODS.join(', ')}`],
+  [
+    request => typeof request['path'] === 'string' && request['path'].startsWith('/'),
+    '.path must start with /',
+  ],
+  [
+    request => request['auth'] === undefined || isOneOf(AUTHS, request['auth']),
+    `.auth must be one of ${AUTHS.join(', ')}`,
+  ],
+]
+
+function checkRequest(request: unknown, path: string): string[] {
+  if (!isObject(request)) return [`${path}.request must be an object`]
+  const wrong = REQUEST_CHECKS.filter(([accepts]) => !accepts(request)).map(
+    ([, text]) => `${path}.request${text}`,
+  )
+  return [...wrong, ...checkStrings(request['headers'], `${path}.request.headers`)]
+}
+
+function checkExpect(expect: unknown, path: string): string[] {
+  if (!isObject(expect)) return [`${path}.expect must be an object`]
+  const status = isHttpStatus(expect['status'])
+    ? []
+    : [`${path}.expect.status must be an HTTP status`]
+  return [...status, ...checkStrings(expect['headers'], `${path}.expect.headers`)]
+}
+
+function checkStep(step: unknown, path: string): string[] {
+  if (!isObject(step)) return [`${path} must be an object`]
+  const poll =
+    step['poll'] === undefined || typeof step['poll'] === 'boolean'
+      ? []
+      : [`${path}.poll must be a boolean`]
+  return [...checkRequest(step['request'], path), ...poll, ...checkExpect(step['expect'], path)]
+}
+
+function checkCovers(covers: unknown): string[] {
+  if (!Array.isArray(covers) || covers.length === 0)
+    return ['covers must be a list of protocol parts']
+  return covers.flatMap((part, index) =>
+    isOneOf(PARTS, part) ? [] : [`covers[${index}] must be one of ${PARTS.join(', ')}`],
+  )
+}
+
+function checkSteps(steps: unknown): string[] {
+  if (!Array.isArray(steps) || steps.length === 0)
+    return ['steps must be a list of one or more steps']
+  return steps.flatMap((step, index) => checkStep(step, `steps[${index}]`))
 }
 
 /** The problems of a case, as text. An empty list for a good case. */
 export function checkCase(value: unknown): string[] {
   if (!isObject(value)) return ['the case must be an object']
-  const problems: string[] = []
-  if (typeof value['id'] !== 'string' || !ID.test(value['id']))
-    problems.push('id must be a lower-case name')
-  if (typeof value['title'] !== 'string') problems.push('title must be a string')
-  const covers = value['covers']
-  if (!Array.isArray(covers) || covers.length === 0)
-    problems.push('covers must be a list of protocol parts')
-  else
-    covers.forEach((part, index) => {
-      if (!isOneOf(PARTS, part))
-        problems.push(`covers[${index}] must be one of ${PARTS.join(', ')}`)
-    })
-  const steps = value['steps']
-  if (!Array.isArray(steps) || steps.length === 0)
-    problems.push('steps must be a list of one or more steps')
-  else steps.forEach((step, index) => checkStep(step, `steps[${index}]`, problems))
-  return problems
+  const id =
+    typeof value['id'] === 'string' && ID.test(value['id']) ? [] : ['id must be a lower-case name']
+  const title = typeof value['title'] === 'string' ? [] : ['title must be a string']
+  return [...id, ...title, ...checkCovers(value['covers']), ...checkSteps(value['steps'])]
 }
 
 /** Each case of `dir` (the cases of the suite by default), sorted by id. */
