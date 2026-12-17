@@ -60,14 +60,13 @@ function jsonApi(c: Context, body: unknown, status: 200 | 201 = 200, headers = {
 }
 
 /** A JSON:API error answer with one error of `code`. */
-// skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
 export function problem(
   c: Context,
   code: ErrorCode,
   detail?: string,
-  source?: ErrorObject['source'],
-  headers: Record<string, string> = {},
+  extra: { source?: ErrorObject['source']; headers?: Record<string, string> } = {},
 ): Response {
+  const { source, headers = {} } = extra
   return c.body(JSON.stringify(errorDocument(code, detail, source)), ERROR_CODES[code], {
     'content-type': MEDIA_TYPE,
     ...headers,
@@ -425,7 +424,7 @@ function checkVersion(c: Context<Env>): Response | null {
   const versions = parseVersionHeader(c.req.header(VERSION_HEADER))
   if (versions === null)
     return problem(c, 'bad-request', `${VERSION_HEADER} must be a list of versions.`, {
-      header: VERSION_HEADER,
+      source: { header: VERSION_HEADER },
     })
   const version = negotiateVersion(versions)
   if (version === null)
@@ -433,7 +432,7 @@ function checkVersion(c: Context<Env>): Response | null {
       c,
       'unsupported-version',
       `This server supports the versions ${SUPPORTED_VERSIONS.join(', ')}.`,
-      { header: VERSION_HEADER },
+      { source: { header: VERSION_HEADER } },
     )
   c.header(VERSION_HEADER, String(version))
   return null
@@ -451,8 +450,7 @@ async function checkPrincipal(
       c,
       'unauthenticated',
       token === null ? 'The request has no bearer token.' : 'The server refuses the token.',
-      undefined,
-      { 'www-authenticate': 'Bearer' },
+      { headers: { 'www-authenticate': 'Bearer' } },
     )
   c.set('principal', principal)
   return null
@@ -466,8 +464,8 @@ async function checkLimit(c: Context<Env>, limiter: RateLimiter): Promise<Respon
   const scope = write && type !== undefined && isRegistryKind(type) ? 'registry-write' : 'request'
   const decision = await limiter.check(c.get('principal'), scope)
   if (decision.ok) return null
-  return problem(c, 'rate-limited', 'Too many requests.', undefined, {
-    'retry-after': String(decision.retryAfter),
+  return problem(c, 'rate-limited', 'Too many requests.', {
+    headers: { 'retry-after': String(decision.retryAfter) },
   })
 }
 
@@ -478,7 +476,7 @@ function checkMediaType(c: Context<Env>): Response | null {
   const contentType = c.req.header('content-type') ?? ''
   if (contentType.trim() === MEDIA_TYPE) return null
   return problem(c, 'unsupported-media-type', `The body must be ${MEDIA_TYPE}.`, {
-    header: 'Content-Type',
+    source: { header: 'Content-Type' },
   })
 }
 
@@ -545,7 +543,7 @@ export function foremanRoutes(options: HttpOptions): Hono<Env> {
           c,
           'bad-request',
           `page[size] must be a whole number from 1 to ${MAX_PAGE_SIZE}.`,
-          { parameter: 'page[size]' },
+          { source: { parameter: 'page[size]' } },
         )
       // shortcut: the page is cut from the full list of the store; a store query can do it in SQL.
       const all: StoredRecord[] = await resources.list(type, filterOf(c.req.url))
@@ -629,7 +627,7 @@ export function foremanRoutes(options: HttpOptions): Hono<Env> {
         c,
         error.code,
         error.message,
-        error.pointer === undefined ? undefined : { pointer: error.pointer },
+        error.pointer === undefined ? {} : { source: { pointer: error.pointer } },
       )
     options.onError?.(error)
     return c.body(JSON.stringify({ errors: [{ status: '500', title: 'Internal error' }] }), 500, {
@@ -663,7 +661,9 @@ function actionRoutes(app: Hono<Env>, options: HttpOptions): void {
 
   const limit = options.maxAttachmentBytes
   const tooLarge = (c: Context) =>
-    problem(c, 'invalid', `The file is larger than ${limit} bytes.`, { pointer: '/data' })
+    problem(c, 'invalid', `The file is larger than ${limit} bytes.`, {
+      source: { pointer: '/data' },
+    })
   // The body limit stops the read of a large body, also of a body with no Content-Length.
   const limited = bodyLimit({ maxSize: limit, onError: tooLarge })
 
