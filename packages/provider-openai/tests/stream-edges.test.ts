@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest'
+import type { ProviderChunk, ProviderRequest } from '@foreman-ts/protocol'
+import { RecordedFetch } from '@foreman-ts/test-support'
+import { OpenAIProvider } from '../src/index.ts'
+
+const request: ProviderRequest = {
+  model: 'm',
+  messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }],
+}
+
+async function run(events: unknown[], tail = 'data: [DONE]\n\n'): Promise<ProviderChunk[]> {
+  const body = events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + tail
+  const recorded = new RecordedFetch([{ body }])
+  const openai = new OpenAIProvider({
+    fetch: recorded.fetch,
+    newToolCallId: () => 'call_new',
+  })
+  const chunks: ProviderChunk[] = []
+  for await (const chunk of openai.stream(request)) chunks.push(chunk)
+  return chunks
+}
+
+const choice = (delta: object, finish: string | null = null) => ({
+  choices: [{ delta, finish_reason: finish }],
+})
+
+describe('the edges of the stream parser', () => {
+  it('reads the usage of a Groq event', async () => {
+    const chunks = await run([
+      choice({ content: 'a' }, 'stop'),
+      { x_groq: { usage: { prompt_tokens: 5, completion_tokens: 2 } } },
+    ])
+    expect(chunks).toEqual([
+      { type: 'text-delta', text: 'a' },
+      { type: 'usage', inputTokens: 5, outputTokens: 2, cacheReadTokens: 0 },
+      { type: 'finish', reason: 'stop' },
+    ])
+  })
+
+  it('gives the whole error object when it has no message', async () => {
+    expect(await run([{ error: { code: 7 } }])).toEqual([
+      { type: 'error', message: '{"code":7}', retryAfterMs: 0 },
+      { type: 'finish', reason: 'error' },
+    ])
+  })
+
+  it('skips an event that is not an object, has no choice or has a bad choice', async () => {
+    const chunks = await run([[1], { choices: [] }, { choices: ['x'] }, choice({ content: 'b' })])
+    expect(chunks).toEqual([
+      { type: 'text-delta', text: 'b' },
+      { type: 'finish', reason: 'stop' },
+    ])
+  })
+
+  it('uses the position of a call that has no index, and skips a bad item', async () => {
+    const chunks = await run([
+      choice({ tool_calls: [{ id: 'c1', function: { name: 'a', arguments: '{"k":' } }, 'x'] }),
+      choice({ tool_calls: [{ function: { arguments: '1}' } }] }),
+      choice({}, 'tool_calls'),
+    ])
+    expect(chunks).toEqual([
+      { type: 'tool-call', id: 'c1', name: 'a', arguments: { k: 1 } },
+      { type: 'finish', reason: 'tool-use' },
+    ])
+  })
+
+  it('joins the pieces of a name, and does not repeat a name that is the same as the whole name', async () => {
+    const piece = (name: string) =>
+      choice({ tool_calls: [{ index: 0, id: 'c', function: { name } }] })
+    const chunks = await run([piece('get_'), piece('time'), piece('get_time'), choice({}, 'stop')])
+    expect(chunks).toEqual([
+      { type: 'tool-call', id: 'c', name: 'get_time', arguments: {} },
+      { type: 'finish', reason: 'tool-use' },
+    ])
+  })
+
+  it('takes arguments that are an object, and makes an id for a call that has none', async () => {
+    const chunks = await run([
+      choice({ tool_calls: [{ index: 0, function: { name: 'a', arguments: { q: 1 } } }] }),
+      choice({}, 'stop'),
+    ])
+    expect(chunks).toEqual([
+      { type: 'tool-call', id: 'call_new', name: 'a', arguments: { q: 1 } },
+      { type: 'finish', reason: 'tool-use' },
+    ])
+  })
+
+  it('maps the finish reasons, and a tool_calls finish with no call is a stop', async () => {
+    expect((await run([choice({ content: 'a' }, 'length')])).at(-1)).toEqual({
+      type: 'finish',
+      reason: 'max-tokens',
+    })
+    expect((await run([choice({ content: 'a' }, 'tool_calls')])).at(-1)).toEqual({
+      type: 'finish',
+      reason: 'stop',
+    })
+    expect((await run([choice({ content: 'a' }, 'other')])).at(-1)).toEqual({
+      type: 'finish',
+      reason: 'stop',
+    })
+  })
+
+  it('ends with no [DONE] when the stream has a finish reason', async () => {
+    expect(await run([choice({ content: 'a' }, 'stop')], '')).toEqual([
+      { type: 'text-delta', text: 'a' },
+      { type: 'finish', reason: 'stop' },
+    ])
+  })
+})
