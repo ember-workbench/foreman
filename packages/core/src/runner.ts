@@ -7,7 +7,9 @@ import type {
   FinishReason,
   JsonObject,
   JsonValue,
+  ProviderChunk,
   ProviderMessage,
+  ProviderRequest,
   ToolCallEventName,
   TurnEventName,
   TurnState,
@@ -247,6 +249,59 @@ interface StepOutput {
   error: string | null
 }
 
+/** What one attempt of a request has seen. */
+interface AttemptState {
+  /** The id of the message that the attempt streams. */
+  messageId: string
+  /** True after the first output. A retry is then not safe. */
+  output: boolean
+  retryAfter: number | undefined
+  used: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number }
+}
+
+/** Adds the usage of a chunk to the totals of an attempt. */
+function addUsed(used: AttemptState['used'], usage: TokenUsage, cost: number): void {
+  used.input += usage.inputTokens
+  used.output += usage.outputTokens
+  used.cacheRead += usage.cacheReadTokens ?? 0
+  used.cacheWrite += usage.cacheWriteTokens ?? 0
+  used.cost += cost
+}
+
+/** Adds a piece of text or a signature to the open thinking block, or opens a new block. */
+function addThinking(step: StepOutput, part: { text: string } | { signature: string }): void {
+  const open = step.thinking.at(-1)
+  if (open && open.signature === null) {
+    if ('text' in part) open.text += part.text
+    else open.signature = part.signature
+  } else {
+    step.thinking.push(
+      'text' in part ? { text: part.text, signature: null } : { text: '', ...part },
+    )
+  }
+}
+
+/** Applies a chunk that gives no event of its own to the step. */
+function recordChunk(chunk: ProviderChunk, step: StepOutput, state: AttemptState): void {
+  switch (chunk.type) {
+    case 'thinking-delta':
+      state.output = true
+      addThinking(step, { text: chunk.text })
+      break
+    case 'thinking-signature':
+      state.output = true
+      addThinking(step, { signature: chunk.signature })
+      break
+    case 'finish':
+      step.finish = chunk.reason
+      break
+    case 'error':
+      step.error = chunk.message
+      state.retryAfter = chunk.retryAfterMs
+      break
+  }
+}
+
 export class TurnRunner {
   readonly turn: TurnMachine
   /** The tool-call machine of each call, by the id of the call. */
@@ -357,33 +412,54 @@ export class TurnRunner {
     return this.#result
   }
 
-  async *#loop(): AsyncGenerator<AgentEvent> {
+  /** The history of the request: the messages that the summary does not cover. */
+  async *#startHistory(): AsyncGenerator<AgentEvent, ProviderMessage[]> {
     const { config, input } = this
-    let history = input.history.slice(input.summary?.covers ?? 0)
-    if (config.summary) {
-      const compacted = await compactHistory(
-        input.history,
-        input.summary ?? null,
-        config.summary,
-        this.#signal,
-      )
-      history = compacted.recent
-      if (compacted.changed && compacted.summary) {
-        this.#result.summary = compacted.summary
-        yield { type: 'summary', summary: compacted.summary }
-      }
+    if (!config.summary) return input.history.slice(input.summary?.covers ?? 0)
+    const compacted = await compactHistory(
+      input.history,
+      input.summary ?? null,
+      config.summary,
+      this.#signal,
+    )
+    if (compacted.changed && compacted.summary) {
+      this.#result.summary = compacted.summary
+      yield { type: 'summary', summary: compacted.summary }
     }
-    const messages = [...history]
+    return compacted.recent
+  }
+
+  /** Counts a new step. Gives the budget limit that is reached, or undefined. */
+  #beginStep(): string | undefined {
+    const budgets = this.config.budgets ?? []
+    const limit = budgets.map(budget => budget.check()).find(Boolean)
+    if (limit) return limit
+    for (const budget of budgets) budget.addStep()
+    this.#result.steps += 1
+    return undefined
+  }
+
+  /** The assistant message of a step, or null when the step gave no content. */
+  #stepMessage(step: StepOutput): ProviderMessage | null {
+    // The thinking goes first and unchanged: the API checks its signature in the next request.
+    const content: ContentPart[] = step.thinking.flatMap(({ text, signature }) =>
+      signature === null ? [] : [{ type: 'thinking' as const, text, signature }],
+    )
+    if (step.text) content.push({ type: 'text', text: step.text })
+    for (const call of step.calls) content.push({ type: 'tool-call', ...call })
+    return content.length > 0 ? { role: 'assistant', content } : null
+  }
+
+  async *#loop(): AsyncGenerator<AgentEvent> {
+    const messages = [...(yield* this.#startHistory())]
 
     for (;;) {
-      const limit = (config.budgets ?? []).map(budget => budget.check()).find(Boolean)
+      const limit = this.#beginStep()
       if (limit) {
         this.#result.error = `The budget is exceeded: ${limit}.`
         yield this.#turnEvent('fail', this.#result.error)
         return
       }
-      for (const budget of config.budgets ?? []) budget.addStep()
-      this.#result.steps += 1
 
       const step: StepOutput = { thinking: [], text: '', calls: [], finish: null, error: null }
       yield* this.#step(messages, step)
@@ -398,16 +474,10 @@ export class TurnRunner {
       }
       if (this.turn.can.stream) yield this.#turnEvent('stream')
 
-      // The thinking goes first and unchanged: the API checks its signature in the next request.
-      const content: ContentPart[] = step.thinking.flatMap(({ text, signature }) =>
-        signature === null ? [] : [{ type: 'thinking' as const, text, signature }],
-      )
-      if (step.text) content.push({ type: 'text', text: step.text })
-      for (const call of step.calls) content.push({ type: 'tool-call', ...call })
-      if (content.length > 0) {
-        const message: ProviderMessage = { role: 'assistant', content }
-        messages.push(message)
-        yield this.#addMessage(message)
+      const assistant = this.#stepMessage(step)
+      if (assistant) {
+        messages.push(assistant)
+        yield this.#addMessage(assistant)
       }
 
       if (step.calls.length === 0) {
@@ -421,11 +491,10 @@ export class TurnRunner {
     }
   }
 
-  /** One request to the model, with retries on a rate limit before the first output. */
-  async *#step(messages: ProviderMessage[], step: StepOutput): AsyncGenerator<AgentEvent> {
+  /** The request to the model for the messages of the turn. */
+  #stepRequest(messages: ProviderMessage[]): ProviderRequest {
     const { config } = this
-    const retry = config.retry ?? DEFAULT_RETRY
-    const request = buildRequest({
+    return buildRequest({
       model: config.model,
       ...(config.instructions === undefined ? {} : { instructions: config.instructions }),
       ...(config.rules ? { rules: config.rules } : {}),
@@ -436,91 +505,92 @@ export class TurnRunner {
       ...(config.maxTokens === undefined ? {} : { maxTokens: config.maxTokens }),
       ...(config.temperature === undefined ? {} : { temperature: config.temperature }),
     })
+  }
+
+  /** One request to the model, with retries on a rate limit before the first output. */
+  async *#step(messages: ProviderMessage[], step: StepOutput): AsyncGenerator<AgentEvent> {
+    const retry = this.config.retry ?? DEFAULT_RETRY
+    const request = this.#stepRequest(messages)
     const messageId = `${this.input.turnId}-m${this.#messageCount + 1}`
 
     for (let attempt = 1; ; attempt++) {
-      let output = false
-      let retryAfter: number | undefined
       step.error = null
-      const span = this.#chatSpan()
-      const used = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }
-      try {
-        for await (const chunk of config.provider.stream(request, { signal: this.#signal })) {
-          switch (chunk.type) {
-            case 'text-delta':
-              if (this.turn.can.stream) yield this.#turnEvent('stream')
-              output = true
-              step.text += chunk.text
-              yield { type: 'text-delta', message: messageId, text: chunk.text }
-              break
-            case 'thinking-delta': {
-              output = true
-              const open = step.thinking.at(-1)
-              if (open && open.signature === null) open.text += chunk.text
-              else step.thinking.push({ text: chunk.text, signature: null })
-              break
-            }
-            case 'thinking-signature': {
-              output = true
-              const open = step.thinking.at(-1)
-              if (open && open.signature === null) open.signature = chunk.signature
-              else step.thinking.push({ text: '', signature: chunk.signature })
-              break
-            }
-            case 'tool-call': {
-              if (this.turn.can.stream) yield this.#turnEvent('stream')
-              output = true
-              const call = { id: chunk.id, name: chunk.name, arguments: chunk.arguments }
-              step.calls.push(call)
-              yield {
-                type: 'tool-call',
-                toolCall: call.id,
-                name: call.name,
-                arguments: call.arguments,
-              }
-              break
-            }
-            case 'usage': {
-              const { type: _type, ...usage } = chunk
-              const event = this.#addUsage(usage)
-              used.input += usage.inputTokens
-              used.output += usage.outputTokens
-              used.cacheRead += usage.cacheReadTokens ?? 0
-              used.cacheWrite += usage.cacheWriteTokens ?? 0
-              used.cost += event.costUsd
-              yield event
-              break
-            }
-            case 'finish':
-              step.finish = chunk.reason
-              break
-            case 'error':
-              step.error = chunk.message
-              retryAfter = chunk.retryAfterMs
-              break
-          }
-        }
-        if (step.error !== null) span?.fail(step.error)
-      } catch (error) {
-        span?.fail(error instanceof Error ? error.message : String(error))
-        throw error
-      } finally {
-        span?.setAttributes({
-          [GEN_AI.usageInputTokens]: used.input,
-          [GEN_AI.usageOutputTokens]: used.output,
-          [GEN_AI.usageCacheReadTokens]: used.cacheRead,
-          [GEN_AI.usageCacheCreationTokens]: used.cacheWrite,
-          [GEN_AI.costUsd]: used.cost,
-          ...(step.finish === null ? {} : { [GEN_AI.responseFinishReasons]: [step.finish] }),
-        })
-        span?.end()
+      const state: AttemptState = {
+        messageId,
+        output: false,
+        retryAfter: undefined,
+        used: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
       }
-      if (step.error === null || output || retryAfter === undefined) return
+      yield* this.#attempt(request, step, state)
+      if (step.error === null || state.output || state.retryAfter === undefined) return
       if (attempt > retry.maxRetries) return
       const backoff = retry.baseDelayMs * 2 ** (attempt - 1)
-      const waitMs = Math.min(retry.maxDelayMs, Math.max(retryAfter, backoff))
+      const waitMs = Math.min(retry.maxDelayMs, Math.max(state.retryAfter, backoff))
       yield { type: 'retry', attempt, waitMs, message: step.error }
-      await (config.sleep ?? defaultSleep)(waitMs, this.#signal)
+      await (this.config.sleep ?? defaultSleep)(waitMs, this.#signal)
+    }
+  }
+
+  /** One attempt of a request: streams the chunks inside the span of the request. */
+  async *#attempt(
+    request: ProviderRequest,
+    step: StepOutput,
+    state: AttemptState,
+  ): AsyncGenerator<AgentEvent> {
+    const span = this.#chatSpan()
+    try {
+      for await (const chunk of this.config.provider.stream(request, { signal: this.#signal })) {
+        yield* this.#chunk(chunk, step, state)
+      }
+      if (step.error !== null) span?.fail(step.error)
+    } catch (error) {
+      span?.fail(error instanceof Error ? error.message : String(error))
+      throw error
+    } finally {
+      const { used } = state
+      span?.setAttributes({
+        [GEN_AI.usageInputTokens]: used.input,
+        [GEN_AI.usageOutputTokens]: used.output,
+        [GEN_AI.usageCacheReadTokens]: used.cacheRead,
+        [GEN_AI.usageCacheCreationTokens]: used.cacheWrite,
+        [GEN_AI.costUsd]: used.cost,
+        ...(step.finish === null ? {} : { [GEN_AI.responseFinishReasons]: [step.finish] }),
+      })
+      span?.end()
+    }
+  }
+
+  /** Applies one chunk of the provider stream to the step. */
+  *#chunk(chunk: ProviderChunk, step: StepOutput, state: AttemptState): Generator<AgentEvent> {
+    switch (chunk.type) {
+      case 'text-delta':
+        if (this.turn.can.stream) yield this.#turnEvent('stream')
+        state.output = true
+        step.text += chunk.text
+        yield { type: 'text-delta', message: state.messageId, text: chunk.text }
+        break
+      case 'tool-call': {
+        if (this.turn.can.stream) yield this.#turnEvent('stream')
+        state.output = true
+        const call = { id: chunk.id, name: chunk.name, arguments: chunk.arguments }
+        step.calls.push(call)
+        yield {
+          type: 'tool-call',
+          toolCall: call.id,
+          name: call.name,
+          arguments: call.arguments,
+        }
+        break
+      }
+      case 'usage': {
+        const { type: _type, ...usage } = chunk
+        const event = this.#addUsage(usage)
+        addUsed(state.used, usage, event.costUsd)
+        yield event
+        break
+      }
+      default:
+        recordChunk(chunk, step, state)
     }
   }
 
@@ -617,22 +687,23 @@ export class TurnRunner {
     for (const [index, call] of running.entries()) call.outcome = outcomes[index]
 
     const parts: ContentPart[] = []
-    for (const call of calls) {
-      const outcome = call.outcome
-      if (!outcome) throw new Error(`TurnRunner: the call ${call.request.id} has no outcome`)
-      if (call.machine.can.succeed)
-        yield outcome.ok
-          ? this.#callEvent(call, 'succeed')
-          : this.#callEvent(call, 'fail', outcome.error)
-      yield this.#turnEvent('receiveToolResult', call.request.id)
-      yield { type: 'tool-result', toolCall: call.request.id, outcome }
-      parts.push(
-        outcome.ok
-          ? { type: 'tool-result', id: call.request.id, result: outcome.text }
-          : { type: 'tool-result', id: call.request.id, result: outcome.error, isError: true },
-      )
-    }
+    for (const call of calls) parts.push(yield* this.#endCall(call))
     return parts
+  }
+
+  /** Ends one call of a step. Gives its tool result for the model. */
+  *#endCall(call: CallState): Generator<AgentEvent, ContentPart> {
+    const outcome = call.outcome
+    if (!outcome) throw new Error(`TurnRunner: the call ${call.request.id} has no outcome`)
+    if (call.machine.can.succeed)
+      yield outcome.ok
+        ? this.#callEvent(call, 'succeed')
+        : this.#callEvent(call, 'fail', outcome.error)
+    yield this.#turnEvent('receiveToolResult', call.request.id)
+    yield { type: 'tool-result', toolCall: call.request.id, outcome }
+    return outcome.ok
+      ? { type: 'tool-result', id: call.request.id, result: outcome.text }
+      : { type: 'tool-result', id: call.request.id, result: outcome.error, isError: true }
   }
 
   /** Applies the approval policy: `run`, `deny`, or a person decides. */
@@ -682,6 +753,13 @@ export class TurnRunner {
     yield deny(reason, DENIED.user(reason))
   }
 
+  /** The error message of a turn that did not end by a cancel. */
+  #stopMessage(aborted: boolean, error: unknown): string {
+    if (this.#timedOut) return 'The turn timed out.'
+    if (aborted) return 'The turn was stopped.'
+    return error instanceof Error ? error.message : String(error)
+  }
+
   /** Ends the turn after an abort, a timeout or an error. */
   async *#stop(error: unknown): AsyncGenerator<AgentEvent> {
     const aborted = this.#signal.aborted && isAbortError(error)
@@ -693,13 +771,7 @@ export class TurnRunner {
       if (this.turn.can.cancel) yield this.#turnEvent('cancel')
       return
     }
-    const message = this.#timedOut
-      ? 'The turn timed out.'
-      : aborted
-        ? 'The turn was stopped.'
-        : error instanceof Error
-          ? error.message
-          : String(error)
+    const message = this.#stopMessage(aborted, error)
     this.#result.error = message
     this.#result.finishReason = 'error'
     if (this.turn.can.fail) yield this.#turnEvent('fail', message)
