@@ -151,6 +151,23 @@ function parseTagged(
   return { text: text.replace(TAG, '').trim(), calls }
 }
 
+/** Reads the calls of JSON text, with or without a marker. Gives null when no call is valid. */
+function parseBare(
+  text: string,
+  tools: ReadonlySet<string>,
+): { text: string; calls: TextToolCall[] } | null {
+  let body = text.trim()
+  for (const prefix of PREFIXES) if (body.startsWith(prefix)) body = body.slice(prefix.length)
+  const value = repairJson(body)
+  const calls: TextToolCall[] = []
+  for (const item of Array.isArray(value) ? value : [value]) {
+    const call = toCall(item, tools)
+    if (!call) return null
+    calls.push(call)
+  }
+  return calls.length > 0 ? { text: '', calls } : null
+}
+
 /**
  * Reads the tool calls that a model wrote in its text. Each call must name a known tool.
  * Gives the calls and the text that is not a call, or null when the text has no valid call.
@@ -159,18 +176,7 @@ export function parseToolCallsInText(
   text: string,
   tools: ReadonlySet<string>,
 ): { text: string; calls: TextToolCall[] } | null {
-  if (text.includes('<tool_call>')) return parseTagged(text, tools)
-  let body = text.trim()
-  for (const prefix of PREFIXES) if (body.startsWith(prefix)) body = body.slice(prefix.length)
-  const value = repairJson(body)
-  const items = Array.isArray(value) ? value : [value]
-  const calls: TextToolCall[] = []
-  for (const item of items) {
-    const call = toCall(item, tools)
-    if (!call) return null
-    calls.push(call)
-  }
-  return calls.length > 0 ? { text: '', calls } : null
+  return text.includes('<tool_call>') ? parseTagged(text, tools) : parseBare(text, tools)
 }
 
 const MARKERS = ['<tool_call>', ...PREFIXES]

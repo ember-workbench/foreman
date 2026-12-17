@@ -206,6 +206,10 @@ function eventUsage(data: JsonObject, usage: JsonObject | null): JsonObject | nu
   return found
 }
 
+/** The name of a call with a new piece. A piece that is the same as the name is not added. */
+const joinName = (name: string, piece: string): string =>
+  piece && piece !== name ? name + piece : name
+
 /** Adds the piece of one tool call to the partial calls. */
 function addToolCall(calls: Map<string, PartialCall>, item: JsonObject, position: number): void {
   const key = typeof item.index === 'number' ? `${item.index}` : `${position}`
@@ -213,8 +217,7 @@ function addToolCall(calls: Map<string, PartialCall>, item: JsonObject, position
   calls.set(key, call)
   if (str(item.id)) call.id = str(item.id)
   const fn = isObject(item.function) ? item.function : {}
-  const name = str(fn.name)
-  if (name && name !== call.name) call.name = call.name ? call.name + name : name
+  call.name = joinName(call.name, str(fn.name))
   if (isObject(fn.arguments)) call.args = fn.arguments
   else if (typeof call.args === 'string') call.args += str(fn.arguments)
 }
