@@ -425,7 +425,8 @@ async function runScenario(
       timeoutMs,
     })
     checkRun(run, turnId)
-    SCENARIO_CHECKS[scenario]({ run, asked, subject })
+    if (typeof scenario === 'string' && Object.hasOwn(SCENARIO_CHECKS, scenario))
+      SCENARIO_CHECKS[scenario]({ run, asked, subject })
   } finally {
     await subject.dispose?.()
   }

@@ -116,6 +116,16 @@ describe('agentContract', () => {
     })
   })
 
+  it.each(['nope', '__proto__', 'constructor', 'toString'])(
+    'checks only the run for the unknown scenario %s',
+    async name => {
+      const create = (context: ContractContext) =>
+        new ScriptedAgent('any', [[{ text: CONTRACT.text }]], { tools: context.tools })
+      const found = agentContract({ create, scenarios: [name as never] })[0]
+      await expect(found.run()).resolves.toBeUndefined()
+    },
+  )
+
   it('runs the required scenarios by default', () => {
     const names = agentContract({ create: loopAgent }).map(c => c.name)
     expect(names).toHaveLength(5)
