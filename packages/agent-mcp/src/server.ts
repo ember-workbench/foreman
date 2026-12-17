@@ -6,7 +6,7 @@
 // a structural type that each core `Agent` fits.
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import type { CallToolResult, ServerNotification } from '@modelcontextprotocol/sdk/types.js'
 import type { JsonObject, ProviderMessage } from '@foreman-ts/protocol'
 import { TOOL_CALL_META } from './agent'
 
@@ -88,37 +88,46 @@ const message = (role: 'user' | 'assistant', text: string): ProviderMessage => (
   content: [{ type: 'text', text }],
 })
 
+/** The message of a history item, or null when the item has a wrong form. */
+function historyMessageOf(item: unknown): ProviderMessage | null {
+  if (!isRecord(item) || typeof item.text !== 'string') return null
+  if (item.role !== 'user' && item.role !== 'assistant') return null
+  return message(item.role, item.text)
+}
+
 /** The history of a call: the earlier messages, then the prompt. */
 function historyOf(args: Record<string, unknown>): ProviderMessage[] | string {
   if (typeof args.prompt !== 'string' || args.prompt === '') return 'The call needs a prompt.'
-  const history: ProviderMessage[] = []
   const earlier = args.history ?? []
   if (!Array.isArray(earlier)) return 'The history must be a list.'
+  const history: ProviderMessage[] = []
   for (const item of earlier) {
-    if (
-      !isRecord(item) ||
-      (item.role !== 'user' && item.role !== 'assistant') ||
-      typeof item.text !== 'string'
-    )
+    const parsed = historyMessageOf(item)
+    if (parsed === null)
       return 'Each message of the history needs a role (user or assistant) and a text.'
-    history.push(message(item.role, item.text))
+    history.push(parsed)
   }
   history.push(message('user', args.prompt))
   return history
 }
 
+/** The text of an assistant message of a turn result, or null for another item. */
+function assistantTextOf(item: unknown): string | null {
+  const value = isRecord(item) ? item.message : null
+  if (!isRecord(value) || value.role !== 'assistant' || !Array.isArray(value.content)) return null
+  return value.content
+    .flatMap(part =>
+      isRecord(part) && part.type === 'text' && typeof part.text === 'string' ? [part.text] : [],
+    )
+    .join('')
+}
+
 /** The text of the last assistant message of a turn result. */
 function answerOf(result: Record<string, unknown>): string {
-  const messages = Array.isArray(result.messages) ? result.messages : []
+  const messages: unknown[] = Array.isArray(result.messages) ? result.messages : []
   for (let index = messages.length - 1; index >= 0; index--) {
-    const item: unknown = messages[index]
-    const value = isRecord(item) ? item.message : null
-    if (!isRecord(value) || value.role !== 'assistant' || !Array.isArray(value.content)) continue
-    return value.content
-      .flatMap(part =>
-        isRecord(part) && part.type === 'text' && typeof part.text === 'string' ? [part.text] : [],
-      )
-      .join('')
+    const text = assistantTextOf(messages[index])
+    if (text !== null) return text
   }
   return ''
 }
@@ -127,6 +136,59 @@ const errorResult = (text: string): CallToolResult => ({
   isError: true,
   content: [{ type: 'text', text }],
 })
+
+/** What a served turn needs: the agent, its input and options, and the progress channel. */
+interface ServedTurn {
+  agent: ServableAgent
+  input: ServedInput
+  options: Parameters<ServableAgent['run']>[1]
+  progressToken: string | number | undefined
+  notify: (notification: ServerNotification) => Promise<void>
+}
+
+/** Sends the text as a progress notification, when the client asked for progress. */
+async function sendProgress(turn: ServedTurn, progress: number, text: string): Promise<void> {
+  if (turn.progressToken === undefined) return
+  await turn.notify({
+    method: 'notifications/progress',
+    params: { progressToken: turn.progressToken, progress, message: text },
+  })
+}
+
+/** Runs one turn. It sends the text as progress, and gives the result and the text, or an error. */
+async function runServedTurn(
+  turn: ServedTurn,
+): Promise<{ result: Record<string, unknown>; streamed: string } | { error: string }> {
+  let progress = 0
+  let streamed = ''
+  let result: Record<string, unknown> | null = null
+  try {
+    for await (const event of turn.agent.run(turn.input, turn.options)) {
+      if (event.type === 'text-delta' && typeof event.text === 'string') {
+        streamed += event.text
+        progress += 1
+        await sendProgress(turn, progress, event.text)
+      }
+      if (event.type === 'done' && isRecord(event.result)) result = event.result
+    }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
+  return result === null ? { error: 'The agent ended with no result.' } : { result, streamed }
+}
+
+/** The tool result of a turn result: the answer, or an error for a turn that did not end done. */
+function resultOf(result: Record<string, unknown>, streamed: string): CallToolResult {
+  const state = typeof result.state === 'string' ? result.state : 'error'
+  if (state !== 'done') {
+    const reason = typeof result.error === 'string' ? result.error : null
+    return errorResult(
+      reason ?? (state === 'cancelled' ? 'The turn was cancelled.' : `The turn ended in ${state}.`),
+    )
+  }
+  const text = answerOf(result) || streamed
+  return { content: [{ type: 'text', text }], structuredContent: { state, text } }
+}
 
 /** An MCP server with one tool that runs a turn of the agent. Connect it to a transport. */
 export function agentMcpServer(agent: ServableAgent, options: AgentMcpServerOptions = {}): Server {
@@ -173,42 +235,16 @@ export function agentMcpServer(agent: ServableAgent, options: AgentMcpServerOpti
       const history = historyOf(request.params.arguments ?? {})
       if (typeof history === 'string') return errorResult(history)
       turns += 1
-      const turnId = `mcp-${turns}`
-      const progressToken = request.params._meta?.progressToken
-      let progress = 0
-      let streamed = ''
-      let result: Record<string, unknown> | null = null
-      try {
-        // Without the elicitation capability of the client, nobody can approve a call.
-        const canAsk = server.getClientCapabilities()?.elicitation !== undefined
-        const options = canAsk ? { signal: extra.signal, approve } : { signal: extra.signal }
-        for await (const event of agent.run({ turnId, history }, options)) {
-          if (event.type === 'text-delta' && typeof event.text === 'string') {
-            streamed += event.text
-            if (progressToken !== undefined) {
-              progress += 1
-              await extra.sendNotification({
-                method: 'notifications/progress',
-                params: { progressToken, progress, message: event.text },
-              })
-            }
-          }
-          if (event.type === 'done' && isRecord(event.result)) result = event.result
-        }
-      } catch (error) {
-        return errorResult(error instanceof Error ? error.message : String(error))
-      }
-      if (result === null) return errorResult('The agent ended with no result.')
-      const state = typeof result.state === 'string' ? result.state : 'error'
-      if (state !== 'done') {
-        const reason = typeof result.error === 'string' ? result.error : null
-        return errorResult(
-          reason ??
-            (state === 'cancelled' ? 'The turn was cancelled.' : `The turn ended in ${state}.`),
-        )
-      }
-      const text = answerOf(result) || streamed
-      return { content: [{ type: 'text', text }], structuredContent: { state, text } }
+      // Without the elicitation capability of the client, nobody can approve a call.
+      const canAsk = server.getClientCapabilities()?.elicitation !== undefined
+      const turn = await runServedTurn({
+        agent,
+        input: { turnId: `mcp-${turns}`, history },
+        options: canAsk ? { signal: extra.signal, approve } : { signal: extra.signal },
+        progressToken: request.params._meta?.progressToken,
+        notify: extra.sendNotification,
+      })
+      return 'error' in turn ? errorResult(turn.error) : resultOf(turn.result, turn.streamed)
     },
   )
   return server
