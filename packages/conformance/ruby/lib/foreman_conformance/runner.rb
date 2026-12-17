@@ -27,30 +27,30 @@ module ForemanConformance
   POLL_TRIES = 100
   POLL_PAUSE = 0.05
 
-  # Sends the request of one step and matches the answer. Gives [:ok, captures] or
-  # [:fail, path, message].
-  def run_step(step, call, captures, tokens)
+  def build_request(step, captures, tokens)
     request = step["request"]
-    expect = step["expect"]
     body = request.key?("body") ? JSON.generate(interpolate(request["body"], captures)) : nil
     headers = request_headers(request["auth"] || "valid", tokens, body, interpolate(request["headers"] || {}, captures))
-    status, answer_headers, text = call.call({ method: request["method"], path: interpolate(request["path"], captures),
-                                               headers: headers, body: body })
-    return [:fail, "status", "expected #{expect['status']}, got #{status}"] unless status == expect["status"]
+    { method: request["method"], path: interpolate(request["path"], captures), headers: headers, body: body }
+  end
 
-    if expect.key?("body")
-      json = begin
-        JSON.parse(text)
-      rescue JSON::ParserError
-        return [:fail, "body", "is not JSON"]
-      end
-      result = match(expect["body"], json, captures)
-      return [:fail, result[:path].empty? ? "body" : "body.#{result[:path]}", result[:message]] unless result[:ok]
-
-      captures = result[:captures]
+  # Gives [:ok, captures] or [:fail, path, message].
+  def check_body(expected, text, captures)
+    json = begin
+      JSON.parse(text)
+    rescue JSON::ParserError
+      return [:fail, "body", "is not JSON"]
     end
+    result = match(expected, json, captures)
+    return [:fail, result[:path].empty? ? "body" : "body.#{result[:path]}", result[:message]] unless result[:ok]
+
+    [:ok, result[:captures]]
+  end
+
+  # Gives [:ok, captures] or [:fail, path, message].
+  def check_headers(expected_headers, answer_headers, captures)
     lower = answer_headers.to_h.transform_keys(&:downcase)
-    (expect["headers"] || {}).each do |name, expected|
+    expected_headers.each do |name, expected|
       actual = lower[name.downcase]
       result = match({ name => expected }, actual.nil? ? {} : { name => actual }, captures)
       return [:fail, "headers.#{result[:path]}", result[:message]] unless result[:ok]
@@ -58,6 +58,22 @@ module ForemanConformance
       captures = result[:captures]
     end
     [:ok, captures]
+  end
+
+  # Sends the request of one step and matches the answer. Gives [:ok, captures] or
+  # [:fail, path, message].
+  def run_step(step, call, captures, tokens)
+    expect = step["expect"]
+    status, answer_headers, text = call.call(build_request(step, captures, tokens))
+    return [:fail, "status", "expected #{expect['status']}, got #{status}"] unless status == expect["status"]
+
+    if expect.key?("body")
+      result = check_body(expect["body"], text, captures)
+      return result unless result[0] == :ok
+
+      captures = result[1]
+    end
+    check_headers(expect["headers"] || {}, answer_headers, captures)
   end
 
   # Runs the steps of one case, in order, and stops at the first step that fails. It sends a
