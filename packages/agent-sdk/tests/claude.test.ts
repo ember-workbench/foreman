@@ -243,4 +243,75 @@ describe('ClaudeAgent', () => {
       if (event.type === 'text-delta') controller.abort()
     expect(fake.calls[0].options.abortController?.signal.aborted).toBe(true)
   })
+  describe('the messages of the SDK', () => {
+    /** A fake `query` that plays the given messages. */
+    const playing =
+      (messages: object[]): ClaudeQuery =>
+      () =>
+        (async function* (): AsyncGenerator<SDKMessage> {
+          for (const message of messages) yield line(message) as unknown as SDKMessage
+        })()
+    const resultOf = (fields: object) => ({
+      type: 'result',
+      total_cost_usd: 0,
+      usage: { input_tokens: 1, output_tokens: 1 },
+      ...fields,
+    })
+    const errorOf = async (messages: object[]) => {
+      const agent = new ClaudeAgent({ name: 'claude', query: playing(messages) })
+      const { result } = await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
+      return result.error
+    }
+
+    it('fails the turn with the errors of a failed result', async () => {
+      const messages = [
+        resultOf({ subtype: 'error_during_execution', is_error: true, errors: ['One.', 'Two.'] }),
+      ]
+      expect(await errorOf(messages)).toBe('One. Two.')
+    })
+
+    it('fails the turn with the subtype of a failed result that has no errors', async () => {
+      const messages = [resultOf({ subtype: 'error_max_turns', is_error: true, errors: [] })]
+      expect(await errorOf(messages)).toBe('The Claude agent stopped: error_max_turns.')
+    })
+
+    it('gives a failed tool result and an own tool call, and skips a text result', async () => {
+      const agent = new ClaudeAgent({
+        name: 'claude',
+        query: playing([
+          {
+            type: 'assistant',
+            parent_tool_use_id: null,
+            message: {
+              id: 'm1',
+              role: 'assistant',
+              content: [{ type: 'tool_use', id: 'u1', name: 'Read', input: { path: 'a' } }],
+            },
+          },
+          { type: 'user', parent_tool_use_id: null, message: { role: 'user', content: 'Plain.' } },
+          {
+            type: 'user',
+            parent_tool_use_id: null,
+            message: {
+              role: 'user',
+              content: [
+                { type: 'tool_result', tool_use_id: 'u1', content: 'No file.', is_error: true },
+              ],
+            },
+          },
+          resultOf({ subtype: 'success', is_error: false }),
+        ]),
+      })
+      const { events } = await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
+      expect(events.filter(e => e.type === 'tool-call')).toEqual([
+        expect.objectContaining({ toolCall: 'u1', name: 'Read', arguments: { path: 'a' } }),
+      ])
+      expect(events.filter(e => e.type === 'tool-result')).toEqual([
+        expect.objectContaining({
+          toolCall: 'u1',
+          outcome: expect.objectContaining({ ok: false, error: 'No file.' }),
+        }),
+      ])
+    })
+  })
 })
