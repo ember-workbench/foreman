@@ -32,17 +32,15 @@ function parseArguments(text: string, name: string): JsonObject {
 
 function usageOf(usage: readonly AgUiUsage[] | undefined) {
   if (!usage || usage.length === 0) return null
-  let inputTokens = 0
-  let outputTokens = 0
-  let cacheReadTokens = 0
-  let cacheWriteTokens = 0
-  for (const entry of usage) {
-    inputTokens += entry.inputTokens ?? 0
-    outputTokens += entry.outputTokens ?? 0
-    cacheReadTokens += entry.cachedInputTokens ?? 0
-    cacheWriteTokens += entry.cacheWriteInputTokens ?? 0
+  const sum = (
+    field: 'inputTokens' | 'outputTokens' | 'cachedInputTokens' | 'cacheWriteInputTokens',
+  ) => usage.reduce((total, entry) => total + (entry[field] ?? 0), 0)
+  return {
+    inputTokens: sum('inputTokens'),
+    outputTokens: sum('outputTokens'),
+    cacheReadTokens: sum('cachedInputTokens'),
+    cacheWriteTokens: sum('cacheWriteInputTokens'),
   }
-  return { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }
 }
 
 const contentText = (content: unknown): JsonValue =>

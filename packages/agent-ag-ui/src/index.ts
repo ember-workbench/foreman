@@ -90,15 +90,7 @@ export function toAgUiMessages(history: readonly ProviderMessage[], turnId: stri
       continue
     }
     if (text !== '') messages.push({ id, role: 'user', content: text })
-    for (const part of message.content)
-      if (part.type === 'tool-result')
-        messages.push({
-          id: `${id}-${part.id}`,
-          role: 'tool',
-          toolCallId: part.id,
-          content: part.result,
-          ...(part.isError ? { error: part.result } : {}),
-        })
+    messages.push(...toolMessages(message.content, id))
   }
   return messages
 }
@@ -150,6 +142,47 @@ async function* eventsOf(
     signal.removeEventListener('abort', onAbort)
     subscription.unsubscribe()
   }
+}
+
+interface RunParts {
+  messages: Message[]
+  tools: AgUiTool[]
+  resume: ResumeEntry[]
+}
+
+/** The input of the run number `run`. */
+function runInputOf(
+  input: TurnInput,
+  run: number,
+  parts: RunParts,
+  config: AgUiAgentConfig,
+): RunAgentInput {
+  return {
+    threadId: config.threadId ?? input.turnId,
+    runId: `${input.turnId}-r${run}`,
+    messages: [...parts.messages],
+    tools: parts.tools,
+    context: [],
+    state: {},
+    forwardedProps: config.forwardedProps ?? {},
+    ...(parts.resume.length > 0 ? { resume: parts.resume } : {}),
+  }
+}
+
+/** The message of the assistant of a run; none when it said and called nothing. */
+function assistantMessages(
+  id: string,
+  assistant: { text: string; calls: AgUiToolCall[] },
+): Message[] {
+  if (assistant.text === '' && assistant.calls.length === 0) return []
+  return [
+    {
+      id,
+      role: 'assistant',
+      content: assistant.text,
+      ...(assistant.calls.length > 0 ? { toolCalls: assistant.calls } : {}),
+    },
+  ]
 }
 
 /** A Foreman agent on a remote AG-UI agent. */
@@ -229,16 +262,7 @@ export class AgUiAgent implements Agent {
     let resume: ResumeEntry[] = []
     for (let run = 1; ; run++) {
       if (run > maxRuns) throw new Error(`The AG-UI agent made more than ${maxRuns} runs.`)
-      const runInput: RunAgentInput = {
-        threadId: config.threadId ?? input.turnId,
-        runId: `${input.turnId}-r${run}`,
-        messages: [...messages],
-        tools,
-        context: [],
-        state: {},
-        forwardedProps: config.forwardedProps ?? {},
-        ...(resume.length > 0 ? { resume } : {}),
-      }
+      const runInput = runInputOf(input, run, { messages, tools, resume }, config)
       const done = yield* this.#oneRun(runInput, turn, context)
       if (done === null) return
       resume = done.entries
@@ -246,14 +270,7 @@ export class AgUiAgent implements Agent {
       if (assistant.calls.length === 0 && resume.length === 0) return
       const results = yield* turn.runTools()
       const id = `${input.turnId}-a${run}`
-      if (assistant.text !== '' || assistant.calls.length > 0)
-        messages.push({
-          id,
-          role: 'assistant',
-          content: assistant.text,
-          ...(assistant.calls.length > 0 ? { toolCalls: assistant.calls } : {}),
-        })
-      messages.push(...toolMessages(results, id))
+      messages.push(...assistantMessages(id, assistant), ...toolMessages(results, id))
     }
   }
 }
