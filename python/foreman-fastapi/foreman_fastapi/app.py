@@ -48,6 +48,7 @@ class Foreman:
     resources and the session events to the room of each session.
     """
 
+    # skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
     def __init__(
         self,
         authenticate,
@@ -88,16 +89,10 @@ class Foreman:
         if webhooks is not None:
             Hooks(self.resources, webhooks, on_error=on_error, spawn=hook_spawn).attach(self.bridge)
         if runtime is None and run_turn is None and provider_for is not None:
-            runtime = Runtime(
-                self.resources,
-                bridge=self.bridge,
-                provider_for=provider_for,
-                tools=tools,
-                webhooks=webhooks,
-                tracer=tracer,
-                prices=prices,
-                max_steps=max_steps,
-                on_error=on_error,
+            runtime = self._runtime(
+                provider_for,
+                {"tools": tools, "webhooks": webhooks, "tracer": tracer, "prices": prices, "max_steps": max_steps},
+                on_error,
             )
         self.runtime = runtime
         limits = {} if max_attachment_bytes is None else {"max_attachment_bytes": max_attachment_bytes}
@@ -116,6 +111,10 @@ class Foreman:
             **limits,
         )
         self.router = self._routes()
+
+    def _runtime(self, provider_for, options, on_error):
+        """The built-in runtime, for the options of the agent loop."""
+        return Runtime(self.resources, bridge=self.bridge, provider_for=provider_for, on_error=on_error, **options)
 
     def app(self):
         """A FastAPI app with only the routes of Foreman."""

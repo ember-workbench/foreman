@@ -169,22 +169,20 @@ def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+_JSON_TYPES = {
+    "null": lambda value: value is None,
+    "boolean": lambda value: isinstance(value, bool),
+    "string": lambda value: isinstance(value, str),
+    "integer": lambda value: _is_number(value) and float(value).is_integer(),
+    "number": lambda value: _is_number(value),
+    "array": lambda value: isinstance(value, list),
+    "object": lambda value: isinstance(value, dict),
+}
+
+
 def _json_type(kind, value):
-    if kind == "null":
-        return value is None
-    if kind == "boolean":
-        return isinstance(value, bool)
-    if kind == "string":
-        return isinstance(value, str)
-    if kind == "integer":
-        return _is_number(value) and float(value).is_integer()
-    if kind == "number":
-        return _is_number(value)
-    if kind == "array":
-        return isinstance(value, list)
-    if kind == "object":
-        return isinstance(value, dict)
-    return False
+    check = _JSON_TYPES.get(kind)
+    return check is not None and check(value)
 
 
 def _same(left, right):
@@ -192,6 +190,32 @@ def _same(left, right):
     if _is_number(left) and _is_number(right):
         return left == right
     return type(left) is type(right) and left == right
+
+
+def _literal_problem(rules, value, pointer):
+    """The first problem of the keywords type, const and enum, or None."""
+    if "type" in rules:
+        kinds = rules["type"] if isinstance(rules["type"], list) else [rules["type"]]
+        if not any(_json_type(kind, value) for kind in kinds):
+            return Problem("type", pointer, f"must be {','.join(kinds)}")
+    if "const" in rules and not _same(rules["const"], value):
+        return Problem("const", pointer, "must be equal to constant")
+    if "enum" in rules and not any(_same(item, value) for item in rules["enum"]):
+        return Problem("enum", pointer, "must be equal to one of the allowed values")
+    return None
+
+
+def _kind_problem(rules, value, pointer):
+    """The first problem of the keywords of the JSON type of `value`, or None."""
+    if isinstance(value, str):
+        return _string_problem(rules, value, pointer)
+    if _is_number(value):
+        return _number_problem(rules, value, pointer)
+    if isinstance(value, list):
+        return _array_problem(rules, value, pointer)
+    if isinstance(value, dict):
+        return _object_problem(rules, value, pointer)
+    return None
 
 
 def validate(rules, value, pointer):
@@ -204,24 +228,10 @@ def validate(rules, value, pointer):
         problem = validate(schema(rules["$ref"].removeprefix("#/components/schemas/")), value, pointer)
         if problem:
             return problem
-    if "type" in rules:
-        kinds = rules["type"] if isinstance(rules["type"], list) else [rules["type"]]
-        if not any(_json_type(kind, value) for kind in kinds):
-            return Problem("type", pointer, f"must be {','.join(kinds)}")
-    if "const" in rules and not _same(rules["const"], value):
-        return Problem("const", pointer, "must be equal to constant")
-    if "enum" in rules and not any(_same(item, value) for item in rules["enum"]):
-        return Problem("enum", pointer, "must be equal to one of the allowed values")
-    problem = None
-    if isinstance(value, str):
-        problem = _string_problem(rules, value, pointer)
-    elif _is_number(value):
-        problem = _number_problem(rules, value, pointer)
-    elif isinstance(value, list):
-        problem = _array_problem(rules, value, pointer)
-    elif isinstance(value, dict):
-        problem = _object_problem(rules, value, pointer)
-    return problem or _combination_problem(rules, value, pointer)
+    problem = _literal_problem(rules, value, pointer)
+    if problem:
+        return problem
+    return _kind_problem(rules, value, pointer) or _combination_problem(rules, value, pointer)
 
 
 def _string_problem(rules, value, pointer):

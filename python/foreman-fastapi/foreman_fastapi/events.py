@@ -77,15 +77,23 @@ def _is_name(value):
     return isinstance(value, str) and 0 < len(value) <= MAX_NAME_LENGTH
 
 
+def _is_names(value):
+    return isinstance(value, list) and bool(value) and all(_is_name(item) for item in value)
+
+
+# The check and the problem text of each argument kind. A kind that is not here is a string.
+_ARGUMENT_KINDS = {
+    "name": (_is_name, "a name"),
+    "name?": (_is_name, "a name"),
+    "names": (_is_names, "a list of one or more names"),
+}
+
+
 def _check_argument(kind, value, path):
     if isinstance(kind, list):
         return None if isinstance(value, str) and value in kind else f"{path} must be one of {', '.join(kind)}"
-    if kind in ("name", "name?"):
-        return None if _is_name(value) else f"{path} must be a name"
-    if kind == "names":
-        ok = isinstance(value, list) and value and all(_is_name(item) for item in value)
-        return None if ok else f"{path} must be a list of one or more names"
-    return None if isinstance(value, str) else f"{path} must be a string"
+    ok, text = _ARGUMENT_KINDS.get(kind, (lambda item: isinstance(item, str), "a string"))
+    return None if ok(value) else f"{path} must be {text}"
 
 
 def check_machine_event(machine, event, args):
@@ -180,8 +188,8 @@ class _Checker:
             return False
         return True
 
-    def event(self, value, sender):
-        source = self.object(value, "")
+    def kind(self, source, sender):
+        """The type of an event. Fails when the version, the type or the sender is wrong."""
         if not (_is_whole(source.get("v")) and source.get("v") == 1):
             self.fail("v", "must be 1")
         kind = source.get("type")
@@ -191,6 +199,11 @@ class _Checker:
             self.fail("type", f"a client cannot send {kind}")
         if sender == "server" and kind in CLIENT_TYPES:
             self.fail("type", f"the server cannot send {kind}")
+        return kind
+
+    def event(self, value, sender):
+        source = self.object(value, "")
+        kind = self.kind(source, sender)
         session = self.name(source.get("session"), "session")
         seq = source.get("seq")
         if not (_is_whole(seq) and 0 <= seq <= MAX_SAFE_INTEGER):
