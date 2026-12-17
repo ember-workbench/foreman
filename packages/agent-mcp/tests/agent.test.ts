@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import type { CallToolResult, ElicitRequestFormParams } from '@modelcontextprotocol/sdk/types.js'
 import type {
   AgentEvent,
   ApprovalRequest,
@@ -22,18 +23,43 @@ import { McpAgent, McpClient, agentMcpServer } from '../src/index.ts'
 import type { McpConnectOptions } from '../src/index.ts'
 
 /** A server whose tool asks for a city with a form elicitation, and gives the answer. */
-function formServer() {
+function formServer(
+  requestedSchema: ElicitRequestFormParams['requestedSchema'] = {
+    type: 'object',
+    properties: { city: { type: 'string' } },
+  },
+) {
   const server = new Server({ name: 'forms', version: '1.0.0' }, { capabilities: { tools: {} } })
   server.setRequestHandler(CallToolRequestSchema, async () => {
     const answer = await server.elicitInput({
       mode: 'form',
       message: 'Which city?',
-      requestedSchema: { type: 'object', properties: { city: { type: 'string' } } },
+      requestedSchema,
     })
     return {
       content: [{ type: 'text', text: `${answer.action} ${JSON.stringify(answer.content)}` }],
     }
   })
+  return server
+}
+
+/** An McpAgent on a server with one tool, over an in-memory transport. */
+function agentOn(server: Server) {
+  return new McpAgent({
+    name: 'remote',
+    tool: 'ask',
+    connect: async options => {
+      const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+      await server.connect(serverSide)
+      return McpClient.connect(clientSide, undefined, options)
+    },
+  })
+}
+
+/** A server whose tool gives the result of `call`. */
+function toolServer(call: () => Promise<CallToolResult> | CallToolResult) {
+  const server = new Server({ name: 'plain', version: '1.0.0' }, { capabilities: { tools: {} } })
+  server.setRequestHandler(CallToolRequestSchema, call)
   return server
 }
 
@@ -227,6 +253,180 @@ describe('McpAgent', () => {
     expect(result.messages.at(-1)?.message.content).toEqual([
       { type: 'text', text: 'accept {"city":"Paris"}' },
     ])
+    await agent.close()
+  })
+
+  it('keeps only the form values that an elicitation answer takes', async () => {
+    const server = formServer({
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        count: { type: 'number' },
+        ok: { type: 'boolean' },
+        tags: { type: 'array', items: { type: 'string', enum: ['a', 'b'] } },
+      },
+    })
+    const agent = agentOn(server)
+    const { result } = await collect(
+      agent.run(
+        { turnId: 't1', history: [prompt] },
+        {
+          form: async () => ({
+            submitted: true,
+            values: {
+              name: 'Ada',
+              count: 2,
+              ok: false,
+              tags: ['a', 'b'],
+              mixed: ['a', 1],
+              nested: { a: 1 },
+              none: null,
+            },
+          }),
+        },
+      ),
+    )
+    expect(result.messages.at(-1)?.message.content).toEqual([
+      {
+        type: 'text',
+        text: 'accept {"name":"Ada","count":2,"ok":false,"tags":["a","b"]}',
+      },
+    ])
+    await agent.close()
+  })
+
+  it('declines a form elicitation when the run has no form function', async () => {
+    const agent = agentOn(formServer())
+    const { result } = await collect(agent.run({ turnId: 't1', history: [prompt] }))
+    expect(result.messages.at(-1)?.message.content).toEqual([
+      { type: 'text', text: 'decline undefined' },
+    ])
+    await agent.close()
+  })
+
+  it('declines a URL elicitation, also when the run has a form function', async () => {
+    const server = new Server({ name: 'urls', version: '1.0.0' }, { capabilities: { tools: {} } })
+    server.setRequestHandler(CallToolRequestSchema, async () => {
+      const answer = await server.elicitInput({
+        mode: 'url',
+        message: 'Open the page.',
+        url: 'https://example.com/auth',
+        elicitationId: 'e1',
+      })
+      return { content: [{ type: 'text', text: answer.action }] }
+    })
+    const agent = agentOn(server)
+    let asked = 0
+    const { result } = await collect(
+      agent.run(
+        { turnId: 't1', history: [prompt] },
+        {
+          form: async () => {
+            asked += 1
+            return { submitted: true, values: {} }
+          },
+        },
+      ),
+    )
+    expect(asked).toBe(0)
+    expect(result.messages.at(-1)?.message.content).toEqual([{ type: 'text', text: 'decline' }])
+    await agent.close()
+  })
+
+  it('ends a turn in error with the text of a failed remote call', async () => {
+    const agent = agentOn(
+      toolServer(() => ({ isError: true, content: [{ type: 'text', text: 'The tool broke.' }] })),
+    )
+    const { result } = await collect(agent.run({ turnId: 't1', history: [prompt] }))
+    expect(result).toMatchObject({ state: 'error', error: 'The tool broke.' })
+    await agent.close()
+  })
+
+  it('gives a default error when the failed remote call has no text', async () => {
+    const agent = agentOn(toolServer(() => ({ isError: true, content: [] })))
+    const { result } = await collect(agent.run({ turnId: 't1', history: [prompt] }))
+    expect(result).toMatchObject({ state: 'error', error: 'The remote agent failed.' })
+    await agent.close()
+  })
+
+  it('gives the text of the result when the remote call sent no progress', async () => {
+    const agent = agentOn(toolServer(() => ({ content: [{ type: 'text', text: 'All at once.' }] })))
+    const { events, result } = await collect(agent.run({ turnId: 't1', history: [prompt] }))
+    expect(events.flatMap(event => (event.type === 'text-delta' ? [event.text] : []))).toEqual([
+      'All at once.',
+    ])
+    expect(result.state).toBe('done')
+    await agent.close()
+  })
+
+  it('ends a turn in error when the remote call fails in the protocol', async () => {
+    const agent = agentOn(
+      toolServer(() => {
+        throw new Error('No way.')
+      }),
+    )
+    const { result } = await collect(agent.run({ turnId: 't1', history: [prompt] }))
+    expect(result.state).toBe('error')
+    expect(result.error).toContain('The MCP tool ask failed')
+    await agent.close()
+  })
+
+  it('does not run the remote call when the person denies the approval', async () => {
+    const ran: string[] = []
+    const tool = contractTool('ask')
+    const served = new ScriptedAgent('served', [contractScript('approval')], {
+      tools: [
+        {
+          ...tool,
+          run: (...args) => {
+            ran.push(tool.name)
+            return tool.run(...args)
+          },
+        },
+      ],
+    })
+    const { agent } = servedAgent(served)
+    const { events, result } = await collect(
+      agent.run(
+        { turnId: 't1', history: [prompt] },
+        { approve: async () => ({ approved: false, reason: 'no' }) },
+      ),
+    )
+    expect(events).not.toContainEqual(
+      expect.objectContaining({ type: 'machine', machine: 'tool-call', event: 'succeed' }),
+    )
+    expect(result.state).toBe('done')
+    expect(result.messages.at(-1)?.message.content).toEqual([
+      { type: 'text', text: CONTRACT.deniedText },
+    ])
+    expect(ran).toEqual([])
+    await agent.close()
+  })
+
+  it('numbers the forms of a turn', async () => {
+    const server = toolServer(async () => {
+      for (const message of ['First?', 'Second?'])
+        await server.elicitInput({
+          mode: 'form',
+          message,
+          requestedSchema: { type: 'object', properties: {} },
+        })
+      return { content: [{ type: 'text', text: 'Done.' }] }
+    })
+    const agent = agentOn(server)
+    const ids: string[] = []
+    await collect(
+      agent.run(
+        { turnId: 't1', history: [prompt] },
+        {
+          form: async request => {
+            ids.push(request.id)
+            return { submitted: false }
+          },
+        },
+      ),
+    )
+    expect(ids).toEqual(['t1-form-1', 't1-form-2'])
     await agent.close()
   })
 })
