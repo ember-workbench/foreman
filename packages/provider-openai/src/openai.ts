@@ -260,7 +260,7 @@ function* callChunks(
 ): Generator<ProviderChunk, number> {
   let count = 0
   for (const call of state.calls.values()) {
-    const args = callArguments(call, options.repairTools !== null)
+    const args = callArguments(call, Boolean(options.repairTools))
     if (!args) {
       yield* streamError(`The arguments of the tool call ${call.name} are not JSON: ${call.args}`)
       return -1

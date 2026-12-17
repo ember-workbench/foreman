@@ -185,3 +185,20 @@ class ToolArgumentsTest(unittest.TestCase):
             tool_arguments_problem("find", rules, {"q": "x", "z": 1}),
         )
         self.assertIsNone(tool_arguments_problem("find", {"$ref": "#/$defs/missing"}, {}))
+
+    def test_a_type_entry_that_is_a_list_or_an_object_is_no_match(self):
+        from foreman_fastapi.schema import tool_arguments_problem
+
+        tail = ". Correct the arguments and call the tool again."
+        rules = {"type": [{"a": 1}, "integer"], "minimum": 1}
+        self.assertEqual(
+            "The arguments of the tool t are not valid: the arguments must be >= 1" + tail,
+            tool_arguments_problem("t", rules, 0),
+        )
+        rules = {"type": [["string"], {"a": 1}, "string"], "enum": [-3]}
+        self.assertEqual(
+            "The arguments of the tool t are not valid: the arguments must be equal to one of the allowed values"
+            + tail,
+            tool_arguments_problem("t", rules, "abcdef"),
+        )
+        self.assertIsNone(tool_arguments_problem("t", {"type": [{"a": 1}, "integer"]}, 5))

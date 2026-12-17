@@ -361,7 +361,10 @@ export class LocalConnection implements ChatConnection {
   /** Follows one event of the agent: the end of the turn, the usage, or a thing to show. */
   #follow(event: AgentEvent, run: AgentRun): void {
     if (event.type === 'machine' && event.machine === 'turn') {
-      run.end = TURN_END_OF[event.event] ?? run.end
+      const { event: name } = event
+      if (typeof name === 'string' && Object.hasOwn(TURN_END_OF, name)) {
+        run.end = TURN_END_OF[name] ?? run.end
+      }
     }
     if (event.type !== 'usage') {
       this.#apply(event, run.turn, run.callId)
