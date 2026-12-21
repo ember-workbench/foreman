@@ -1,5 +1,5 @@
 {
-  "repo": "joegaudet/foreman",
+  "repo": "ember-workbench/foreman",
   "node": "24.11.1",
   "npm": {
     "packages": "packages/*",
