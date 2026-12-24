@@ -33,7 +33,7 @@ export interface GitSkillStore extends SkillStore {
 /** Makes a store on a git repository. It throws `SkillStoreError` when `dir` is not in one. */
 export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitSkillStore> {
   const program = options.git ?? 'git'
-  const folder = posix.normalize(options.folder ?? '.')
+  const folder = posix.join(options.folder ?? '.', '.').replace(/(?<=.)\/$/, '')
   const root = join(options.dir, folder)
   const queue = serial()
   const identity = options.author

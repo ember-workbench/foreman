@@ -88,6 +88,15 @@ describe('gitSkillStore', () => {
 
   const skillA = { name: 'a', description: 'A.', body: 'One.\n' }
 
+  it('reads an old version from a folder with a slash at the end', async () => {
+    for (const folder of ['skills/', './']) {
+      const store = await gitSkillStore({ dir: await fresh(), folder })
+      await store.put(skillA)
+      await store.put({ ...skillA, body: 'Two.\n' })
+      expect((await store.get('a', { version: 1 }))?.skill).toEqual(skillA)
+    }
+  })
+
   it('has no version of a bad name or of a skill that is not there', async () => {
     const dir = await fresh()
     const store = await gitSkillStore({ dir })
