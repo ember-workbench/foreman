@@ -104,6 +104,12 @@ export interface McpClientInfo {
   version: string
 }
 
+/**
+ * The longest time that a timer can have (about 24 days). The SDK ends each request after one
+ * minute, and a turn or an approval can take longer. The signal stops such a request.
+ */
+export const NO_TIMEOUT = 2 ** 31 - 1
+
 const DEFAULT_INFO: McpClientInfo = { name: 'foreman', version: '0.0.0' }
 
 /** The params of an elicitation request of a server: a form, or a URL to open. */
@@ -171,7 +177,10 @@ export class McpClient {
     return tools
   }
 
-  /** Calls a tool. A protocol error throws McpError; a tool error gives `ok: false`. */
+  /**
+   * Calls a tool. A protocol error throws McpError; a tool error gives `ok: false`. A call with
+   * `onProgress` has no time limit: the signal stops it.
+   */
   async callTool(
     name: string,
     args: JsonObject,
@@ -187,7 +196,8 @@ export class McpClient {
               onprogress: progress => {
                 if (progress.message) onProgress(progress.message)
               },
-              resetTimeoutOnProgress: true,
+              // The caller watches the call, and a person can take long to answer.
+              timeout: NO_TIMEOUT,
             }
           : {}),
       })

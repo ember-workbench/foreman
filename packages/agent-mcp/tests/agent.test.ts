@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js'
@@ -464,6 +464,26 @@ describe('McpAgent', () => {
     ])
     expect(asked).toEqual(['t2'])
     await agent.close()
+  })
+
+  it('waits longer than one minute for a person', async () => {
+    vi.useFakeTimers()
+    try {
+      const served = new ScriptedAgent('served', [contractScript('approval')], {
+        tools: [contractTool('ask')],
+      })
+      const { agent } = servedAgent(served)
+      const approve = () =>
+        new Promise<{ approved: true }>(resolve =>
+          setTimeout(() => resolve({ approved: true }), 10 * 60_000),
+        )
+      const turn = collect(agent.run({ turnId: 't1', history: [prompt] }, { approve }))
+      await vi.advanceTimersByTimeAsync(11 * 60_000)
+      expect((await turn).result.state).toBe('done')
+      await agent.close()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps the connection after an error of the tool', async () => {

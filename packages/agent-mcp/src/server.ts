@@ -9,6 +9,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import type { CallToolResult, ServerNotification } from '@modelcontextprotocol/sdk/types.js'
 import type { JsonObject, ProviderMessage } from '@foreman-ts/protocol'
 import { TOOL_CALL_META } from './agent'
+import { NO_TIMEOUT } from './client'
 
 /** The input of one turn: the input of a core `Agent`. */
 export interface ServedInput {
@@ -212,7 +213,7 @@ export function agentMcpServer(agent: ServableAgent, options: AgentMcpServerOpti
           },
         },
       },
-      { signal },
+      { signal, timeout: NO_TIMEOUT },
     )
     return answer.action === 'accept'
       ? { approved: true }
