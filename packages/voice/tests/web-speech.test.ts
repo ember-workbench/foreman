@@ -72,6 +72,14 @@ describe('webSpeechRecognition', () => {
     await expect(session.stop()).rejects.toThrow('not-allowed')
   })
 
+  it('gives the text when the browser heard no more speech', async () => {
+    const recognition = new FakeRecognition()
+    const session = await webSpeechRecognition({ recognition: () => recognition }).listen()
+    recognition.onerror?.({ error: 'no-speech' })
+    recognition.onend?.()
+    expect(await session.stop()).toBe(RECORDED_PHRASE)
+  })
+
   it('aborts when the signal aborted before it listens', async () => {
     const recognition = new FakeRecognition()
     await webSpeechRecognition({ recognition: () => recognition }).listen({

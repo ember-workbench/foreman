@@ -81,7 +81,8 @@ export function webSpeechRecognition(options: WebSpeechRecognitionOptions = {}):
         })
       }
       recognition.onerror = event => {
-        error = event.error
+        // The browser gives `no-speech` after a time of silence. The text before it is good.
+        if (event.error !== 'no-speech') error = event.error
       }
       recognition.onend = () => {
         ended = true
