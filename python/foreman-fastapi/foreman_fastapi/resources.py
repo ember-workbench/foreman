@@ -281,16 +281,20 @@ class Resources:
             listener(change)
         return record
 
-    def _keep(self, record, before):
+    def _check_links(self, record, before):
+        """Checks that each new identifier of a record exists. An identifier that the record had
+        before can name a deleted resource, so a tool call can still end when its tool is gone."""
         for name, value in record["relationships"].items():
+            kept = identifiers(before["relationships"].get(name)) if before else []
             for identifier in identifiers(value):
-                if identifier["type"] in TYPES and self.store.get(identifier["type"], identifier["id"]) is not None:
+                type_, id = identifier["type"], identifier["id"]
+                if any(old["type"] == type_ and old["id"] == id for old in kept):
                     continue
-                raise ResourceError(
-                    "invalid",
-                    f"No {identifier['type']} has the id {identifier['id']}.",
-                    f"/data/relationships/{name}",
-                )
+                if type_ not in TYPES or self.store.get(type_, id) is None:
+                    raise ResourceError("invalid", f"No {type_} has the id {id}.", f"/data/relationships/{name}")
+
+    def _keep(self, record, before):
+        self._check_links(record, before)
         if registry_kind(record["type"]):
             self._registry_rules(record, before)
         self.store.put(record)

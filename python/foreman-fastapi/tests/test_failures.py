@@ -77,6 +77,18 @@ class ResourceRaceTest(unittest.TestCase):
         results = together(*[lambda: self.resources.create("session", body)] * 2)
         self.assertEqual(["conflict"], [r.code for r in results if isinstance(r, ResourceError)])
 
+    def test_a_change_passes_when_the_related_resource_is_gone(self):
+        tool = self.resources.insert("tool", {"attributes": {"name": "search"}})
+        relationships = {"tool": _ref("tool", tool["id"])}
+        call = self.resources.insert("tool-call", {"attributes": {"name": "search"}, "relationships": relationships})
+        self.resources.delete("tool", tool["id"])
+        changed = self.resources.patch("tool-call", call["id"], {"state": "denied"})
+        self.assertEqual("denied", changed["attributes"]["state"])
+        self.assertEqual(relationships, changed["relationships"])
+        with self.assertRaises(ResourceError) as raised:
+            self.resources.patch("tool-call", call["id"], {}, {"tool": _ref("tool", "none")})
+        self.assertEqual("/data/relationships/tool", raised.exception.pointer)
+
 
 class FakeProvider:
     """A provider that runs `chat(cancel, on_text)` of the test."""
