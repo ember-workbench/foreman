@@ -42,6 +42,10 @@ def urllib_transport(url, headers, body):
     return response.status, iter(lambda: response.read1(65536), b"")
 
 
+def _data_of(block):
+    return "\n".join(line[5:].strip() for line in block.decode("utf-8").splitlines() if line.startswith("data:"))
+
+
 def _events(chunks, cancel):
     """The `data` of each server-sent event, as parsed JSON. "[DONE]" ends the stream."""
     buffer = b""
@@ -50,9 +54,7 @@ def _events(chunks, cancel):
             raise ProviderError("The turn was stopped.", code="cancelled")
         *blocks, buffer = _EVENT_END.split(buffer + chunk)
         for block in blocks:
-            data = "\n".join(
-                line[5:].strip() for line in block.decode("utf-8").splitlines() if line.startswith("data:")
-            )
+            data = _data_of(block)
             if data == "[DONE]":
                 yield DONE
                 return
@@ -232,21 +234,27 @@ class OpenAIProvider:
     @staticmethod
     def _convert(message):
         """One message of the request as the messages of the Chat Completions API."""
-        out = []
-        text = "".join(p["text"] for p in message["parts"] if p["type"] == "text")
-        calls = [
-            {"id": p["id"], "type": "function", "function": {"name": p["name"], "arguments": json.dumps(p["arguments"])}}
-            for p in message["parts"]
-            if p["type"] == "tool-use"
-        ]
-        if text or calls:
-            out.append({"role": message["role"], "content": text or None, **({"tool_calls": calls} if calls else {})})
-        out += [
+        results = [
             {"role": "tool", "tool_call_id": p["toolCall"], "content": _result_text(p)}
             for p in message["parts"]
             if p["type"] == "tool-result"
         ]
-        return out
+        return OpenAIProvider._spoken(message) + results
+
+    @staticmethod
+    def _spoken(message):
+        """The message with the text and the tool calls, or [] when it has none."""
+        text = "".join(p["text"] for p in message["parts"] if p["type"] == "text")
+        calls = [OpenAIProvider._call(p) for p in message["parts"] if p["type"] == "tool-use"]
+        if not (text or calls):
+            return []
+        spoken = {"role": message["role"], "content": text or None}
+        return [{**spoken, "tool_calls": calls} if calls else spoken]
+
+    @staticmethod
+    def _call(part):
+        function = {"name": part["name"], "arguments": json.dumps(part["arguments"])}
+        return {"id": part["id"], "type": "function", "function": function}
 
     def _body(self, request):
         body = {

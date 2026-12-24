@@ -128,6 +128,10 @@ def _results_after(messages, index):
     return results, index
 
 
+def _texts_of(message):
+    return [part for part in message["parts"] if part["type"] == "text" and part["text"]]
+
+
 def _add(usage, more):
     return {key: usage.get(key, 0) + more.get(key, 0) for key in NO_USAGE}
 
@@ -274,15 +278,18 @@ class Runtime:
             self._writer.fire(call, "deny", error, session_id=session_id)
             return None, error
         call = self._writer.fire(call, "approve", session_id=session_id)
-        use = {"name": call["attributes"]["name"], "arguments": call["attributes"]["arguments"]}
-        result, error = None, None
-        try:
-            result = self._invoke(turn_id, session_id, call, tool, use)
-        except Exception as failure:  # The error of a tool goes to the history.
-            error = str(failure) or type(failure).__name__
+        result, error = self._try_invoke(turn_id, session_id, call, tool)
         event, args = ("succeed", ()) if error is None else ("fail", (error,))
         self._writer.fire(call, event, *args, attributes={"result": result}, session_id=session_id)
         return result, error
+
+    def _try_invoke(self, turn_id, session_id, call, tool):
+        """Runs the tool of a stored call. Gives (result, error)."""
+        use = {"name": call["attributes"]["name"], "arguments": call["attributes"]["arguments"]}
+        try:
+            return self._invoke(turn_id, session_id, call, tool, use), None
+        except Exception as failure:  # The error of a tool goes to the history.
+            return None, str(failure) or type(failure).__name__
 
     def wait(self, timeout=None):
         """Waits for the runs of this process to end. For tests and shutdown."""
@@ -502,17 +509,12 @@ class Runtime:
         text, the signed thinking, and each tool call (a tool-use part) with its result. A call
         with no result (a stopped turn) and a result with no call are left out, because the
         model APIs refuse them. An assistant message with only thinking is left out too."""
-        messages = [
-            message["attributes"]
-            for turn in self.resources.list("turn", {"session": session_id})
-            if turn["id"] != turn_id
-            for message in self.resources.list("message", {"turn": turn["id"]})
-        ]
+        messages = self._stored_messages(session_id, turn_id)
         history, index = [], 0
         while index < len(messages):
             message = messages[index]
             index += 1
-            texts = [part for part in message["parts"] if part["type"] == "text" and part["text"]]
+            texts = _texts_of(message)
             if message["role"] == "user" and texts:
                 history.append({"role": "user", "parts": texts})
             if message["role"] != "assistant":
@@ -521,18 +523,31 @@ class Runtime:
             history += self._assistant_history(message, texts, results)
         return history
 
-    def _assistant_history(self, message, texts, results):
-        """The messages of the model for one stored assistant message and the results after it."""
+    def _stored_messages(self, session_id, turn_id):
+        """The attributes of the messages of the other turns of the session, in order."""
+        return [
+            message["attributes"]
+            for turn in self.resources.list("turn", {"session": session_id})
+            if turn["id"] != turn_id
+            for message in self.resources.list("message", {"turn": turn["id"]})
+        ]
+
+    def _tool_uses(self, message, results):
+        """The tool calls of a stored message that have a result, for the model."""
         calls = [
             self.resources.get("tool-call", part["toolCall"])
             for part in message["parts"]
             if part["type"] == "tool-call" and part["toolCall"] in results
         ]
-        uses = [
+        return [
             {"type": "tool-use", "id": call["id"], "name": call["attributes"]["name"], "arguments": call["attributes"]["arguments"]}
             for call in calls
             if call
         ]
+
+    def _assistant_history(self, message, texts, results):
+        """The messages of the model for one stored assistant message and the results after it."""
+        uses = self._tool_uses(message, results)
         thinking = [part for part in message["parts"] if part["type"] == "thinking" and part.get("signature")]
         out = []
         if texts or uses:

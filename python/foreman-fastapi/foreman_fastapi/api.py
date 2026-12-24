@@ -97,9 +97,12 @@ def _route_of(path):
     action = _action_of(type_, segments)
     if type_ is None or (len(segments) > 2 and segments[2] != action):
         return protocol.API_BASE + "/*", None
-    item = len(segments) >= 2 and segments[1] != ""
-    tail = f"/{action}" if len(segments) == 3 else ""
-    return f"{protocol.API_BASE}/{segments[0]}" + ("/{id}" if item else "") + tail, type_
+    return f"{protocol.API_BASE}/{segments[0]}" + _item_route(segments, action), type_
+
+
+def _item_route(segments, action):
+    item = "/{id}" if len(segments) >= 2 and segments[1] != "" else ""
+    return f"{item}/{action}" if len(segments) == 3 else item
 
 
 class _Call:
@@ -134,6 +137,11 @@ def _related_data_id(record, name):
 def _page_size_ok(size):
     """True when `page[size]` is not there, or is a whole number from 1 to the largest page."""
     return size is None or (_WHOLE.match(size) is not None and 1 <= int(size) <= MAX_PAGE_SIZE)
+
+
+def _next_link(type_, params, next_id):
+    kept = [(key, value) for key, value in params if key != "page[after]"]
+    return f"{resource_path(type_)}?{urlencode([*kept, ('page[after]', next_id)])}"
 
 
 def _present(record):
@@ -353,8 +361,7 @@ class Api:
         records, next_id = self.resources.page(type_, _filters_of(params), after, None if size is None else int(size))
         body = {"data": [_present(r) for r in records]}
         if next_id is not None:
-            kept = [(key, value) for key, value in params if key != "page[after]"] + [("page[after]", next_id)]
-            body["links"] = {"next": f"{resource_path(type_)}?{urlencode(kept)}"}
+            body["links"] = {"next": _next_link(type_, params, next_id)}
         return Response(200, body)
 
     def _create(self, type_, body, principal):
@@ -522,12 +529,17 @@ class Api:
                 self.resources.delete("turn", turn["id"])
                 self._check_turn_session(turn["attributes"], session)
                 raise ResourceError("conflict", "The session is not ready for an agent turn.")
-            mode = turn["attributes"].get("mode")
-            if mode is not None and session["attributes"]["state"] == "idle" and mode != session["attributes"]["mode"]:
-                session = writer.fire(session, "setMode", mode, session_id=session_id)
+            session = self._set_mode(writer, session, turn["attributes"].get("mode"))
             writer.fire(session, "submit", agents, session_id=session_id, mode=session["attributes"]["mode"])
         self.runtime.start(turn, session_id, agents)
         return self.resources.find("turn", turn["id"])
+
+    @staticmethod
+    def _set_mode(writer, session, mode):
+        """The mode of a turn becomes the mode of its idle session. Gives the session."""
+        if mode is None or session["attributes"]["state"] != "idle" or mode == session["attributes"]["mode"]:
+            return session
+        return writer.fire(session, "setMode", mode, session_id=session["id"])
 
     def _start_turn(self, turn, session_id):
         """Calls the run_turn hook in an `invoke_agent` span. The span ends when the hook returns,
@@ -586,6 +598,10 @@ class Api:
         self._resume(answered, approved)
         return answered
 
+    def _session_of_turn(self, turn_id):
+        turn = self.resources.get("turn", turn_id)
+        return ((turn or {}).get("relationships", {}).get("session") or {}).get("data", {}).get("id")
+
     def _resume(self, approval, approved):
         """Sends `tool.resume` to the room of the session, and wakes the waiting tool call."""
         tool_call = _related_data_id(approval, "toolCall")
@@ -593,8 +609,7 @@ class Api:
         if tool_call is None or turn_id is None:
             return
         reason = None if approved else runtime.DENIED
-        turn = self.resources.get("turn", turn_id)
-        session_id = ((turn or {}).get("relationships", {}).get("session") or {}).get("data", {}).get("id")
+        session_id = self._session_of_turn(turn_id)
         if self._bridge is not None and session_id is not None:
             event = {"type": "tool.resume", "toolCall": tool_call, "turn": turn_id, "approval": approval["id"], "approved": approved}
             self._bridge.emit(session_id, {**event, **({"reason": reason} if reason else {})})

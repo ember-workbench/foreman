@@ -62,29 +62,9 @@ class Foreman:
 
     # skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
     def __init__(
-        self,
-        authenticate,
-        authorize=None,
-        store=None,
-        resources=None,
-        rate_limiter=None,
-        run_turn=None,
-        on_answer=None,
-        on_error=None,
-        clock=None,
-        ids=None,
-        dovetail=None,
-        tracer=None,
-        runtime=None,
-        provider_for=None,
-        tools=None,
-        webhooks=None,
-        prices=None,
-        max_steps=20,
-        content_store=None,
-        max_attachment_bytes=None,
-        vault=None,
-        hook_spawn=None,
+        self, authenticate, authorize=None, store=None, resources=None, rate_limiter=None, run_turn=None, on_answer=None,
+        on_error=None, clock=None, ids=None, dovetail=None, tracer=None, runtime=None, provider_for=None, tools=None,
+        webhooks=None, prices=None, max_steps=20, content_store=None, max_attachment_bytes=None, vault=None, hook_spawn=None,
     ):
         self.authenticate = authenticate
         self.authorize = authorize or (lambda *_: True)
@@ -96,37 +76,37 @@ class Foreman:
         self.bridge.server = self.dovetail
         self.bridge.track(self.resources)
         self.vault = vault
-        if provider_for is None and vault is not None:
-            provider_for = vault_provider_for(vault)
         if webhooks is not None:
             Hooks(self.resources, webhooks, on_error=on_error, spawn=hook_spawn).attach(self.bridge)
-        if runtime is None and run_turn is None and provider_for is not None:
-            runtime = self._runtime(
-                provider_for,
-                {"tools": tools, "webhooks": webhooks, "tracer": tracer, "prices": prices, "max_steps": max_steps},
-                on_error,
-            )
+        if runtime is None and run_turn is None:
+            options = {"tools": tools, "webhooks": webhooks, "tracer": tracer, "prices": prices, "max_steps": max_steps}
+            runtime = self._runtime(provider_for, options, on_error)
         self.runtime = runtime
-        limits = {} if max_attachment_bytes is None else {"max_attachment_bytes": max_attachment_bytes}
-        self.api = Api(
-            self.resources,
-            authenticate,
-            authorize=self.authorize,
-            rate_limiter=rate_limiter or RateLimiter(),
-            run_turn=run_turn,
-            on_answer=on_answer,
-            on_error=on_error,
-            bridge=self.bridge,
-            tracer=tracer,
-            runtime=runtime,
-            content_store=content_store,
-            **limits,
-        )
+        hooks = {"run_turn": run_turn, "on_answer": on_answer, "on_error": on_error, "tracer": tracer}
+        self.api = self._api(rate_limiter, content_store, max_attachment_bytes, hooks)
         self.router = self._routes()
 
     def _runtime(self, provider_for, options, on_error):
-        """The built-in runtime, for the options of the agent loop."""
+        """The built-in runtime, for the options of the agent loop, or None with no provider."""
+        if provider_for is None and self.vault is not None:
+            provider_for = vault_provider_for(self.vault)
+        if provider_for is None:
+            return None
         return Runtime(self.resources, bridge=self.bridge, provider_for=provider_for, on_error=on_error, **options)
+
+    def _api(self, rate_limiter, content_store, max_attachment_bytes, hooks):
+        limits = {} if max_attachment_bytes is None else {"max_attachment_bytes": max_attachment_bytes}
+        return Api(
+            self.resources,
+            self.authenticate,
+            authorize=self.authorize,
+            rate_limiter=rate_limiter or RateLimiter(),
+            bridge=self.bridge,
+            runtime=self.runtime,
+            content_store=content_store,
+            **hooks,
+            **limits,
+        )
 
     def app(self):
         """A FastAPI app with only the routes of Foreman."""

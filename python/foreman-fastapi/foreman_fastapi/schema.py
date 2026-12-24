@@ -124,15 +124,18 @@ def check_write(type_, body):
     problem = validate(schema(f"{pascal(type_)}Write"), body, "")
     if problem:
         raise _invalid(problem)
-    data = body["data"]
+    _check_relationships(type_, body["data"].get("relationships") or {})
+    return body["data"]
+
+
+def _check_relationships(type_, names):
     definitions = relationships(type_)
-    for name in (data.get("relationships") or {}):
+    for name in names:
         pointer = f"/data/relationships/{name}"
         if name not in definitions:
             raise ResourceError("invalid", f"{name} is not a relationship", pointer)
         if definitions[name]["read_only"]:
             raise ResourceError("invalid", f"{name} is read-only", pointer)
-    return data
 
 
 def check_attributes(type_, attributes):
@@ -192,12 +195,19 @@ def _same(left, right):
     return type(left) is type(right) and left == right
 
 
+def _type_problem(type_, value, pointer):
+    kinds = type_ if isinstance(type_, list) else [type_]
+    if any(_json_type(kind, value) for kind in kinds):
+        return None
+    return Problem("type", pointer, f"must be {','.join(kinds)}")
+
+
 def _literal_problem(rules, value, pointer):
     """The first problem of the keywords type, const and enum, or None."""
     if "type" in rules:
-        kinds = rules["type"] if isinstance(rules["type"], list) else [rules["type"]]
-        if not any(_json_type(kind, value) for kind in kinds):
-            return Problem("type", pointer, f"must be {','.join(kinds)}")
+        problem = _type_problem(rules["type"], value, pointer)
+        if problem:
+            return problem
     if "const" in rules and not _same(rules["const"], value):
         return Problem("const", pointer, "must be equal to constant")
     if "enum" in rules and not any(_same(item, value) for item in rules["enum"]):
@@ -234,11 +244,18 @@ def validate(rules, value, pointer):
     return _kind_problem(rules, value, pointer) or _combination_problem(rules, value, pointer)
 
 
-def _string_problem(rules, value, pointer):
+def _length_problem(rules, value, pointer):
     if "maxLength" in rules and len(value) > rules["maxLength"]:
         return Problem("maxLength", pointer, f"must NOT have more than {rules['maxLength']} characters")
     if "minLength" in rules and len(value) < rules["minLength"]:
         return Problem("minLength", pointer, f"must NOT have fewer than {rules['minLength']} characters")
+    return None
+
+
+def _string_problem(rules, value, pointer):
+    problem = _length_problem(rules, value, pointer)
+    if problem:
+        return problem
     if "pattern" in rules and not _pattern(rules["pattern"]).search(value):
         return Problem("pattern", pointer, f'must match pattern "{rules["pattern"]}"')
     pattern = FORMATS.get(rules.get("format", ""))
@@ -264,16 +281,24 @@ def _array_problem(rules, value, pointer):
     return None
 
 
-def _object_problem(rules, value, pointer):
+def _names_problem(rules, value, pointer):
+    """The first property that is missing or not allowed, or None."""
     for name in rules.get("required", []):
         if name not in value:
             return Problem("required", f"{pointer}/{name}", f"must have required property '{name}'", pointer)
-    properties = rules.get("properties", {})
     if rules.get("additionalProperties") is False:
+        properties = rules.get("properties", {})
         extra = next((name for name in value if name not in properties), None)
         if extra is not None:
             return Problem("additionalProperties", f"{pointer}/{extra}", "must NOT have additional properties", pointer)
-    for name, definition in properties.items():
+    return None
+
+
+def _object_problem(rules, value, pointer):
+    names = _names_problem(rules, value, pointer)
+    if names:
+        return names
+    for name, definition in rules.get("properties", {}).items():
         if name in value:
             problem = validate(definition, value[name], f"{pointer}/{name}")
             if problem:

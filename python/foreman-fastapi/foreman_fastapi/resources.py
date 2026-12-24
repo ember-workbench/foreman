@@ -125,6 +125,11 @@ def identifiers(value):
     ]
 
 
+def _keys(value):
+    """The (type, id) of each identifier of a relationship value."""
+    return [(identifier["type"], identifier["id"]) for identifier in identifiers(value)]
+
+
 def _iso(moment):
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
@@ -285,13 +290,13 @@ class Resources:
         """Checks that each new identifier of a record exists. An identifier that the record had
         before can name a deleted resource, so a tool call can still end when its tool is gone."""
         for name, value in record["relationships"].items():
-            kept = identifiers(before["relationships"].get(name)) if before else []
-            for identifier in identifiers(value):
-                type_, id = identifier["type"], identifier["id"]
-                if any(old["type"] == type_ and old["id"] == id for old in kept):
-                    continue
-                if type_ not in TYPES or self.store.get(type_, id) is None:
+            kept = _keys(before["relationships"].get(name)) if before else []
+            for type_, id in _keys(value):
+                if (type_, id) not in kept and not self._exists(type_, id):
                     raise ResourceError("invalid", f"No {type_} has the id {id}.", f"/data/relationships/{name}")
+
+    def _exists(self, type_, id):
+        return type_ in TYPES and self.store.get(type_, id) is not None
 
     def _keep(self, record, before):
         self._check_links(record, before)
