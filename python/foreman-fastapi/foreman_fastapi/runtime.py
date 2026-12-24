@@ -80,6 +80,12 @@ class Writer:
             self.bridge.emit(session_id, event_body)
         return updated
 
+    def cancel_calls(self, turn_id, session_id):
+        """Cancels the tool calls of a turn that have not ended."""
+        for call in self.resources.list("tool-call", {"turn": turn_id}):
+            if not ToolCallMachine(call["attributes"]["state"]).final:
+                self.fire(call, "cancel", session_id=session_id)
+
     def stop_session(self, session, session_id):
         """Stops a session that an agent turn or a handoff keeps busy."""
         if session is not None and session["attributes"]["state"] in BUSY:
@@ -94,9 +100,7 @@ def cancel_turn(resources, bridge, turn_id):
         return turn
     session_id = _related(turn, "session")
     turn = writer.fire(turn, "cancel", attributes={"endedAt": resources.now()}, session_id=session_id)
-    for call in resources.list("tool-call", {"turn": turn_id}):
-        if not ToolCallMachine(call["attributes"]["state"]).final:
-            writer.fire(call, "cancel", session_id=session_id)
+    writer.cancel_calls(turn_id, session_id)
     writer.stop_session(resources.get("session", session_id), session_id)
     return turn
 
@@ -301,13 +305,36 @@ class Runtime:
             self._run_agents(run, turn, session_id, agents)
         except _Stopped:
             pass
-        except Exception as error:  # A bug of the runtime must not end the process.
-            if self._on_error:
-                self._on_error(error)
+        except Exception as error:  # A failure must not end the process, or leave the session busy.
+            self._break(run, session_id, error)
         finally:
             with self.lock:
                 for turn_id in [t for t, r in self._runs.items() if r is run]:
                     del self._runs[turn_id]
+
+    def _report(self, error):
+        if self._on_error:
+            self._on_error(error)
+
+    def _break(self, run, session_id, error):
+        """A step outside the model failed (the provider, a stream or the store). The turns of the
+        run fail with their open tool calls, and the session goes idle."""
+        self._report(error)
+        message = str(error) or type(error).__name__
+        try:
+            with self.lock:
+                for turn_id in [t for t, r in self._runs.items() if r is run]:
+                    self._fail_turn(turn_id, session_id, message)
+                self._writer.stop_session(self.resources.get("session", session_id), session_id)
+        except Exception as failure:  # The store is down: nothing more can go to it.
+            self._report(failure)
+
+    def _fail_turn(self, turn_id, session_id, message):
+        turn = self.resources.get("turn", turn_id)
+        if turn is None or TurnMachine(turn["attributes"]["state"]).final:
+            return
+        self._writer.cancel_calls(turn_id, session_id)
+        self._writer.fire(turn, "fail", message, attributes={"endedAt": self.resources.now()}, session_id=session_id)
 
     def _run_agents(self, run, turn, session_id, agents):
         for index, agent_id in enumerate(agents):

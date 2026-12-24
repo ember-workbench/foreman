@@ -146,6 +146,53 @@ class ServerCase(unittest.TestCase):
             time.sleep(0.002)
 
 
+class RuntimeFailureTest(ServerCase):
+    def test_a_failure_of_the_run_ends_the_turn_and_frees_the_session(self):
+        def no_provider(agent, provider):
+            raise ProviderError("The agent has no provider.")
+
+        def broken(cancel, on_text):
+            raise ValueError("The answer is not JSON")
+
+        for options, message in (({"provider_for": no_provider}, "The agent has no provider."), ({"chat": broken}, "The answer is not JSON")):
+            self.serve(**options)
+            session_id, turn_id = self.turn()
+            self.foreman.runtime.wait(5)
+            turn = self.attributes("turn", turn_id)
+            self.assertEqual("error", turn["state"])
+            self.assertIsNotNone(turn["endedAt"])
+            self.assertEqual("idle", self.attributes("session", session_id)["state"])
+            self.assertEqual([message], [e["args"][0] for e in self.events if e.get("event") == "fail"])
+            self.assertEqual([message], [str(error) for error in self.errors])
+
+    def test_a_failure_cancels_the_open_tool_calls(self):
+        self.serve(lambda cancel, on_text: [{"type": "tool-use", "id": "u1", "name": "none", "arguments": {}}])
+        self.foreman.runtime._decide = lambda *_: 1 / 0
+        _, turn_id = self.turn()
+        self.foreman.runtime.wait(5)
+        [call] = self.resources.list("tool-call", {"turn": turn_id})
+        self.assertEqual("cancelled", call["attributes"]["state"])
+        self.assertEqual("error", self.attributes("turn", turn_id)["state"])
+
+    def test_a_failure_of_the_store_goes_to_on_error(self):
+        go = threading.Event()
+
+        def chat(cancel, on_text):
+            go.wait(5)
+            return [{"type": "text", "text": "ok"}]
+
+        self.serve(chat)
+        self.turn()
+
+        def down(*_):
+            raise OSError("The database is down")
+
+        self.resources.store.put = down
+        go.set()
+        self.foreman.runtime.wait(5)
+        self.assertEqual(["The database is down"] * 2, [str(error) for error in self.errors])
+
+
 class ApiRaceTest(ServerCase):
     def wait_chat(self, cancel, on_text):
         cancel.wait(5)
