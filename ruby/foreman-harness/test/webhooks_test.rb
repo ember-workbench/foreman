@@ -179,4 +179,15 @@ class WebhooksTest < Minitest::Test
     error = assert_raises(H::WebhookError) { H::Webhooks.http(timeout: 1).call("http://127.0.0.1:#{port}/", {}, "{}") }
     assert_match(/\AThe webhook call failed: /, error.message)
   end
+
+  def test_hooks_that_cannot_be_listed_do_not_stop_the_event
+    errors = []
+    resources = H::Resources.new
+    resources.define_singleton_method(:list) { |*| raise "No database." }
+    hooks = H::Hooks.new(resources: resources, webhooks: webhooks, spawn: ->(&work) { work.call }, on_error: ->(e) { errors << e.message })
+    hooks.dispatch({ "type" => "error" })
+    H::Hooks.new(resources: resources, webhooks: webhooks).dispatch({ "type" => "error" })
+    assert_equal ["No database."], errors
+    assert_empty @calls
+  end
 end

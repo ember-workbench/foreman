@@ -180,9 +180,7 @@ module Foreman
       def attach(bridge) = bridge.on_event { |event| dispatch(event) }
 
       def dispatch(event)
-        hooks = cached.select do |hook|
-          hook["attributes"]["enabled"] && self.class.matches?(hook["attributes"]["event"], event)
-        end
+        hooks = hooks_for(event)
         return if hooks.empty?
 
         @spawn.call do
@@ -195,6 +193,17 @@ module Foreman
       end
 
       private
+
+      # The enabled hooks of an event. With an error of the store, `on_error` gets it, and the
+      # event goes to no hook.
+      def hooks_for(event)
+        cached.select do |hook|
+          hook["attributes"]["enabled"] && self.class.matches?(hook["attributes"]["event"], event)
+        end
+      rescue StandardError => e
+        @on_error&.call(e)
+        []
+      end
 
       # The hook records, listed once and again only after a hook changes (not for each token).
       def cached = @lock.synchronize { @hooks ||= @resources.list("hook") }
