@@ -486,6 +486,31 @@ describe('McpAgent', () => {
     }
   })
 
+  it('connects again after the server closed the connection', async () => {
+    let connections = 0
+    let server = toolServer(() => ({ content: [] }))
+    const agent = new McpAgent({
+      name: 'remote',
+      tool: 'ask',
+      connect: async options => {
+        connections += 1
+        server = toolServer(() => ({ content: [{ type: 'text', text: `C${connections}` }] }))
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+        await server.connect(serverSide)
+        return McpClient.connect(clientSide, undefined, options)
+      },
+    })
+    const run = async (turnId: string) =>
+      (await collect(agent.run({ turnId, history: [prompt] }))).result
+    expect((await run('t1')).state).toBe('done')
+    await server.close()
+    expect((await run('t2')).error).toContain('Not connected')
+    const third = await run('t3')
+    expect(third.state).toBe('done')
+    expect(third.messages.at(-1)?.message.content).toEqual([{ type: 'text', text: 'C2' }])
+    await agent.close()
+  })
+
   it('keeps the connection after an error of the tool', async () => {
     let connections = 0
     let calls = 0

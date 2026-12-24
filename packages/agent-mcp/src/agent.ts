@@ -102,17 +102,21 @@ interface TurnContext {
   forms: number
 }
 
-/** Calls the agent tool. The progress, the end and the error go to the queue. */
-function startRemoteCall(client: McpClient, context: TurnContext, queue: AsyncQueue<Item>): void {
-  client
-    .callTool(context.config.tool, agentToolArguments(context.input.history), {
-      signal: context.turn.signal,
-      onProgress: text => queue.push({ kind: 'text', text }),
-    })
-    .then(
-      result => queue.push({ kind: 'end', ok: result.ok, text: result.text }),
-      (error: unknown) => queue.push({ kind: 'error', error }),
-    )
+/** The errors of the SDK for a connection that is closed. */
+const CLOSED = /Not connected|Connection closed/
+
+/** Calls the agent tool. The progress and the end go to the queue. */
+async function startRemoteCall(
+  client: McpClient,
+  context: TurnContext,
+  queue: AsyncQueue<Item>,
+): Promise<void> {
+  const args = agentToolArguments(context.input.history)
+  const { ok, text } = await client.callTool(context.config.tool, args, {
+    signal: context.turn.signal,
+    onProgress: piece => queue.push({ kind: 'text', text: piece }),
+  })
+  queue.push({ kind: 'end', ok, text })
 }
 
 /** Answers a form elicitation: the `elicit` function, a form step of the turn, or a decline. */
@@ -198,6 +202,13 @@ export class McpAgent implements Agent {
     return made
   }
 
+  /** Drops a connection that is closed, so the next turn connects again. */
+  #dropClosed(client: Promise<McpClient>, error: unknown): void {
+    if (this.#client !== client || !CLOSED.test(errorText(error))) return
+    this.#client = null
+    client.then(open => open.close()).catch(() => undefined)
+  }
+
   /** Closes the connection. The next turn connects again. */
   async close(): Promise<void> {
     const client = this.#client
@@ -215,13 +226,18 @@ export class McpAgent implements Agent {
   run(input: TurnInput, options: RunOptions = {}): AsyncGenerator<AgentEvent, TurnResult> {
     const config = this.config
     const getClient = () => this.client()
+    const dropClosed = this.#dropClosed.bind(this)
     const active = this.#active
     return runAgentTurn(input, options, {}, async function* (turn: AgentTurn) {
-      const client = await getClient()
+      const connection = getClient()
+      const client = await connection
       const queue = new AsyncQueue<Item>()
       active.add(queue)
       const context: TurnContext = { config, input, options, turn, streamed: false, forms: 0 }
-      startRemoteCall(client, context, queue)
+      startRemoteCall(client, context, queue).catch((error: unknown) => {
+        dropClosed(connection, error)
+        queue.push({ kind: 'error', error })
+      })
       try {
         while (!(yield* handleItem(context, await queue.next())));
       } finally {
