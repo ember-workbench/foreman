@@ -258,9 +258,12 @@ function* callChunks(
   ended: { calls: TextToolCall[] },
   options: ParseOptions,
 ): Generator<ProviderChunk, number> {
+  // The token limit can cut the arguments. A repair would close them, and the tool would run with
+  // a part of its input.
+  const repair = Boolean(options.repairTools) && state.finish !== 'length'
   let count = 0
   for (const call of state.calls.values()) {
-    const args = callArguments(call, Boolean(options.repairTools))
+    const args = callArguments(call, repair)
     if (!args) {
       yield* streamError(`The arguments of the tool call ${call.name} are not JSON: ${call.args}`)
       return -1

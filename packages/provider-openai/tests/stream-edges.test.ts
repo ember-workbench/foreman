@@ -64,6 +64,18 @@ describe('the edges of the stream parser', () => {
   const write = (args: string) =>
     choice({ tool_calls: [{ index: 0, id: 'c1', function: { name: 'write', arguments: args } }] })
 
+  it('does not repair arguments that the token limit cut', async () => {
+    const cut = '{"path":"a.txt","text":"The first ha'
+    expect(await run([write(cut), choice({}, 'length')], undefined, withTools)).toEqual([
+      { type: 'error', message: `The arguments of the tool call write are not JSON: ${cut}` },
+      { type: 'finish', reason: 'error' },
+    ])
+    const whole = await run([write('{"path":"a"}'), choice({}, 'length')], undefined, withTools)
+    expect(whole[0]).toMatchObject({ type: 'tool-call', arguments: { path: 'a' } })
+    const almost = await run([write("{'path':'a'}"), choice({}, 'stop')], undefined, withTools)
+    expect(almost[0]).toMatchObject({ type: 'tool-call', arguments: { path: 'a' } })
+  })
+
   it('reads an event with no delta and parts of a wrong type', async () => {
     const chunks = await run([
       { choices: [{ finish_reason: 3 }], usage: null, x_groq: {}, error: null },
