@@ -132,7 +132,7 @@ export class VoiceSession {
     const { stt } = this.#options
     this.machine.listen()
     const generation = this.#generation
-    this.#opening = (async () => {
+    const opening = (async () => {
       try {
         if (!stt) throw new Error('The voice session has no speech-to-text adapter')
         const session = await stt.listen(
@@ -146,11 +146,13 @@ export class VoiceSession {
         })
       } catch (error) {
         if (generation === this.#generation) this.#fail(error)
-      } finally {
-        this.#opening = null
       }
     })()
-    return this.#opening
+    this.#opening = opening
+    // A listen that was cancelled can end after the next one started.
+    return opening.finally(() => {
+      if (this.#opening === opening) this.#opening = null
+    })
   }
 
   /**

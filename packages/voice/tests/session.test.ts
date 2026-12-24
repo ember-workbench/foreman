@@ -193,6 +193,27 @@ describe('VoiceSession, races and failures', () => {
     await first
     expect(voice.state).toBe('speaking')
   })
+
+  it('stopListening waits for the second listen when a cancelled one opens late', async () => {
+    const opens: ((session: SpeechSession) => void)[] = []
+    const stt: SpeechToText = { listen: () => new Promise(resolve => opens.push(resolve)) }
+    const speech = (text: string): SpeechSession => ({
+      onTranscript: () => () => {},
+      stop: async () => text,
+      cancel: () => {},
+      amplitude: silentAmplitude,
+    })
+    const voice = new VoiceSession({ stt })
+    void voice.listen()
+    voice.cancel()
+    void voice.listen()
+    opens[0]?.(speech('old'))
+    await flush()
+    const stopped = voice.stopListening()
+    opens[1]?.(speech('new'))
+    expect(await stopped).toBe('new')
+    expect(voice.state).toBe('idle')
+  })
 })
 
 /** A PCM microphone and player that the test drives. */
