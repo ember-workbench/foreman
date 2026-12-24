@@ -249,4 +249,34 @@ class RuntimeTest < Minitest::Test
     assert_equal %w[error idle], [turn["attributes"]["state"], session["attributes"]["state"]]
     assert_equal "cancelled", @resources.list("tool-call", { "turn" => turn["id"] }).first["attributes"]["state"]
   end
+
+  # A provider that streams a part of an answer, and then runs the block.
+  class CutProvider
+    def initialize(&work) = @work = work
+
+    def chat(_request, cancel)
+      yield "The answer "
+      yield "is"
+      @work.call(cancel)
+      cancel.check!
+    end
+  end
+
+  def parts_of(turn)
+    @resources.list("message", { "turn" => turn["id"] }).map { |message| message["attributes"].values_at("role", "parts") }
+  end
+
+  def test_the_text_so_far_stays_when_the_model_fails
+    runtime(CutProvider.new { raise "No line." })
+    turn, = start
+    assert_equal "error", turn["attributes"]["state"]
+    assert_equal [["assistant", [{ "type" => "text", "text" => "The answer is" }]]], parts_of(turn)
+  end
+
+  def test_the_text_so_far_stays_after_a_stop
+    runtime(CutProvider.new { @runtime.stop(@resources.list("turn")[0]["id"]) })
+    turn, = start
+    assert_equal "cancelled", turn["attributes"]["state"]
+    assert_equal [["assistant", [{ "type" => "text", "text" => "The answer is" }]]], parts_of(turn)
+  end
 end

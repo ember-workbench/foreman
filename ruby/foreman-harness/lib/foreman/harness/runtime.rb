@@ -341,26 +341,37 @@ module Foreman
       def chat(run, provider, agent, tools)
         session_id = run.session_id
         turn = run.turn
-        cancel = run.cancel
         model = agent["attributes"]["model"]
         request = { "model" => model, "system" => agent["attributes"]["instructions"],
                     "messages" => history(session_id),
                     "tools" => tools.map { |tool| tool["attributes"].slice("name", "description", "inputSchema") } }
         message_id = SecureRandom.uuid
-        response = traced_chat(run, provider, request, message_id)
-        cancel.check!
+        response = streamed_chat(run, provider, request, message_id)
         account(session_id, turn["id"], model, response["usage"])
         store_message(turn, message_id, response["parts"])
         response
       end
 
-      # Calls the provider in a `chat` span, and sends the text of the model to the room.
-      def traced_chat(run, provider, request, message_id)
+      # Calls the provider. When a stop or an error cuts the answer, the store keeps the text that
+      # the clients have.
+      def streamed_chat(run, provider, request, message_id)
+        texts = []
+        traced_chat(run, provider, request, message_id, texts).tap { run.cancel.check! }
+      rescue StandardError
+        text = texts.join
+        store_message(run.turn, message_id, [{ "type" => "text", "text" => text }]) unless text.empty?
+        raise
+      end
+
+      # Calls the provider in a `chat` span, and sends the text of the model to the room and to
+      # `texts`.
+      def traced_chat(run, provider, request, message_id, texts)
         model = request["model"]
         attributes = { Telemetry::OPERATION_NAME => Telemetry::CHAT }
         attributes[Telemetry::REQUEST_MODEL] = model if model
         Telemetry.span(@tracer, "#{Telemetry::CHAT} #{model}".strip, :client, attributes) do |span|
           provider.chat(request, run.cancel) do |text|
+            texts << text
             @bridge&.emit(run.session_id,
                           { "type" => "token.delta", "turn" => run.turn["id"], "message" => message_id, "text" => text })
           end.tap do |answer|
