@@ -119,7 +119,10 @@ export function browserMicrophone(options: BrowserMicrophoneOptions = {}): Micro
       recorder.addEventListener('dataavailable', event => {
         if (event.data && event.data.size > 0) chunks.push(event.data)
       })
+      let closed = false
       const close = () => {
+        if (closed) return
+        closed = true
         if (recorder.state !== 'inactive') recorder.stop()
         level.close()
         stopTracks(stream)
@@ -358,9 +361,12 @@ export function browserPcmMicrophone(options: BrowserPcmMicrophoneOptions = {}):
         if (event.data instanceof Float32Array) onChunk(floatToPcm16(event.data))
       }
       source.connect(node)
+      let stopped = false
       return {
         amplitude: level,
         stop() {
+          if (stopped) return
+          stopped = true
           node.port.onmessage = null
           source.disconnect()
           node.disconnect()

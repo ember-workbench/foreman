@@ -119,7 +119,10 @@ export function deepgramLive(options: DeepgramLiveOptions): SpeechToText {
         socket.close()
         throw error
       }
+      let ended = false
       const end = () => {
+        if (ended) return
+        ended = true
         clearInterval(keepAlive)
         capture.stop()
       }
