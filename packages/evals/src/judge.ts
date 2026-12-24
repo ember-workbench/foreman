@@ -42,18 +42,35 @@ function judgePrompt(rubric: string, run: CaseRun): string {
   ].join('\n\n')
 }
 
-/** The verdict in the text of the judge: the first JSON object with a boolean `pass`. */
-function verdictOf(text: string): { pass: boolean; reason: string } | null {
-  const match = /\{[\s\S]*\}/.exec(text)
-  if (!match) return null
+interface Verdict {
+  pass: boolean
+  reason: string
+}
+
+/** The verdict in a JSON text, or null when the text is not an object with a boolean `pass`. */
+function parseVerdict(json: string): Verdict | null {
+  let value: JsonValue
   try {
-    const value: JsonValue = JSON.parse(match[0])
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
-    if (typeof value.pass !== 'boolean') return null
-    return { pass: value.pass, reason: typeof value.reason === 'string' ? value.reason : '' }
+    value = JSON.parse(json)
   } catch {
     return null
   }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  if (typeof value.pass !== 'boolean') return null
+  return { pass: value.pass, reason: typeof value.reason === 'string' ? value.reason : '' }
+}
+
+/**
+ * The verdict in the text of the judge: the text from the first to the last brace, or the first
+ * object with no braces in it when the judge wrote other braces around it.
+ */
+function verdictOf(text: string): Verdict | null {
+  const texts = [...(/\{[\s\S]*\}/.exec(text) ?? []), ...(text.match(/\{[^{}]*\}/g) ?? [])]
+  for (const json of texts) {
+    const verdict = parseVerdict(json)
+    if (verdict) return verdict
+  }
+  return null
 }
 
 /** A check that asks a judge model if the answer meets the rubric. */

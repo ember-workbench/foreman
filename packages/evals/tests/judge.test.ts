@@ -114,6 +114,15 @@ describe('llmJudge', () => {
     return report.cases[0].checks[0]
   }
 
+  it('finds the verdict when the text around it has braces', async () => {
+    expect(await judged('The set {a}: {"pass": true, "reason": "ok"} for {x}.')).toMatchObject({
+      pass: true,
+    })
+    expect(await judged('{"pass": false, "reason": "The code {} is empty."}')).toMatchObject({
+      message: 'The judge says: The code {} is empty.',
+    })
+  })
+
   it('takes no verdict from JSON with no boolean pass, and a verdict with no reason', async () => {
     expect((await judged('{"pass": "yes"}')).message).toContain('gave no verdict')
     expect((await judged('{ not json }')).message).toContain('gave no verdict')
