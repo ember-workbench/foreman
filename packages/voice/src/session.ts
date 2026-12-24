@@ -6,7 +6,12 @@ import { silentAmplitude, switchAmplitude } from './amplitude'
 import type { AmplitudeSource } from './amplitude'
 import { VoiceMachine } from './machine'
 import type { VoiceState } from './machine'
-import type { RealtimeEvent, RealtimeSession, RealtimeVoice } from './realtime'
+import type {
+  RealtimeConnectOptions,
+  RealtimeEvent,
+  RealtimeSession,
+  RealtimeVoice,
+} from './realtime'
 import type { Playback, SpeechSession, SpeechToText, TextToSpeech, Transcript } from './types'
 
 /** The microphone of the duplex mode: it gives PCM16 chunks all the time. */
@@ -103,22 +108,24 @@ export class VoiceSession {
   #source(): AmplitudeSource {
     switch (this.machine.value) {
       case 'listening':
-        return (
-          this.#listening?.amplitude ??
-          this.#capture?.amplitude ??
-          this.#realtime?.media?.input ??
-          silentAmplitude
-        )
+        return this.#input() ?? silentAmplitude
       case 'speaking':
-        return (
-          this.#playback?.amplitude ??
-          this.#realtime?.media?.output ??
-          this.#options.pcmPlayer?.amplitude ??
-          silentAmplitude
-        )
+        return this.#output() ?? silentAmplitude
       default:
         return silentAmplitude
     }
+  }
+
+  #input(): AmplitudeSource | undefined {
+    return this.#listening?.amplitude ?? this.#capture?.amplitude ?? this.#realtime?.media?.input
+  }
+
+  #output(): AmplitudeSource | undefined {
+    return (
+      this.#playback?.amplitude ??
+      this.#realtime?.media?.output ??
+      this.#options.pcmPlayer?.amplitude
+    )
   }
 
   #fail(error: unknown): void {
@@ -171,13 +178,18 @@ export class VoiceSession {
       if (generation !== this.#generation) return null
       const reply = text ? await this.#options.onTranscript?.(text) : null
       if (generation !== this.#generation) return text
-      if (typeof reply === 'string' && reply !== '' && this.#options.tts) void this.speak(reply)
-      else if (this.machine.can['finish']) this.machine.finish()
+      this.#answer(reply)
       return text
     } catch (error) {
       if (generation === this.#generation) this.#fail(error)
       return null
     }
+  }
+
+  /** Speaks the reply of the host. With no reply, the turn ends. */
+  #answer(reply: Awaited<ReturnType<TranscriptHandler>>): void {
+    if (typeof reply === 'string' && reply !== '' && this.#options.tts) void this.speak(reply)
+    else if (this.machine.can['finish']) this.machine.finish()
   }
 
   /**
@@ -240,72 +252,94 @@ export class VoiceSession {
    */
   async connect(): Promise<void> {
     if (!this.machine.can['connect']) return
-    const { realtime, pcmMicrophone, pcmPlayer } = this.#options
+    const { realtime } = this.#options
     this.machine.connect()
     const generation = this.#generation
     try {
       if (!realtime) throw new Error('The voice session has no realtime adapter')
-      const session = await realtime.connect(
-        pcmPlayer ? { playedMs: () => pcmPlayer.playedMs() } : {},
-      )
+      const session = await realtime.connect(this.#connectOptions())
       if (generation !== this.#generation) return session.close()
       this.#realtime = session
       session.on(event => this.#onRealtime(event, generation))
-      if (!session.media) {
-        if (!pcmMicrophone || !pcmPlayer)
-          throw new Error('The voice session needs a PCM microphone and a PCM player')
-        this.#stopIdle = pcmPlayer.onIdle(() => this.#onOutputIdle())
-        const capture = await pcmMicrophone.start(session.inputRate, pcm => session.sendAudio(pcm))
-        if (generation !== this.#generation) return capture.stop()
-        this.#capture = capture
-      }
+      if (!session.media) await this.#openPcm(session, generation)
+      if (generation !== this.#generation) return
       if (this.machine.can['connected']) this.machine.connected()
     } catch (error) {
       if (generation === this.#generation) this.#fail(error)
     }
   }
 
+  #connectOptions(): RealtimeConnectOptions {
+    const { pcmPlayer } = this.#options
+    return pcmPlayer ? { playedMs: () => pcmPlayer.playedMs() } : {}
+  }
+
+  /** Connects the PCM microphone and the PCM player to a session that has no `media`. */
+  async #openPcm(session: RealtimeSession, generation: number): Promise<void> {
+    const { pcmMicrophone, pcmPlayer } = this.#options
+    if (!pcmMicrophone || !pcmPlayer)
+      throw new Error('The voice session needs a PCM microphone and a PCM player')
+    this.#stopIdle = pcmPlayer.onIdle(() => this.#onOutputIdle())
+    const capture = await pcmMicrophone.start(session.inputRate, pcm => session.sendAudio(pcm))
+    if (generation !== this.#generation) return capture.stop()
+    this.#capture = capture
+  }
+
   #onRealtime(event: RealtimeEvent, generation: number): void {
     if (generation !== this.#generation) return
     this.#options.onRealtimeEvent?.(event)
-    const m = this.machine
-    const player = this.#options.pcmPlayer
     switch (event.type) {
-      case 'speech-stopped':
-        if (m.can['transcribe']) m.transcribe()
-        return
-      case 'audio':
-        this.#responseDone = false
-        player?.enqueue(event.pcm, event.sampleRate)
-        if (m.value !== 'speaking' && m.can['speak']) m.speak()
-        return
-      case 'interrupted':
-        player?.clear()
-        if (m.can['bargeIn']) m.bargeIn()
-        return
-      case 'response-done':
-        this.#responseDone = true
-        // With media (WebRTC), the speech ends on output-stopped, after response-done.
-        if (m.value === 'speaking' && !this.#realtime?.media && !player?.playing) m.finishSpeaking()
-        else if (m.value === 'thinking') m.finish()
-        return
-      case 'output-started':
-        if (m.value !== 'speaking' && m.can['speak']) m.speak()
-        return
-      case 'output-stopped':
-        if (m.value === 'speaking') m.finishSpeaking()
-        return
       case 'transcript':
         if (event.role === 'user' && event.final) void this.#utterance(event.text, generation)
         return
       case 'error':
         return this.#fail(event.message)
       case 'close':
-        if (m.value !== 'error' && m.can['disconnect']) this.disconnect()
+        if (this.machine.value !== 'error' && this.machine.can['disconnect']) this.disconnect()
         return
-      case 'speech-started':
-        return
+      default:
+        this.#onTurn(event)
     }
+  }
+
+  /** The events that move the turn: the end of the speech of the user, and the answer. */
+  #onTurn(event: RealtimeEvent): void {
+    const m = this.machine
+    switch (event.type) {
+      case 'speech-stopped':
+        if (m.can['transcribe']) m.transcribe()
+        return
+      case 'audio':
+        this.#responseDone = false
+        this.#options.pcmPlayer?.enqueue(event.pcm, event.sampleRate)
+        return this.#onOutputStarted()
+      case 'interrupted':
+        return this.#onInterrupted()
+      case 'response-done':
+        return this.#onResponseDone()
+      case 'output-started':
+        return this.#onOutputStarted()
+      case 'output-stopped':
+        if (m.value === 'speaking') m.finishSpeaking()
+    }
+  }
+
+  #onInterrupted(): void {
+    this.#options.pcmPlayer?.clear()
+    if (this.machine.can['bargeIn']) this.machine.bargeIn()
+  }
+
+  #onOutputStarted(): void {
+    if (this.machine.value !== 'speaking' && this.machine.can['speak']) this.machine.speak()
+  }
+
+  #onResponseDone(): void {
+    const m = this.machine
+    this.#responseDone = true
+    // With media (WebRTC), the speech ends on output-stopped, after response-done.
+    const played = !this.#realtime?.media && !this.#options.pcmPlayer?.playing
+    if (m.value === 'speaking' && played) m.finishSpeaking()
+    else if (m.value === 'thinking') m.finish()
   }
 
   #onOutputIdle(): void {

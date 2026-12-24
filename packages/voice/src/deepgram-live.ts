@@ -5,7 +5,7 @@
 import { onAbort } from './abort'
 import { Listeners } from './listeners'
 import { browserSocket, messageText } from './realtime'
-import type { WebSocketFactory } from './realtime'
+import type { WebSocketFactory, WebSocketLike } from './realtime'
 import type { PcmCapture, PcmMicrophone } from './session'
 import type { SpeechToText, Transcript } from './types'
 
@@ -54,6 +54,67 @@ function parseResult(text: string): Result | null {
   return { transcript: typeof transcript === 'string' ? transcript : '', final: is_final === true }
 }
 
+/** The final results of one listen, in order. */
+class Heard {
+  readonly #finals: string[] = []
+
+  text(partial = ''): string {
+    return [...this.#finals, partial].filter(part => part !== '').join(' ')
+  }
+
+  /** Gives the transcript so far with this result. */
+  add({ transcript, final }: Result): Transcript {
+    if (!final) return { text: this.text(transcript), final }
+    this.#finals.push(transcript)
+    return { text: this.text(), final }
+  }
+}
+
+/** Resolves when the socket opens. `onClose` runs on each close. */
+function opened(
+  socket: WebSocketLike,
+  signal: AbortSignal | undefined,
+  onClose: () => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const failed = () => reject(new Error('Deepgram live could not connect'))
+    socket.addEventListener('open', () => resolve())
+    socket.addEventListener('error', failed)
+    socket.addEventListener('close', () => {
+      failed()
+      onClose()
+    })
+    onAbort(signal, () => socket.close())
+  })
+}
+
+/** Opens the microphone, and sends each chunk of it as a binary message. */
+async function sendMicrophone(
+  microphone: PcmMicrophone,
+  sampleRate: number,
+  socket: WebSocketLike,
+): Promise<PcmCapture> {
+  return microphone.start(sampleRate, pcm => {
+    // A copy: the worklet can use its buffer again.
+    if (socket.readyState === 1) socket.send(new Int16Array(pcm))
+  })
+}
+
+/** Asks for the last results. Resolves when the server closes the socket, or after a time. */
+function lastResults(socket: WebSocketLike, onClose: Listeners<void>, ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => {
+      socket.close()
+      resolve()
+    }, ms)
+    onClose.add(() => {
+      clearTimeout(timer)
+      resolve()
+    })
+    if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'CloseStream' }))
+  })
+}
+
 /** Deepgram `/v1/listen` over a WebSocket: live speech to text with interim results. */
 export function deepgramLive(options: DeepgramLiveOptions): SpeechToText {
   const {
@@ -79,48 +140,31 @@ export function deepgramLive(options: DeepgramLiveOptions): SpeechToText {
       const base = options.url ?? 'wss://api.deepgram.com/v1/listen'
       const socket = factory(`${base}?${query}`, ['token', apiKey])
       const listeners = new Listeners<Transcript>()
-      const finals: string[] = []
-      const joined = (...parts: string[]) =>
-        [...finals, ...parts].filter(part => part !== '').join(' ')
+      const heard = new Heard()
       let closed = false
       const onClose = new Listeners<void>()
 
-      await new Promise<void>((resolve, reject) => {
-        const failed = () => reject(new Error('Deepgram live could not connect'))
-        socket.addEventListener('open', () => resolve())
-        socket.addEventListener('error', failed)
-        socket.addEventListener('close', () => {
-          closed = true
-          failed()
-          onClose.emit()
-        })
-        onAbort(signal, () => socket.close())
+      await opened(socket, signal, () => {
+        closed = true
+        onClose.emit()
       })
 
       socket.addEventListener('message', event =>
         messageText(event.data, text => {
           const result = parseResult(text)
-          if (!result) return
-          if (result.final) {
-            finals.push(result.transcript)
-            listeners.emit({ text: joined(), final: true })
-          } else listeners.emit({ text: joined(result.transcript), final: false })
+          if (result) listeners.emit(heard.add(result))
         }),
       )
       const keepAlive = setInterval(() => {
         if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'KeepAlive' }))
       }, keepAliveMs)
-      let capture: PcmCapture
-      try {
-        capture = await microphone.start(sampleRate, pcm => {
-          // A copy: the worklet can use its buffer again.
-          if (socket.readyState === 1) socket.send(new Int16Array(pcm))
-        })
-      } catch (error) {
-        clearInterval(keepAlive)
-        socket.close()
-        throw error
-      }
+      const capture = await sendMicrophone(microphone, sampleRate, socket).catch(
+        (error: unknown) => {
+          clearInterval(keepAlive)
+          socket.close()
+          throw error
+        },
+      )
       let ended = false
       const end = () => {
         if (ended) return
@@ -144,21 +188,9 @@ export function deepgramLive(options: DeepgramLiveOptions): SpeechToText {
         cancel,
         async stop() {
           end()
-          if (!closed) {
-            await new Promise<void>(resolve => {
-              const timer = setTimeout(() => {
-                socket.close()
-                resolve()
-              }, closeTimeoutMs)
-              onClose.add(() => {
-                clearTimeout(timer)
-                resolve()
-              })
-              if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'CloseStream' }))
-            })
-          }
+          if (!closed) await lastResults(socket, onClose, closeTimeoutMs)
           listeners.clear()
-          return joined()
+          return heard.text()
         },
       }
     },
