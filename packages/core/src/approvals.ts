@@ -69,6 +69,17 @@ function matches(rule: ArgumentRule, args: JsonObject): boolean {
   return value !== undefined && RULE_TESTS.every(test => test(rule, value))
 }
 
+/** The first of the strictest rules that match, or null when no rule matches. */
+function strictestRule(rules: ArgumentRule[], args: JsonObject): ApprovalDecision | null {
+  let decision: ApprovalDecision | null = null
+  for (const [index, rule] of rules.entries()) {
+    if (!matches(rule, args)) continue
+    if (!decision || STRICTNESS[rule.policy] > STRICTNESS[decision.policy])
+      decision = { policy: rule.policy, rule: index }
+  }
+  return decision
+}
+
 /**
  * Chooses the policy for one call. When rules match, the strictest of them wins (deny, then
  * ask, then auto). When no rule matches, the default policy applies. A tool with no approval
@@ -80,11 +91,5 @@ export function decideApproval(
 ): ApprovalDecision {
   if (approval === undefined) return { policy: 'auto' }
   if (typeof approval === 'string') return { policy: approval }
-  let decision: ApprovalDecision | null = null
-  for (const [index, rule] of (approval.rules ?? []).entries()) {
-    if (!matches(rule, args)) continue
-    if (!decision || STRICTNESS[rule.policy] > STRICTNESS[decision.policy])
-      decision = { policy: rule.policy, rule: index }
-  }
-  return decision ?? { policy: approval.policy }
+  return strictestRule(approval.rules ?? [], args) ?? { policy: approval.policy }
 }

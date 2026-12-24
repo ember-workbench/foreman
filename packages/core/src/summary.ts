@@ -80,18 +80,21 @@ export async function compactHistory(
 /** The longest text of one part in a transcript. */
 const PART_LIMIT = 2000
 
+const clip = (text: string) =>
+  text.length > PART_LIMIT ? `${text.slice(0, PART_LIMIT)} [...]` : text
+
+const speaker = (role: ProviderMessage['role']) => (role === 'user' ? 'User' : 'Assistant')
+
 function line(role: ProviderMessage['role'], part: ContentPart): string | null {
-  const clip = (text: string) =>
-    text.length > PART_LIMIT ? `${text.slice(0, PART_LIMIT)} [...]` : text
   switch (part.type) {
     case 'text':
-      return `${role === 'user' ? 'User' : 'Assistant'}: ${clip(part.text)}`
+      return `${speaker(role)}: ${clip(part.text)}`
     case 'tool-call':
       return `Assistant called ${part.name} with ${clip(JSON.stringify(part.arguments))}`
     case 'tool-result':
       return `Tool result ${part.id}${part.isError ? ' (error)' : ''}: ${clip(part.result)}`
     case 'image':
-      return `${role === 'user' ? 'User' : 'Assistant'}: [image ${part.mediaType}]`
+      return `${speaker(role)}: [image ${part.mediaType}]`
     case 'thinking':
       return null
   }

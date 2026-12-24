@@ -17,9 +17,19 @@ import { TURN_STATES } from '@foreman-ts/protocol'
 import { ToolCallMachine, TurnMachine } from '@foreman-ts/machines'
 import type { ModelPrice, TokenUsage } from './budget'
 import { costOf } from './budget'
+import type { CallGate, CallState } from './calls'
+import {
+  addTotals,
+  askPerson,
+  decideCall,
+  followSignal,
+  messageOf,
+  newResult,
+  resultPart,
+  untilAborted,
+} from './calls'
 import type {
   AgentEvent,
-  ApprovalRequest,
   FormAnswer,
   FormRequest,
   MachineUpdate,
@@ -43,46 +53,18 @@ export type RemoteOutcome = { ok: true; value: JsonValue } | { ok: false; error:
 /** The body of an adapter: it gives the events of one turn. */
 export type AgentTurnBody = (turn: AgentTurn) => AsyncIterable<AgentEvent>
 
-const DENIED = {
-  policy: 'The policy denies this call.',
-  noApprover: 'This call needs an approval, and nobody can approve it.',
-  user: (reason: string) => `The user denied this call (${reason}).`,
-}
-
-const reasonName = (reason: string | undefined) => reason?.trim().slice(0, 256) || 'user'
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const textOf = (value: JsonValue) => (typeof value === 'string' ? value : JSON.stringify(value))
 
-function abortError(): Error {
-  const error = new Error('The operation was aborted')
-  error.name = 'AbortError'
-  return error
+/** The names of the properties of a schema. */
+function fieldsOf({ properties }: JsonObject): string[] {
+  return typeof properties === 'object' && properties !== null && !Array.isArray(properties)
+    ? Object.keys(properties)
+    : []
 }
 
-/** Waits for the promise, or rejects when the signal aborts. */
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(abortError())
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(abortError())
-    signal.addEventListener('abort', onAbort, { once: true })
-    promise.then(
-      value => {
-        signal.removeEventListener('abort', onAbort)
-        resolve(value)
-      },
-      (error: unknown) => {
-        signal.removeEventListener('abort', onAbort)
-        reject(error)
-      },
-    )
-  })
-}
-
-interface CallState {
-  request: ToolCallRequest
-  machine: ToolCallMachine
+/** A call of the turn. The adapter runs a local call; the remote agent runs the others. */
+interface AgentCall extends CallState {
   local: boolean
-  outcome: ToolOutcome | null
 }
 
 /** The turn state of one run of an adapter. The methods give the events to yield. */
@@ -95,8 +77,8 @@ export class AgentTurn {
   #router: ToolRouter
   #price: ModelPrice | undefined
   #controller = new AbortController()
-  #calls = new Map<string, CallState>()
-  #queued: CallState[] = []
+  #calls = new Map<string, AgentCall>()
+  #queued: AgentCall[] = []
   #content: ContentPart[] = []
   #results: ContentPart[] = []
   #messageCount = 0
@@ -110,20 +92,8 @@ export class AgentTurn {
     const tools = config.tools ?? []
     this.#router = tools instanceof ToolRouter ? tools : new ToolRouter(tools)
     this.#price = config.price
-    this.#result = {
-      state: 'pending',
-      finishReason: null,
-      error: null,
-      messages: [],
-      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
-      costUsd: 0,
-      steps: 1,
-      summary: input.summary ?? null,
-    }
-    const outer = options.signal
-    if (outer?.aborted) this.#controller.abort(outer.reason)
-    else
-      outer?.addEventListener('abort', () => this.#controller.abort(outer.reason), { once: true })
+    this.#result = newResult(input, 1)
+    followSignal(this.#controller, options.signal)
   }
 
   /** Aborts when the caller stops the turn. Give it to each request of the adapter. */
@@ -194,7 +164,7 @@ export class AgentTurn {
     const events = this.#stream()
     this.#flushResults()
     const request: ToolCallRequest = { id, name, arguments: args }
-    const call: CallState = {
+    const call: AgentCall = {
       request,
       machine: new ToolCallMachine(),
       local: options.local === true,
@@ -232,7 +202,8 @@ export class AgentTurn {
   async *approveCall(id: string): AsyncGenerator<AgentEvent, boolean> {
     const call = this.#calls.get(id)
     if (!call || this.#ended || !call.machine.can.requestApproval) return false
-    yield* this.#ask(call)
+    const { name, arguments: args } = call.request
+    yield* askPerson(this.#gate(), call, this.#router.approval(name, args).rule)
     if (call.outcome === null) return true
     yield* this.#endCall(call, call.outcome)
     return false
@@ -250,11 +221,7 @@ export class AgentTurn {
   ): AsyncGenerator<AgentEvent, FormAnswer> {
     const form = this.#options.form
     if (!form || this.#ended) return { submitted: false }
-    const properties = schema.properties
-    const fields =
-      typeof properties === 'object' && properties !== null && !Array.isArray(properties)
-        ? Object.keys(properties)
-        : []
+    const fields = fieldsOf(schema)
     const request: FormRequest = { turnId: this.input.turnId, id, prompt, fields, schema }
     yield* this.#stream()
     yield this.#turnEvent('requestHuman', 'form')
@@ -280,24 +247,21 @@ export class AgentTurn {
     return [...this.startCall(id), ...this.#endCall(call, full)]
   }
 
+  #runLocal(request: ToolCallRequest): Promise<ToolOutcome> {
+    const { turnId } = this.input
+    return this.#router.run(request, { toolCallId: request.id, turnId, signal: this.signal })
+  }
+
   /** Decides and runs the local calls (ADR 0016), and gives their results for the model. */
   async *runTools(): AsyncGenerator<AgentEvent, ContentPart[]> {
     const calls = this.#queued
     this.#queued = []
     if (calls.length === 0) return []
     for (const call of calls) yield this.#turnEvent('requestTool', call.request.id)
-    for (const call of calls) yield* this.#decide(call)
+    for (const call of calls) yield* decideCall(this.#gate(), call)
     const running = calls.filter(call => call.outcome === null)
     const outcomes = await untilAborted(
-      Promise.all(
-        running.map(call =>
-          this.#router.run(call.request, {
-            toolCallId: call.request.id,
-            turnId: this.input.turnId,
-            signal: this.signal,
-          }),
-        ),
-      ),
+      Promise.all(running.map(call => this.#runLocal(call.request))),
       this.signal,
     )
     for (const [index, call] of running.entries()) call.outcome = outcomes[index]
@@ -306,7 +270,7 @@ export class AgentTurn {
       const outcome = call.outcome
       if (!outcome) throw new Error(`AgentTurn: the call ${call.request.id} has no outcome`)
       yield* this.#endCall(call, outcome)
-      parts.push(this.#resultPart(call.request.id, outcome))
+      parts.push(resultPart(call.request.id, outcome))
     }
     return parts
   }
@@ -317,13 +281,7 @@ export class AgentTurn {
    */
   usage(usage: TokenUsage, costUsd?: number): AgentEvent[] {
     costUsd ??= this.#price ? costOf(this.#price, usage) : 0
-    const total = this.#result.usage
-    this.#result.usage = {
-      inputTokens: total.inputTokens + usage.inputTokens,
-      outputTokens: total.outputTokens + usage.outputTokens,
-      cacheReadTokens: total.cacheReadTokens + (usage.cacheReadTokens ?? 0),
-      cacheWriteTokens: total.cacheWriteTokens + (usage.cacheWriteTokens ?? 0),
-    }
+    this.#result.usage = addTotals(this.#result.usage, usage)
     this.#result.costUsd += costUsd
     return [{ type: 'usage', usage, costUsd }]
   }
@@ -400,72 +358,20 @@ export class AgentTurn {
     this.#flushContent()
     events.push(this.#turnEvent('receiveToolResult', call.request.id))
     events.push({ type: 'tool-result', toolCall: call.request.id, outcome })
-    this.#results.push(this.#resultPart(call.request.id, outcome))
+    this.#results.push(resultPart(call.request.id, outcome))
     return events
   }
 
-  #resultPart(id: string, outcome: ToolOutcome): ContentPart {
-    return outcome.ok
-      ? { type: 'tool-result', id, result: outcome.text }
-      : { type: 'tool-result', id, result: outcome.error, isError: true }
-  }
-
-  /** Applies the approval policy: `run`, `deny`, or a person decides. */
-  async *#decide(call: CallState): AsyncGenerator<AgentEvent> {
-    const { request } = call
-    const invalid = this.#router.check(request)
-    if (invalid !== null) {
-      call.outcome = { ok: false, error: invalid }
-      yield this.#callEvent(call, 'run')
-      return
-    }
-    const decision = this.#router.approval(request.name, request.arguments)
-    const deny = (reason: string, message: string): AgentEvent => {
-      call.outcome = { ok: false, error: message }
-      return this.#callEvent(call, 'deny', reason)
-    }
-    if (decision.policy === 'auto') {
-      yield this.#callEvent(call, 'run')
-      return
-    }
-    if (decision.policy === 'deny') {
-      yield deny('policy', DENIED.policy)
-      return
-    }
-    yield* this.#ask(call)
-  }
-
-  /** A person decides the call: `requestApproval`, then `approve` or `deny`. */
-  async *#ask(call: CallState): AsyncGenerator<AgentEvent> {
-    const { request } = call
-    const decision = this.#router.approval(request.name, request.arguments)
-    const deny = (reason: string, message: string): AgentEvent => {
-      call.outcome = { ok: false, error: message }
-      return this.#callEvent(call, 'deny', reason)
-    }
-    const approve = this.#options.approve
-    if (!approve) {
-      yield deny('no-approver', DENIED.noApprover)
-      return
-    }
-    const approval: ApprovalRequest = {
+  /** What the approval of a call needs from the turn. */
+  #gate(): CallGate {
+    return {
       turnId: this.input.turnId,
-      toolCall: request.id,
-      name: request.name,
-      arguments: request.arguments,
-      rule: decision.rule ?? null,
+      router: this.#router,
+      approve: this.#options.approve,
+      signal: this.signal,
+      turnEvent: (event, ...args) => this.#turnEvent(event, ...args),
+      callEvent: (call, event, ...args) => this.#callEvent(call, event, ...args),
     }
-    yield this.#callEvent(call, 'requestApproval')
-    yield this.#turnEvent('requestHuman', 'approval')
-    yield { type: 'approval', request: approval }
-    const answer = await untilAborted(approve(approval, this.signal), this.signal)
-    yield this.#turnEvent('answerHuman')
-    if (answer.approved) {
-      yield this.#callEvent(call, 'approve')
-      return
-    }
-    const reason = reasonName(answer.reason)
-    yield deny(reason, DENIED.user(reason))
   }
 
   #turnEvent(event: TurnEventName, ...args: string[]): MachineUpdate {
@@ -535,6 +441,41 @@ export class AgentTurn {
 
 const ABORTED = Symbol('aborted')
 
+/** Gives the events of the body, until it returns or the signal aborts. */
+async function* playBody(
+  turn: AgentTurn,
+  iterator: AsyncIterator<AgentEvent>,
+): AsyncGenerator<AgentEvent> {
+  const { signal } = turn
+  const aborted = new Promise<typeof ABORTED>(resolve =>
+    signal.addEventListener('abort', () => resolve(ABORTED), { once: true }),
+  )
+  let open = true
+  try {
+    for (;;) {
+      const next = await Promise.race([iterator.next(), aborted])
+      if (next === ABORTED) {
+        open = false
+        void iterator.return?.().catch(() => undefined)
+        return
+      }
+      yield* turn.takeMessages()
+      if (next.done) {
+        open = false
+        return
+      }
+      yield next.value
+      yield* turn.takeMessages()
+    }
+  } catch (error) {
+    open = false
+    throw error
+  } finally {
+    // The caller stopped reading: the body closes its connection or its process.
+    if (open) await iterator.return?.()
+  }
+}
+
 /**
  * Runs the body of an adapter as one turn. The last event is `done`. When the body returns,
  * the turn finishes. When it throws, the turn fails with the message of the error. When the
@@ -548,42 +489,14 @@ export async function* runAgentTurn(
 ): AsyncGenerator<AgentEvent, TurnResult> {
   const turn = new AgentTurn(input, options, config)
   const signal = turn.signal
-  if (signal.aborted) {
-    yield* turn.cancel()
-    const done = turn.done()
-    yield done
-    return done.result
-  }
-  const aborted = new Promise<typeof ABORTED>(resolve =>
-    signal.addEventListener('abort', () => resolve(ABORTED), { once: true }),
-  )
-  const iterator = body(turn)[Symbol.asyncIterator]()
-  let open = true
+  const iterator = signal.aborted ? null : body(turn)[Symbol.asyncIterator]()
   try {
-    for (;;) {
-      const next = await Promise.race([iterator.next(), aborted])
-      if (next === ABORTED) {
-        open = false
-        void iterator.return?.().catch(() => undefined)
-        break
-      }
-      yield* turn.takeMessages()
-      if (next.done) {
-        open = false
-        break
-      }
-      yield next.value
-      yield* turn.takeMessages()
-    }
+    if (iterator) yield* playBody(turn, iterator)
     if (signal.aborted) yield* turn.cancel()
     else yield* turn.finish()
   } catch (error) {
-    open = false
     if (signal.aborted) yield* turn.cancel()
     else yield* turn.fail(messageOf(error))
-  } finally {
-    // The caller stopped reading: the body closes its connection or its process.
-    if (open) await iterator.return?.()
   }
   const done = turn.done()
   yield done

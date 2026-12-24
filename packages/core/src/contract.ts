@@ -198,6 +198,11 @@ function checkMachineEvents(run: Run, turnId: string) {
     else sendCallEvent({ calls, announced }, event, where)
   }
   checkEnd(shadow, turn, result)
+  checkResults(calls, results)
+}
+
+/** Checks that each call that ended has a tool-result event. */
+function checkResults(calls: Map<string, ToolCallMachine>, results: Set<string>) {
   for (const [id, machine] of calls)
     if (!results.has(id) && ['succeeded', 'failed'].includes(String(machine.state.value)))
       fail(`the tool call ${id} ended with no tool-result event`)
@@ -272,19 +277,24 @@ function checkMessages(events: AgentEvent[], result: TurnResult, turnId: string)
   checkTexts(events, messages, idPattern)
 }
 
-/** Checks that the text-delta events of each message give the text of the message. */
-function checkTexts(
-  events: AgentEvent[],
-  messages: Extract<AgentEvent, { type: 'message' }>[],
-  idPattern: RegExp,
-) {
+/** The text of the text-delta events, by the id of their message. */
+function streamedTexts(events: AgentEvent[], idPattern: RegExp): Map<string, string> {
   const texts = new Map<string, string>()
   for (const event of events) {
     if (event.type !== 'text-delta') continue
     if (!idPattern.test(event.message)) fail(`the text-delta id ${event.message} is not valid`)
     texts.set(event.message, (texts.get(event.message) ?? '') + event.text)
   }
-  for (const [id, text] of texts) {
+  return texts
+}
+
+/** Checks that the text-delta events of each message give the text of the message. */
+function checkTexts(
+  events: AgentEvent[],
+  messages: Extract<AgentEvent, { type: 'message' }>[],
+  idPattern: RegExp,
+) {
+  for (const [id, text] of streamedTexts(events, idPattern)) {
     const message = messages.find(m => m.id === id)
     if (message && textOf(message.message) !== text)
       fail(
@@ -393,6 +403,11 @@ const SCENARIO_CHECKS: Record<ContractScenario, (context: ScenarioContext) => vo
   approval: checkApproval,
 }
 
+function scenarioInput(scenario: ContractScenario): TurnInput {
+  const history = scenario === 'history' ? [...CONTRACT.history] : [userText(CONTRACT.prompt)]
+  return { turnId: CONTRACT.turnId, history }
+}
+
 /** Runs one scenario on the agent that `create` gives, and checks the run. */
 async function runScenario(
   scenario: ContractScenario,
@@ -405,13 +420,12 @@ async function runScenario(
   const { agent } = subject
   try {
     if (typeof agent.name !== 'string' || agent.name === '') fail('the agent has no name')
-    const turnId = CONTRACT.turnId
-    const history = scenario === 'history' ? [...CONTRACT.history] : [userText(CONTRACT.prompt)]
+    const input = scenarioInput(scenario)
     const controller = new AbortController()
     const asked: string[] = []
     const run = await runAgent({
       agent,
-      input: { turnId, history },
+      input,
       options: {
         signal: controller.signal,
         approve: async request => {
@@ -424,7 +438,7 @@ async function runScenario(
       },
       timeoutMs,
     })
-    checkRun(run, turnId)
+    checkRun(run, input.turnId)
     if (typeof scenario === 'string' && Object.hasOwn(SCENARIO_CHECKS, scenario))
       SCENARIO_CHECKS[scenario]({ run, asked, subject })
   } finally {

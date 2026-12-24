@@ -98,6 +98,14 @@ function containsPart(model: string, key: string): boolean {
   return false
 }
 
+/** The longest id of the table that is a part of the model id, or null. */
+function longestPart(model: string, table: PriceTable): string | null {
+  let best: string | null = null
+  for (const key of Object.keys(table))
+    if (containsPart(model, key) && (best === null || key.length > best.length)) best = key
+  return best
+}
+
 /**
  * The price of a model: the entry of its id, or else of the longest id of the table that is a
  * part of it (`anthropic.claude-opus-5-5`, `claude-sonnet-4-6-20260101`). Null when no entry
@@ -106,8 +114,6 @@ function containsPart(model: string, key: string): boolean {
 export function priceOf(model: string, table: PriceTable = MODEL_PRICES): ModelPrice | null {
   const exact = table[model]
   if (exact !== undefined) return exact
-  let best: string | null = null
-  for (const key of Object.keys(table))
-    if (containsPart(model, key) && (best === null || key.length > best.length)) best = key
+  const best = longestPart(model, table)
   return best === null ? null : (table[best] ?? null)
 }
