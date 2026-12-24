@@ -103,6 +103,38 @@ describe('foreman chat', () => {
     server.close()
   })
 
+  it('goes on when another client answered the approval first', async () => {
+    const server = testServer({
+      tools: { delete_file: () => 'deleted' },
+      runTurn: async turn => {
+        const outcome = await turn.callTool({ name: 'delete_file', arguments: {} })
+        await turn.text(outcome.ok ? 'The tool ran.' : 'The tool did not run.')
+      },
+    })
+    await server.resources.create('tool', {
+      data: { type: 'tool', attributes: { name: 'delete_file', approval: 'ask' } },
+    })
+    await agent(server)
+    const session = chat(server, ['--agent', 'Helper', '--user', 'joe'])
+    await until(() => session.out().includes('> '))
+    session.type('Delete it')
+    await until(() => session.out().includes('Run the tool delete_file?'))
+    const [approval] = await server.resources.list('approval')
+    if (approval === undefined) throw new Error('no approval')
+    await server.runtime.answer(approval, 'approve')
+    await until(() => session.out().includes('The tool ran.'))
+    session.type('y')
+    await until(() => session.errors() !== '')
+    expect(session.errors()).toContain('foreman: The approval has an answer.')
+    session.type('Again')
+    await until(() => session.out().split('Run the tool delete_file?').length === 3)
+    session.type('y')
+    await until(() => session.out().includes('Approved.'))
+    session.stdin.end()
+    expect((await session.done).code).toBe(0)
+    server.close()
+  })
+
   it('denies a tool call when the answer is no', async () => {
     const server = testServer({
       tools: { delete_file: () => 'deleted' },

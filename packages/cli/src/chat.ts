@@ -131,7 +131,7 @@ export class ChatSession {
         if (record === null) continue
         this.store.dispatch({ type: 'record', record })
         if (record.type === 'approval' && record.attributes['state'] === 'pending')
-          this.#approvals = this.#approvals.then(() => this.#approve(record))
+          this.#approvals = this.#approvals.then(() => this.#approve(record)).catch(this.#report)
       }
     })
     this.#link.onEvent(event => {
@@ -183,6 +183,13 @@ export class ChatSession {
     // A stop ends the queue of a multi-agent turn (ADR 0122).
     if (end.state === 'cancelled' || waiting.ends.length >= waiting.needed)
       waiting.resolve(waiting.ends.find(item => item.state !== 'done') ?? { state: 'done' })
+  }
+
+  /** Tells the user about an error that does not end the chat. */
+  readonly #report = (error: unknown): void => {
+    const text = error instanceof Error ? error.message : String(error)
+    if (this.#plain) this.#context.err(`foreman: ${text}\n`)
+    else this.store.dispatch({ type: 'notice', text })
   }
 
   /** Answers the pending approval, when no `ask` was given. */
@@ -265,9 +272,7 @@ export class ChatSession {
 
   /** Stops the turn, and prints the reason when that fails. */
   #stopOrReport(): void {
-    this.stop().catch((error: unknown) =>
-      this.#context.err(`foreman: ${error instanceof Error ? error.message : String(error)}\n`),
-    )
+    this.stop().catch(this.#report)
   }
 
   /** Makes the turn of the agents (one turn for a queue of agents). */
