@@ -273,8 +273,13 @@ async function* answerPermission(
   const name = call.name ?? call.title ?? 'tool'
   if (!turn.hasCall(call.toolCallId))
     yield* turn.toolCall(call.toolCallId, name, toJsonObject(call.rawInput), { defer: true })
-  const approved = yield* turn.approveCall(call.toolCallId)
-  answer(permissionOutcome(request, approved))
+  let response: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } }
+  try {
+    response = permissionOutcome(request, yield* turn.approveCall(call.toolCallId))
+  } finally {
+    // The agent also gets an answer when the turn stops: ACP asks for it after a cancel.
+    answer(response)
+  }
 }
 
 /** Gives a session update of the agent to the turn. */

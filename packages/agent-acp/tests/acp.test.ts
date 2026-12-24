@@ -212,6 +212,25 @@ describe('AcpAgent', () => {
     await expect.poll(() => running(stderr), { timeout: 3000 }).toBe(0)
   })
 
+  it('answers an open permission request when the turn stops', async () => {
+    let stderr = ''
+    const controller = new AbortController()
+    await collect(
+      acpAgent('ask-and-wait', text => (stderr += text)).run(
+        { turnId: 't1', history: [user('Hi')] },
+        {
+          signal: controller.signal,
+          approve: () => {
+            controller.abort()
+            return new Promise(() => {})
+          },
+        },
+      ),
+    )
+    await expect.poll(() => stderr, { timeout: 5000 }).toContain('stdin closed')
+    expect(stderr).toContain('permission cancelled')
+  })
+
   it('fails the turn when the command does not start', async () => {
     const agent = new AcpAgent({ name: 'missing', command: '/no/such/command' })
     const { result } = await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
