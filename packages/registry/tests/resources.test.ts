@@ -222,4 +222,39 @@ describe('Resources', () => {
     const changed = await r.patch('session', session.id, { state: 'agentTurn' })
     expect(changed.attributes.state).toBe('agentTurn')
   })
+
+  const sessionBody = { data: { type: 'session', attributes: { mode: 'strict' } } }
+
+  it('goes on after a change that fails', async () => {
+    const r = resources()
+    const { id } = await r.create('session', sessionBody)
+    const bad = r.patch('session', id, { costUsd: -1 })
+    const good = r.patch('session', id, { title: 'Plan' })
+    expect((await failure(bad)).pointer).toBe('/data/attributes/costUsd')
+    expect((await good).attributes).toMatchObject({ title: 'Plan', costUsd: 0 })
+  })
+
+  it('names the field and the reason of an error', async () => {
+    const errorOf = async (data: object) =>
+      failure(resources().create('session', { data: { type: 'session', ...data } }))
+    expect(await errorOf({ attributes: { mode: 'chaos' } })).toMatchObject({
+      message: 'mode must be equal to one of the allowed values',
+    })
+    expect(await errorOf({ attributes: { mode: 'strict', title: 1 } })).toMatchObject({
+      pointer: '/data/attributes/title',
+      message: 'title must be string,null',
+    })
+    const relationships = { crew: { data: null } }
+    expect(await errorOf({ attributes: { mode: 'strict' }, relationships })).toMatchObject({
+      pointer: '/data/relationships/crew',
+    })
+    expect((await failure(resources().create('session', null))).code).toBe('bad-request')
+  })
+
+  it('changes only the relationships of an update with no attributes', async () => {
+    const r = resources()
+    const { id } = await r.create('session', sessionBody)
+    const changed = await r.update('session', id, { data: { type: 'session', id } })
+    expect(changed.attributes.mode).toBe('strict')
+  })
 })

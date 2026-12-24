@@ -43,6 +43,14 @@ describe('the registry and the skill model', () => {
     ).rejects.toBeInstanceOf(InvalidSkillError)
   })
 
+  it('leaves out the empty fields of a small skill', async () => {
+    const registry = new Registry()
+    const small = { name: 'a', description: 'A.', body: '' }
+    const record = await registry.putSkill(small)
+    expect(record.attributes).toMatchObject({ tools: [], triggers: [], pinned: false })
+    expect(skillOf(record)).toStrictEqual(small)
+  })
+
   it('gives only the enabled skills', async () => {
     const registry = new Registry()
     const record = await registry.putSkill(pdf)
