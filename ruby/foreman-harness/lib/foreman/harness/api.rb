@@ -410,19 +410,26 @@ module Foreman
       end
 
       def answer_approval(id, body)
-        approval = @resources.find("approval", id)
+        @resources.find("approval", id)
         data = Schema.check_write("approval", body)
         raise ResourceError.new("conflict", "The id must be #{id}.", "/data/id") if data.key?("id") && data["id"] != id
-        unless approval["attributes"]["state"] == "pending"
-          raise ResourceError.new("invalid", "The approval has an answer.", "/data/attributes/answer")
-        end
-
         answer = (data["attributes"] || {})["answer"]
-        answered = @resources.patch("approval", id, { "answer" => answer, "state" => "answered" })
+        answered = keep_answer(id, answer)
         approved = [true, "approve", "approved"].include?(answer)
         @on_answer&.call(answered, approved)
         resume(answered, approved)
         answered
+      end
+
+      # Only one of two answers at the same time can pass.
+      def keep_answer(id, answer)
+        @resources.lock.synchronize do
+          unless @resources.find("approval", id)["attributes"]["state"] == "pending"
+            raise ResourceError.new("invalid", "The approval has an answer.", "/data/attributes/answer")
+          end
+
+          @resources.patch("approval", id, { "answer" => answer, "state" => "answered" })
+        end
       end
 
       # Sends `tool.resume` for the tool call of an approval, and wakes the call (ADR 0130).

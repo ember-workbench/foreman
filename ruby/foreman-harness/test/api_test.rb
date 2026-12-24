@@ -345,4 +345,23 @@ class ApiTest < Minitest::Test
     assert_equal [409, "conflict"], [status, json["errors"][0]["code"]]
     assert_empty @resources.list("turn")
   end
+
+  # A store whose reads of an approval take some time.
+  class SlowApprovals < H::MemoryStore
+    def get(type, id) = super.tap { sleep 0.03 if type == "approval" }
+  end
+
+  def test_one_of_two_answers_at_the_same_time_passes
+    @resources = H::Resources.new(store: SlowApprovals.new)
+    answers = Queue.new
+    api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } },
+                     on_answer: ->(_, approved) { answers << approved })
+    @app = Rack::URLMap.new("/foreman" => api)
+    path = "/foreman/approvals/#{server_approval['id']}"
+    statuses = %w[approve deny].map do |answer|
+      Thread.new { request("PATCH", path, body: { "data" => { "type" => "approval", "attributes" => { "answer" => answer } } })[0] }
+    end.map(&:value)
+    assert_equal [200, 422], statuses.sort
+    assert_equal 1, answers.size
+  end
 end
