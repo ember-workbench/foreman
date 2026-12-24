@@ -318,6 +318,13 @@ describe('toModelMessages', () => {
     ])
   })
 
+  it('leaves out an assistant message with no text and no call', () => {
+    const thinking = { type: 'thinking' as const, text: 'Hm.', signature: 's' }
+    expect(toModelMessages([{ role: 'assistant', content: [thinking] }, user('Hi')])).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+    ])
+  })
+
   it('maps text, tool calls and tool results', () => {
     expect(
       toModelMessages([

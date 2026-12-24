@@ -57,8 +57,8 @@ function toolSetOf(bridge: ToolBridge): ToolSet {
   return tools
 }
 
-/** The assistant message of one Foreman message. */
-function assistantModelMessage(message: ProviderMessage): AssistantModelMessage {
+/** The assistant message of one Foreman message, when it has a text or a call. */
+function assistantModelMessages(message: ProviderMessage): AssistantModelMessage[] {
   const content: Exclude<AssistantModelMessage['content'], string> = []
   for (const part of message.content) {
     if (part.type === 'text') content.push({ type: 'text', text: part.text })
@@ -70,7 +70,7 @@ function assistantModelMessage(message: ProviderMessage): AssistantModelMessage 
         input: part.arguments,
       })
   }
-  return { role: 'assistant', content }
+  return content.length > 0 ? [{ role: 'assistant', content }] : []
 }
 
 /** The tool message and the user message of one Foreman message, when they have content. */
@@ -102,7 +102,7 @@ export function toModelMessages(history: readonly ProviderMessage[]): ModelMessa
   const names = toolNames(history)
   return history.flatMap(message =>
     message.role === 'assistant'
-      ? [assistantModelMessage(message)]
+      ? assistantModelMessages(message)
       : userModelMessages(message, names),
   )
 }
