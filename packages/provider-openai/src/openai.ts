@@ -110,6 +110,8 @@ function toMessages(message: ProviderMessage): OpenAIMessage[] {
           ]
         : [],
     )
+    // The API refuses an assistant message with no text and no call.
+    if (text === '' && calls.length === 0) return []
     return [
       { role: 'assistant', content: text || null, ...(calls.length ? { tool_calls: calls } : {}) },
     ]

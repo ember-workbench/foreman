@@ -116,6 +116,15 @@ describe('toOpenAIBody', () => {
     })
   })
 
+  it('leaves out an assistant message with no text and no call', () => {
+    const thinking = { type: 'thinking' as const, text: 'Hm.', signature: 's' }
+    const { messages } = toOpenAIBody({
+      model: 'm',
+      messages: [{ role: 'assistant', content: [thinking] }, ...request.messages],
+    })
+    expect(messages).toEqual([{ role: 'user', content: 'Hi' }])
+  })
+
   it('leaves out each field that the request does not have', () => {
     expect(
       toOpenAIBody({
