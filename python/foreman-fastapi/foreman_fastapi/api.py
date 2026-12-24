@@ -553,14 +553,15 @@ class Api:
         return self.resources.create("message", body)
 
     def _answer(self, id, body):
-        approval = self.resources.find("approval", id)
+        self.resources.find("approval", id)
         data = schema.check_write("approval", body)
         if "id" in data and data["id"] != id:
             raise ResourceError("conflict", f"The id must be {id}.", "/data/id")
-        if approval["attributes"]["state"] != "pending":
-            raise ResourceError("invalid", "The approval has an answer.", "/data/attributes/answer")
         answer = (data.get("attributes") or {}).get("answer")
-        answered = self.resources.patch("approval", id, {"answer": answer, "state": "answered"})
+        with self.resources.lock:  # Only one of two answers at the same time can pass.
+            if self.resources.find("approval", id)["attributes"]["state"] != "pending":
+                raise ResourceError("invalid", "The approval has an answer.", "/data/attributes/answer")
+            answered = self.resources.patch("approval", id, {"answer": answer, "state": "answered"})
         approved = answer is True or answer in ("approve", "approved")
         if self._on_answer:
             self._on_answer(answered, approved)

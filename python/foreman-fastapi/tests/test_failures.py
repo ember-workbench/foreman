@@ -260,6 +260,18 @@ class ApiRaceTest(ServerCase):
         self.assertEqual((409, "conflict"), (status, body["errors"][0]["code"]))
         self.assertEqual([], self.resources.list("turn", {"session": session_id}))
 
+    def test_an_approval_takes_one_of_two_answers(self):
+        self.serve(self.wait_chat, store=SlowStore())
+        approval = self.resources.insert("approval", {"attributes": {"kind": "approval", "prompt": "Run?"}})["id"]
+        self.resources.store.slow = True
+        works = [
+            lambda answer=answer: self.request(
+                "PATCH", f"/approvals/{approval}", {"data": {"type": "approval", "id": approval, "attributes": {"answer": answer}}}
+            )
+            for answer in ("approve", "deny")
+        ]
+        self.assertEqual([200, 422], sorted(status for status, _ in together(*works)))
+
 
 class DeleteTest(ServerCase):
     def upload(self, session_id=None):
