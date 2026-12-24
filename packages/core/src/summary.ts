@@ -72,6 +72,8 @@ export async function compactHistory(
     messages: history.slice(covers, cut),
     ...(signal ? { signal } : {}),
   })
+  // With no text, the old messages would be lost: the request has them only through the summary.
+  if (text.trim() === '') return unchanged
   return { summary: { text, covers: cut }, recent: history.slice(cut), changed: true }
 }
 
