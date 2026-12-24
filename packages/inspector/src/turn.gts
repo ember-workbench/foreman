@@ -1,6 +1,7 @@
 // <InspectorTurn>: one turn. It shows the author, the state from the turn machine, the usage,
 // the cache, the cost, the times, the prompt, the text and the tool calls of the turn.
 import Component from '@glimmer/component'
+import { cached } from '@glimmer/tracking'
 import { on } from '@ember/modifier'
 import { guidFor } from '@ember/object/internals'
 import { modifier } from 'ember-modifier'
@@ -28,6 +29,8 @@ const focusOnInsert = modifier((element: HTMLElement) => {
 export default class InspectorTurn extends Component<InspectorTurnSignature> {
   id = guidFor(this)
 
+  /** Each field of the template reads it, so it is made one time for each change. */
+  @cached
   get view() {
     const index = this.args.session.turns.indexOf(this.args.turn)
     return turnView(this.args.session, this.args.turn, index, this.args.trace)
