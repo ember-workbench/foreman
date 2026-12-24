@@ -194,6 +194,9 @@ export interface WithMemoryOptions {
 export function withMemory(agent: Agent, options: WithMemoryOptions): Agent {
   return {
     name: agent.name,
+    // A host keeps an agent with a session for the next turns, and closes it (ADR 0195).
+    ...(agent.perSession === undefined ? {} : { perSession: agent.perSession }),
+    ...(agent.close ? { close: () => agent.close?.() } : {}),
     async *run(input: TurnInput, runOptions: RunOptions = {}): AsyncGenerator<AgentEvent> {
       const scope = typeof options.scope === 'function' ? options.scope(input) : options.scope
       const signal = runOptions.signal

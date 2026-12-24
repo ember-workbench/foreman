@@ -200,6 +200,25 @@ describe('withMemory', () => {
     expect(hits.map(h => h.memory.id).sort()).toEqual(['dog', 'tea'])
   })
 
+  it('keeps the session of the wrapped agent, and closes it', async () => {
+    const store = await seeded()
+    let closed = 0
+    const inner = new ScriptedAgent('helper', [[{ text: 'Hi.' }]])
+    const kept: Agent = {
+      name: 'cli',
+      perSession: true,
+      run: (input, options) => inner.run(input, options),
+      close: () => void (closed += 1),
+    }
+    const agent = withMemory(kept, { store, scope: { user: 'u1' } })
+    expect(agent.perSession).toBe(true)
+    await agent.close?.()
+    expect(closed).toBe(1)
+    const plain = withMemory(inner, { store, scope: { user: 'u1' } })
+    expect(plain.perSession).not.toBe(true)
+    expect(plain.close).toBeUndefined()
+  })
+
   /** A store that keeps the options of each call, and finds nothing. */
   function spyStore() {
     const searches: unknown[][] = []
