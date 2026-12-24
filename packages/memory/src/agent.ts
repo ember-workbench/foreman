@@ -35,6 +35,11 @@ function lastUserIndex(history: readonly ProviderMessage[]): number {
   return -1
 }
 
+function lastUserOf(history: readonly ProviderMessage[]): ProviderMessage | undefined {
+  const index = lastUserIndex(history)
+  return index === -1 ? undefined : history[index]
+}
+
 /** A copy of the history with the memory section first in the last user message. */
 export function withRecalledMemories(
   history: readonly ProviderMessage[],
@@ -186,6 +191,30 @@ export interface WithMemoryOptions {
   write?: boolean
 }
 
+/** The memories for the text of the last user message. A message with no text finds none. */
+async function recallFor(
+  lastUser: ProviderMessage | undefined,
+  scope: MemoryScope,
+  options: WithMemoryOptions,
+  signal: AbortSignal | undefined,
+): Promise<MemoryHit[]> {
+  const query = lastUser ? messageText(lastUser) : ''
+  if (query === '') return []
+  return options.store.search(query, {
+    scope,
+    limit: options.limit ?? 5,
+    ...(options.minScore === undefined ? {} : { minScore: options.minScore }),
+    ...(signal ? { signal } : {}),
+  })
+}
+
+/** True for the event of a turn that goes into memory. */
+const isWritten = (
+  event: AgentEvent,
+  options: WithMemoryOptions,
+): event is Extract<AgentEvent, { type: 'done' }> =>
+  event.type === 'done' && (options.write ?? true) && event.result.state === 'done'
+
 /**
  * An agent that recalls memories before each turn and writes the turn after it. The query is
  * the text of the last user message. The memories go first in that message (see the note at the
@@ -200,32 +229,20 @@ export function withMemory(agent: Agent, options: WithMemoryOptions): Agent {
     async *run(input: TurnInput, runOptions: RunOptions = {}): AsyncGenerator<AgentEvent> {
       const scope = typeof options.scope === 'function' ? options.scope(input) : options.scope
       const signal = runOptions.signal
-      const userIndex = lastUserIndex(input.history)
-      const lastUser = userIndex === -1 ? undefined : input.history[userIndex]
-      const query = lastUser ? messageText(lastUser) : ''
-      const hits =
-        query === ''
-          ? []
-          : await options.store.search(query, {
-              scope,
-              limit: options.limit ?? 5,
-              ...(options.minScore === undefined ? {} : { minScore: options.minScore }),
-              ...(signal ? { signal } : {}),
-            })
+      const lastUser = lastUserOf(input.history)
+      const hits = await recallFor(lastUser, scope, options, signal)
       const history = withRecalledMemories(input.history, hits)
+      const remember = (answers: ProviderMessage[]) =>
+        rememberMessages(options.store, lastUser ? [lastUser, ...answers] : answers, {
+          scope,
+          turnId: input.turnId,
+          ...(signal ? { signal } : {}),
+        })
       for await (const event of agent.run({ ...input, history }, runOptions)) {
-        if (event.type === 'done' && (options.write ?? true) && event.result.state === 'done') {
-          const messages = [
-            ...(lastUser ? [lastUser] : []),
-            ...event.result.messages.map(m => m.message),
-          ]
+        if (isWritten(event, options)) {
           // The turn is done, so the reader gets the event also when the write fails.
           try {
-            await rememberMessages(options.store, messages, {
-              scope,
-              turnId: input.turnId,
-              ...(signal ? { signal } : {}),
-            })
+            await remember(event.result.messages.map(entry => entry.message))
           } catch (error) {
             yield event
             throw error

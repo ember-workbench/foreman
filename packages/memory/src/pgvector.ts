@@ -105,6 +105,22 @@ function recordOf(row: Row): MemoryRecord {
   }
 }
 
+/** The parameters of one row of an insert, in the order of `rowSql`. */
+const rowOf = (record: MemoryRecord, vector: readonly number[]) => [
+  record.id,
+  record.text,
+  record.scope.session ?? null,
+  record.scope.user ?? null,
+  record.scope.agent ?? null,
+  JSON.stringify(record.metadata),
+  vectorText(vector),
+  record.createdAt,
+]
+
+/** The SQL of one row of an insert, with its parameters after `$at`. */
+const rowSql = (at: number) =>
+  `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4}, $${at + 5}, $${at + 6}::jsonb, $${at + 7}::vector, $${at + 8}::timestamptz)`
+
 /** A WHERE clause for a scope. The parameters start at `$first`. */
 function scopeWhere(scope: MemoryScope, first: number): { sql: string; params: string[] } {
   const parts: string[] = []
@@ -161,34 +177,21 @@ export class PgvectorMemoryStore implements MemoryStore {
       metadata: input.metadata,
       createdAt,
     }))
+    await this.#write(records, vectors)
+    return records.map(record => structuredClone(record))
+  }
+
+  async #write(records: readonly MemoryRecord[], vectors: readonly number[][]): Promise<void> {
     // One statement cannot change a row two times: the last memory with an id wins.
     const last = new Map<string, number>()
     records.forEach((record, index) => last.set(record.id, index))
-    const values: string[] = []
-    const params: unknown[] = []
-    for (const index of last.values()) {
-      const record = records[index]
-      const at = params.length
-      values.push(
-        `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4}, $${at + 5}, $${at + 6}::jsonb, $${at + 7}::vector, $${at + 8}::timestamptz)`,
-      )
-      params.push(
-        record.id,
-        record.text,
-        record.scope.session ?? null,
-        record.scope.user ?? null,
-        record.scope.agent ?? null,
-        JSON.stringify(record.metadata),
-        vectorText(vectors[index]),
-        record.createdAt,
-      )
-    }
-    if (values.length)
-      await this.#client.query(
-        `INSERT INTO ${this.table} (id, text, session_id, user_id, agent_id, metadata, embedding, created_at) VALUES ${values.join(', ')} ON CONFLICT (id) DO UPDATE SET text = EXCLUDED.text, session_id = EXCLUDED.session_id, user_id = EXCLUDED.user_id, agent_id = EXCLUDED.agent_id, metadata = EXCLUDED.metadata, embedding = EXCLUDED.embedding, created_at = EXCLUDED.created_at`,
-        params,
-      )
-    return records.map(record => structuredClone(record))
+    const rows = [...last.values()].map(index => rowOf(records[index], vectors[index]))
+    if (rows.length === 0) return
+    const values = rows.map((row, index) => rowSql(index * row.length))
+    await this.#client.query(
+      `INSERT INTO ${this.table} (id, text, session_id, user_id, agent_id, metadata, embedding, created_at) VALUES ${values.join(', ')} ON CONFLICT (id) DO UPDATE SET text = EXCLUDED.text, session_id = EXCLUDED.session_id, user_id = EXCLUDED.user_id, agent_id = EXCLUDED.agent_id, metadata = EXCLUDED.metadata, embedding = EXCLUDED.embedding, created_at = EXCLUDED.created_at`,
+      rows.flat(),
+    )
   }
 
   async search(query: string, options: MemorySearchOptions = {}): Promise<MemoryHit[]> {
