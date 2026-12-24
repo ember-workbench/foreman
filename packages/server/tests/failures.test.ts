@@ -113,4 +113,21 @@ describe('a stop at a bad time', () => {
     expect((await stopping).attributes.state).toBe('cancelled')
     expect(await server.runtime.isBusy(session)).toBe(false)
   })
+
+  it('does not wait for a client tool of a turn that stopped', async () => {
+    const server = testServer()
+    const sent: string[] = []
+    server.bridge.onEvent(event => sent.push(event.type))
+    const result = await server.bridge.requestClientTool(
+      's1',
+      { toolCall: 'c1', turn: 't1', name: 'ask_user', arguments: {} },
+      { timeoutMs: 60_000, signal: AbortSignal.abort() },
+    )
+    expect(result).toEqual({
+      ok: false,
+      error: { message: 'The turn stopped.', code: 'cancelled' },
+    })
+    expect(sent).toEqual([])
+    expect(server.bridge.pendingToolCalls).toBe(0)
+  })
 })

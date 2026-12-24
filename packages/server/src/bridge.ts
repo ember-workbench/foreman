@@ -196,6 +196,7 @@ export class DovetailBridge {
       )
       const abort = () =>
         done({ ok: false, error: { message: 'The turn stopped.', code: 'cancelled' } })
+      if (options.signal?.aborted) return abort()
       options.signal?.addEventListener('abort', abort, { once: true })
       this.#pending.set(call.toolCall, { sessionId, resolve: done })
       this.emit(sessionId, { type: 'tool.call', ...call })
