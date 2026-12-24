@@ -13,6 +13,9 @@ import { serial } from './serial'
 
 const run = promisify(execFile)
 
+/** An entry of `git ls-tree` for a file, not for a symbolic link (mode 120000) or a submodule. */
+const PLAIN_FILE = /^100\d{3} blob [0-9a-f]+\t([^]+)$/
+
 export interface GitSkillStoreOptions {
   /** The folder of the repository (or a folder in it). The git commands run here. */
   dir: string
@@ -111,10 +114,12 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
   }
 
   async function readAt(commit: string, name: string) {
-    const list = await git(['ls-tree', '-r', '-z', '--name-only', commit, '--', `${rel(name)}/`])
+    const list = await git(['ls-tree', '-r', '-z', commit, '--', `${rel(name)}/`])
     const files: Record<string, string> = {}
     const base = `${rel(name)}/`
-    for (const path of list.split('\0').filter(item => item !== '')) {
+    for (const entry of list.split('\0')) {
+      const [, path] = PLAIN_FILE.exec(entry) ?? []
+      if (path === undefined) continue
       files[path.slice(base.length)] = await git(['cat-file', 'blob', `${commit}:./${path}`])
     }
     return fromFolder(files, { path: `${rel(name)}/SKILL.md` })

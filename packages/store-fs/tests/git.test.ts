@@ -119,6 +119,17 @@ describe('gitSkillStore', () => {
     expect(gitLog(dir)).toHaveLength(1)
   })
 
+  it('leaves a symbolic link out of an old version, as it does for the current one', async () => {
+    const dir = await fresh()
+    const store = await gitSkillStore({ dir })
+    await store.put(skillA)
+    await symlink('/etc/hostname', join(dir, 'a', 'link'))
+    execFileSync('git', ['add', '.'], { cwd: dir })
+    execFileSync('git', ['commit', '-q', '-m', 'Add a link'], { cwd: dir })
+    expect((await store.get('a'))?.skill).toEqual(skillA)
+    expect((await store.get('a', { version: 2 }))?.skill).toEqual(skillA)
+  })
+
   it('has no version of a bad name or of a skill that is not there', async () => {
     const dir = await fresh()
     const store = await gitSkillStore({ dir })
