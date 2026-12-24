@@ -159,4 +159,24 @@ class ProvidersTest < Minitest::Test
       end
     end
   end
+
+  def failing(body)
+    lambda do |*_, &block|
+      block.call(body)
+      500
+    end
+  end
+
+  def test_the_message_of_each_kind_of_error_body
+    { '[{"error":{"message":"Bad key"}}]' => "Bad key", "Caf\xE9 is down".b => "Caf\uFFFD is down", "[]" => "[]",
+      '{"error":"down"}' => '{"error":"down"}', '"down"' => '"down"' }.each do |body, message|
+      provider = H::OpenAIProvider.new(api_key: "k", transport: failing(body))
+      error = assert_raises(H::ProviderError) { provider.chat(REQUEST, H::CancelSignal.new) }
+      assert_equal [message, 500], [error.message, error.status]
+      JSON.generate(error.message)
+    end
+    provider = H::OpenAIProvider.new(api_key: "k", transport: events('{"error":"The model is gone."}'))
+    error = assert_raises(H::ProviderError) { provider.chat(REQUEST, H::CancelSignal.new) }
+    assert_includes error.message, "The model is gone."
+  end
 end

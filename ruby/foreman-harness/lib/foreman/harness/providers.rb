@@ -126,11 +126,13 @@ module Foreman
       def check_ended(ended) = ended || raise(ProviderError, "The provider ended the answer too early.")
 
       def error_message(text)
-        document = JSON.parse(text)
-        error = document["error"]
-        error.is_a?(Hash) ? error["message"].to_s : text
+        readable = text.dup.force_encoding(Encoding::UTF_8).scrub
+        document = JSON.parse(readable)
+        document = document.first if document.is_a?(Array)
+        error = document["error"] if document.is_a?(Hash)
+        error.is_a?(Hash) ? error["message"].to_s : readable
       rescue JSON::ParserError
-        text
+        readable
       end
 
       def result_text(part) = part["error"] ? "Error: #{part['error']}" : JSON.generate(part["result"])
@@ -262,7 +264,7 @@ module Foreman
         usage = {}
         stop_reason = nil
         done = stream("/chat/completions", headers, body, cancel) do |chunk|
-          raise ProviderError, chunk["error"]["message"].to_s if chunk["error"]
+          raise ProviderError, error_message(JSON.generate(chunk)) if chunk["error"]
 
           usage = chunk["usage"] if chunk["usage"]
           (chunk["choices"] || []).each do |choice|
