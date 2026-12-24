@@ -128,3 +128,33 @@ class ProviderForTest(unittest.TestCase):
             choose({}, None)
         with self.assertRaises(ProviderError):
             choose({}, {"attributes": {"kind": "webllm", "baseUrl": None, "credentialRef": None}})
+
+
+def _stream(*events, end="\n\n"):
+    """A transport that gives the events, each with `end` after it."""
+    data = "".join(f"data: {event if isinstance(event, str) else json.dumps(event)}{end}" for event in events).encode()
+    return lambda url, headers, body: (200, (data[i : i + 7] for i in range(0, len(data), 7)))
+
+
+class CutAnswerTest(unittest.TestCase):
+    START = {"type": "message_start", "message": {"usage": {"input_tokens": 1}}}
+    TOOL = {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "t1", "name": "remove"}}
+    STOP = {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 2}}
+
+    def anthropic(self, *events, **options):
+        return AnthropicProvider(transport=_stream(self.START, *events, **options)).chat(REQUEST, threading.Event(), lambda _: None)
+
+    def openai(self, *events, **options):
+        return OpenAIProvider(transport=_stream(*events, **options)).chat(REQUEST, threading.Event(), lambda _: None)
+
+    @staticmethod
+    def json_delta(text):
+        return {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": text}}
+
+    @staticmethod
+    def choice(finish=None, **delta):
+        return {"choices": [{"delta": delta, "finish_reason": finish}]}
+
+    @staticmethod
+    def call(arguments):
+        return {"tool_calls": [{"index": 0, "id": "t1", "function": {"name": "remove", "arguments": arguments}}]}

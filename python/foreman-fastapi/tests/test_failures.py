@@ -1,0 +1,167 @@
+"""What the server does when a store, a provider or a broker fails, and when two requests come at
+the same time."""
+
+import json
+import math
+import threading
+import time
+import unittest
+
+from fastapi.testclient import TestClient
+
+from foreman_fastapi import Foreman, RateLimiter, Resources
+from foreman_fastapi.events import loads, parse_event
+from foreman_fastapi.memory_store import MemoryStore
+from foreman_fastapi.providers import ProviderError
+from foreman_fastapi.schema import ResourceError, validate
+
+MEDIA = "application/vnd.api+json"
+USAGE = {"inputTokens": 1, "outputTokens": 1, "cacheReadTokens": 0, "cacheWriteTokens": 0}
+MANY = {"capacity": 1000, "refill_per_second": 1}
+
+
+def _ref(type_, id):
+    return {"data": {"type": type_, "id": id}}
+
+
+class SlowStore(MemoryStore):
+    """A store whose reads take some time when `slow` is on, so two requests can overlap."""
+
+    slow = False
+
+    def get(self, type_, id):
+        record = super().get(type_, id)
+        if self.slow:
+            time.sleep(0.02)
+        return record
+
+
+def together(*works):
+    """Runs the works at the same time. Gives the result or the error of each one."""
+    results = [None] * len(works)
+    start = threading.Barrier(len(works))
+
+    def run(index, work):
+        start.wait()
+        try:
+            results[index] = work()
+        except Exception as error:
+            results[index] = error
+
+    threads = [threading.Thread(target=run, args=item) for item in enumerate(works)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+    return results
+
+
+class ResourceRaceTest(unittest.TestCase):
+    def setUp(self):
+        self.store = SlowStore()
+        self.resources = Resources(store=self.store)
+
+    def test_two_changes_at_the_same_time_both_stay(self):
+        session = self.resources.insert("session", {"attributes": {"mode": "strict"}})
+        self.store.slow = True
+        together(
+            lambda: self.resources.patch("session", session["id"], {"title": "New"}),
+            lambda: self.resources.patch("session", session["id"], {"state": "agentTurn"}),
+        )
+        attributes = self.resources.get("session", session["id"])["attributes"]
+        self.assertEqual(("New", "agentTurn"), (attributes["title"], attributes["state"]))
+
+    def test_one_of_two_creates_with_the_same_id_wins(self):
+        self.store.slow = True
+        body = {"data": {"type": "session", "id": "s1", "attributes": {"mode": "strict"}}}
+        results = together(*[lambda: self.resources.create("session", body)] * 2)
+        self.assertEqual(["conflict"], [r.code for r in results if isinstance(r, ResourceError)])
+
+
+class FakeProvider:
+    """A provider that runs `chat(cancel, on_text)` of the test."""
+
+    def __init__(self, chat):
+        self._chat = chat
+
+    def chat(self, request, cancel, on_text):
+        parts = self._chat(cancel, on_text)
+        return {"parts": parts, "stopReason": "end", "usage": USAGE}
+
+
+class ServerCase(unittest.TestCase):
+    def serve(self, chat=None, provider_for=None, **options):
+        self.errors, self.events = [], []
+        self.foreman = Foreman(
+            authenticate={"t": {"id": "u1"}}.get,
+            rate_limiter=RateLimiter(per_user=MANY, registry_writes=MANY),
+            provider_for=provider_for or (lambda agent, provider: FakeProvider(chat)),
+            on_error=self.errors.append,
+            **options,
+        )
+        self.foreman.bridge.on_event(self.events.append)
+        self.resources = self.foreman.resources
+        self.addCleanup(self.foreman.runtime.shutdown)
+        self.client = TestClient(self.foreman.app())
+
+    def request(self, method, path, body=None, headers=None):
+        sent = {"accept": MEDIA, "authorization": "Bearer t", "content-type": MEDIA, **(headers or {})}
+        content = body if isinstance(body, (bytes, type(None))) else json.dumps(body).encode()
+        response = self.client.request(method, "/foreman" + path, content=content, headers=sent)
+        return response.status_code, response.json() if response.content else None
+
+    def session(self):
+        return self.resources.insert("session", {"attributes": {"mode": "strict"}})["id"]
+
+    def turn_body(self, session_id):
+        agent = self.resources.insert("agent", {"attributes": {"name": f"a{time.monotonic_ns()}", "kind": "loop", "model": "m"}})
+        attributes = {"author": "agent", "authorId": agent["id"]}
+        return {"data": {"type": "turn", "attributes": attributes, "relationships": {"session": _ref("session", session_id)}}}
+
+    def turn(self):
+        session_id = self.session()
+        status, body = self.request("POST", "/turns", self.turn_body(session_id))
+        self.assertEqual(201, status, body)
+        return session_id, body["data"]["id"]
+
+    def attributes(self, type_, id):
+        return self.resources.find(type_, id)["attributes"]
+
+    def until(self, check):
+        end = time.monotonic() + 5
+        while not check():
+            self.assertLess(time.monotonic(), end, "the condition did not come true")
+            time.sleep(0.002)
+
+
+class ApiRaceTest(ServerCase):
+    def wait_chat(self, cancel, on_text):
+        cancel.wait(5)
+        raise ProviderError("The turn was stopped.", code="cancelled")
+
+
+class DeleteTest(ServerCase):
+    def upload(self, session_id=None):
+        relationships = {"session": _ref("session", session_id)} if session_id else {}
+        attributes = {"name": "a.txt", "mediaType": "text/plain"}
+        attachment = self.resources.insert("attachment", {"attributes": attributes, "relationships": relationships})["id"]
+        status, _ = self.request("POST", f"/attachments/{attachment}/content", b"secret", {"content-type": "text/plain"})
+        self.assertEqual(200, status)
+        return attachment
+
+
+class Upload:
+    """The part of a request that `read_body` reads."""
+
+    def __init__(self, chunks):
+        self.read = 0
+        self._chunks = chunks
+
+    async def stream(self):
+        for chunk in self._chunks:
+            self.read += 1
+            yield chunk
+
+
+if __name__ == "__main__":
+    unittest.main()

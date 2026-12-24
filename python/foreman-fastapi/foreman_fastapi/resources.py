@@ -7,6 +7,7 @@ same rules as Resources and Registry of @foreman-ts/registry.
 
 import copy
 import re
+import threading
 import uuid
 from datetime import datetime, timezone
 from urllib.parse import quote
@@ -174,6 +175,9 @@ class Resources:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._ids = ids or (lambda: str(uuid.uuid4()))
         self._listeners = []
+        # Each write reads the store first, so two requests at the same time would lose a change.
+        # The lock is for this process only. The listeners run without it.
+        self.lock = threading.RLock()
 
     def now(self):
         """The current time, as ISO 8601 with milliseconds."""
@@ -219,12 +223,19 @@ class Resources:
     def create(self, type_, body):
         """Creates a resource from a JSON:API body (a client request)."""
         data = schema.check_write(type_, body)
-        if "id" in data and self.store.get(type_, data["id"]) is not None:
-            raise ResourceError("conflict", f"A {type_} with the id {data['id']} exists.", "/data/id")
-        return self.insert(type_, data)
+        with self.lock:
+            if "id" in data and self.store.get(type_, data["id"]) is not None:
+                raise ResourceError("conflict", f"A {type_} with the id {data['id']} exists.", "/data/id")
+            record = self._insert(type_, data)
+        return self._emit("create", record)
 
     def insert(self, type_, data):
         """Creates a resource from trusted data (the server). It can set the read-only attributes."""
+        with self.lock:
+            record = self._insert(type_, data)
+        return self._emit("create", record)
+
+    def _insert(self, type_, data):
         attributes = {**DEFAULTS.get(type_, {}), **_created(type_, self.now()), **(data.get("attributes") or {})}
         record = {
             "type": type_,
@@ -232,7 +243,7 @@ class Resources:
             "attributes": schema.check_attributes(type_, copy.deepcopy(attributes)),
             "relationships": copy.deepcopy(data.get("relationships") or {}),
         }
-        return self._keep(record, None, "create")
+        return self._keep(record, None)
 
     def update(self, type_, id, body):
         """Changes a resource from a JSON:API body (a client request)."""
@@ -243,20 +254,23 @@ class Resources:
 
     def patch(self, type_, id, attributes, relationships=None):
         """Changes a resource from trusted data (the server). It can set the read-only attributes."""
-        before = self.find(type_, id)
-        merged = {**before["attributes"], **attributes, **_updated(type_, self.now(), before["attributes"])}
-        record = {
-            "type": type_,
-            "id": id,
-            "attributes": schema.check_attributes(type_, copy.deepcopy(merged)),
-            "relationships": {**before["relationships"], **copy.deepcopy(relationships or {})},
-        }
-        return self._keep(record, before, "update")
+        with self.lock:
+            before = self.find(type_, id)
+            merged = {**before["attributes"], **attributes, **_updated(type_, self.now(), before["attributes"])}
+            record = {
+                "type": type_,
+                "id": id,
+                "attributes": schema.check_attributes(type_, copy.deepcopy(merged)),
+                "relationships": {**before["relationships"], **copy.deepcopy(relationships or {})},
+            }
+            self._keep(record, before)
+        return self._emit("update", record)
 
     def delete(self, type_, id):
         """Deletes a resource. False when no resource has this id."""
-        record = self.store.get(type_, id)
-        deleted = self.store.delete(type_, id)
+        with self.lock:
+            record = self.store.get(type_, id)
+            deleted = self.store.delete(type_, id)
         if deleted:
             self._emit("delete", record)
         return deleted
@@ -265,8 +279,9 @@ class Resources:
         change = {"op": op, "type": record["type"], "id": record["id"], "record": record}
         for listener in self._listeners:
             listener(change)
+        return record
 
-    def _keep(self, record, before, op):
+    def _keep(self, record, before):
         for name, value in record["relationships"].items():
             for identifier in identifiers(value):
                 if identifier["type"] in TYPES and self.store.get(identifier["type"], identifier["id"]) is not None:
@@ -279,7 +294,6 @@ class Resources:
         if registry_kind(record["type"]):
             self._registry_rules(record, before)
         self.store.put(record)
-        self._emit(op, record)
         return record
 
     def _registry_rules(self, record, before):

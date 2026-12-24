@@ -146,3 +146,8 @@ class PostgresBrokerTest(unittest.TestCase):
         first.publish("note:1", {"data": {"type": "note", "id": "1"}})
         self.assertTrue(got.wait(5))
         self.assertEqual("feed", wire.frames[0]["type"])
+
+    def broker(self, connections, errors):
+        broker = PostgresBroker(lambda: connections.pop(0), poll_seconds=0.02, on_error=errors.append)
+        self.addCleanup(broker.close)
+        return broker
