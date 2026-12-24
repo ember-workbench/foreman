@@ -364,4 +364,17 @@ class ApiTest < Minitest::Test
     assert_equal [200, 422], statuses.sort
     assert_equal 1, answers.size
   end
+
+  def test_the_run_gets_an_answer_when_the_hook_fails
+    resumed = []
+    runtime = H::Runtime.new(resources: @resources)
+    runtime.define_singleton_method(:resume) { |approval, approved| resumed << [approval["id"], approved] }
+    api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } }, runtime: runtime,
+                     on_answer: ->(*) { raise "No mail." }, on_error: ->(error) { @errors << error })
+    @app = Rack::URLMap.new("/foreman" => api)
+    approval = server_approval
+    status, = request("PATCH", "/foreman/approvals/#{approval['id']}",
+                      body: { "data" => { "type" => "approval", "attributes" => { "answer" => "approve" } } })
+    assert_equal [200, [[approval["id"], true]], ["No mail."]], [status, resumed, @errors.map(&:message)]
+  end
 end

@@ -416,9 +416,16 @@ module Foreman
         answer = (data["attributes"] || {})["answer"]
         answered = keep_answer(id, answer)
         approved = [true, "approve", "approved"].include?(answer)
-        @on_answer&.call(answered, approved)
+        tell_answer(answered, approved)
         resume(answered, approved)
         answered
+      end
+
+      # Calls the hook of the host. The run must get the answer also when the hook fails.
+      def tell_answer(approval, approved)
+        @on_answer&.call(approval, approved)
+      rescue StandardError => e
+        @on_error&.call(e)
       end
 
       # Only one of two answers at the same time can pass.
