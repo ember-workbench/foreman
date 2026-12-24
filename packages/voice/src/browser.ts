@@ -192,6 +192,8 @@ export function browserPcmPlayer(options: BrowserPlayerOptions = {}): PcmPlayer 
   let nextAt = 0
   /** The time of the context when the current answer started, or null. */
   let startedAt: number | null = null
+  /** The milliseconds of the last answer, when each of its chunks played. */
+  let endedMs = 0
   return {
     get amplitude() {
       return open().amplitude
@@ -213,6 +215,7 @@ export function browserPcmPlayer(options: BrowserPlayerOptions = {}): PcmPlayer 
       playing.add(source)
       source.addEventListener('ended', () => {
         if (!playing.delete(source) || playing.size > 0) return
+        endedMs = startedAt === null ? 0 : (nextAt - startedAt) * 1000
         startedAt = null
         for (const listener of [...idle]) listener()
       })
@@ -224,9 +227,10 @@ export function browserPcmPlayer(options: BrowserPlayerOptions = {}): PcmPlayer 
       for (const source of sources) source.stop()
       nextAt = 0
       startedAt = null
+      endedMs = 0
     },
     playedMs() {
-      if (startedAt === null || !output) return 0
+      if (startedAt === null || !output) return endedMs
       return Math.max(0, (output.context.currentTime - startedAt) * 1000)
     },
     onIdle(listener) {

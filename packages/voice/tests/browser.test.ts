@@ -134,6 +134,24 @@ describe('browserPcmPlayer', () => {
     expect(player.playing).toBe(false)
   })
 
+  it('counts all of the answer when each chunk played', () => {
+    const { context, sources } = fakeContext()
+    const player = browserPcmPlayer({ context: () => context })
+    expect(player.playedMs()).toBe(0)
+    context.currentTime = 1
+    player.enqueue(new Int16Array(2400), 24000)
+    context.currentTime = 1.1
+    sources[0]?.end()
+    context.currentTime = 5
+    expect(player.playedMs()).toBeCloseTo(100)
+    player.enqueue(new Int16Array(2400), 24000)
+    context.currentTime = 5.05
+    expect(player.playedMs()).toBeCloseTo(50)
+    sources[1]?.end()
+    player.clear()
+    expect(player.playedMs()).toBe(0)
+  })
+
   it('clears the chunks that wait (barge-in)', () => {
     const { context, log } = fakeContext()
     const player = browserPcmPlayer({ context: () => context })
