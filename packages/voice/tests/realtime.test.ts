@@ -180,6 +180,15 @@ describe('openAIRealtime', () => {
     expect(events).toEqual([])
   })
 
+  it('closes the socket when the signal aborted before the connect', async () => {
+    const sockets = FakeWebSocket.sockets()
+    const pending = openAIRealtime({ apiKey: 'ek', socket: sockets.factory }).connect({
+      signal: AbortSignal.abort(),
+    })
+    await expect(pending).rejects.toThrow('could not connect')
+    expect(sockets.last?.readyState).toBe(3)
+  })
+
   it('does not interrupt when no answer plays', async () => {
     const { socket, events } = await connect()
     socket.receive({ type: 'input_audio_buffer.speech_started', item_id: 'u1' })

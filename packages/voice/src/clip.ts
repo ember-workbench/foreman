@@ -1,6 +1,7 @@
 // Adapters that join a microphone or an output with a clip adapter: a Transcriber (cloud or
 // local server) becomes a SpeechToText, and a Synthesizer becomes a TextToSpeech. The in-browser
 // WASM option is a Transcriber with a loader hook.
+import { onAbort } from './abort'
 import { switchAmplitude } from './amplitude'
 import { Listeners } from './listeners'
 import type {
@@ -87,6 +88,7 @@ export function clipSpeechToText({
       const unwatch = () => {
         if (timer !== null) clearInterval(timer)
       }
+      onAbort(options.signal, unwatch)
       return {
         amplitude: switchAmplitude(() => recording.amplitude),
         onTranscript: listener => listeners.add(listener),

@@ -157,6 +157,19 @@ describe('browserPlayer', () => {
     playback.stop()
     await playback.done
   })
+
+  it('stops a clip when the signal aborted while the clip decoded', async () => {
+    const { context, log } = fakeContext()
+    const abort = new AbortController()
+    const playing = browserPlayer({ context: () => context }).play(new Blob(['x']), {
+      signal: abort.signal,
+    })
+    abort.abort()
+    await (
+      await playing
+    ).done
+    expect(log.filter(line => line === 'stop')).toHaveLength(1)
+  })
 })
 
 describe('browserPcmPlayer', () => {

@@ -187,6 +187,30 @@ describe('deepgramLive', () => {
     expect(slow.stops()).toBe(1)
   })
 
+  it('stops the microphone when the signal aborted while it opened', async () => {
+    const slow = slowMicrophone()
+    const abort = new AbortController()
+    const { sockets, stt } = setup({ microphone: slow.microphone })
+    const pending = stt.listen({ signal: abort.signal })
+    sockets.last?.open()
+    await vi.advanceTimersByTimeAsync(0)
+    abort.abort()
+    slow.open()
+    await pending
+    expect(slow.stops()).toBe(1)
+    expect(sockets.last?.readyState).toBe(3)
+  })
+
+  it('fails when the signal aborts while the socket opens', async () => {
+    const abort = new AbortController()
+    const { sockets, microphone, stt } = setup()
+    const pending = stt.listen({ signal: abort.signal })
+    abort.abort()
+    await expect(pending).rejects.toThrow('Deepgram live could not connect')
+    expect(sockets.last?.readyState).toBe(3)
+    expect(microphone.sampleRate).toBe(null)
+  })
+
   it('closes the socket when the microphone does not open', async () => {
     const microphone: PcmMicrophone = {
       start: async () => {

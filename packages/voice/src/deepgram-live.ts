@@ -2,6 +2,7 @@
 // PCM16 chunks as binary messages, and Deepgram answers with interim and final results. A
 // KeepAlive message keeps the socket open while the user does not speak, and CloseStream asks
 // Deepgram for the last results before it closes the socket.
+import { onAbort } from './abort'
 import { Listeners } from './listeners'
 import { browserSocket, messageText } from './realtime'
 import type { WebSocketFactory } from './realtime'
@@ -93,6 +94,7 @@ export function deepgramLive(options: DeepgramLiveOptions): SpeechToText {
           failed()
           onClose.emit()
         })
+        onAbort(signal, () => socket.close())
       })
 
       socket.addEventListener('message', event =>
@@ -134,7 +136,7 @@ export function deepgramLive(options: DeepgramLiveOptions): SpeechToText {
         listeners.clear()
         socket.close()
       }
-      signal?.addEventListener('abort', cancel, { once: true })
+      onAbort(signal, cancel)
 
       return {
         amplitude: capture.amplitude,

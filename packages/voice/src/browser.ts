@@ -1,6 +1,7 @@
 // The microphone and the outputs of the browser, on Web Audio. Each one gives an amplitude
 // source through an AnalyserNode (ADR 0005). Each browser API is injected, so tests run with
 // fakes; the defaults use the APIs of the browser.
+import { onAbort } from './abort'
 import { analyserAmplitude, mediaStreamAmplitude } from './amplitude'
 import type { AmplitudeSource, AnalyserLike } from './amplitude'
 import type { PcmCapture, PcmMicrophone, PcmPlayer } from './session'
@@ -181,8 +182,8 @@ export function browserPlayer(options: BrowserPlayerOptions = {}): AudioPlayer {
         stopped = true
         source.stop()
       }
-      signal?.addEventListener('abort', stop, { once: true })
       source.start(0)
+      onAbort(signal, stop)
       return { done, stop, amplitude }
     },
   }

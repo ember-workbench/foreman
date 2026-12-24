@@ -2,6 +2,7 @@
 // answer comes back as a remote audio track, and the events go over the `oai-events` data
 // channel. The SDP offer goes to the server over HTTP, and the answer SDP comes back. The
 // session carries its audio itself, so it gives `media` and sends no PCM16.
+import { onAbort } from './abort'
 import { mediaStreamAmplitude, silentAmplitude, switchAmplitude } from './amplitude'
 import type { AmplitudeSource, ClosableAmplitude } from './amplitude'
 import { VoiceHttpError } from './http'
@@ -149,6 +150,12 @@ export function openAIRealtimeWebRTC(options: OpenAIRealtimeWebRTCOptions): Real
         input.close()
         pc.close()
       }
+      const end = () => {
+        if (closed) return
+        release()
+        events.emit({ type: 'close' })
+        events.clear()
+      }
 
       pc.addEventListener('track', event => {
         const stream = event.streams[0]
@@ -166,10 +173,11 @@ export function openAIRealtimeWebRTC(options: OpenAIRealtimeWebRTCOptions): Real
         channel.addEventListener('open', () => resolve())
         channel.addEventListener('close', () => {
           reject(new Error('The realtime data channel closed before it opened'))
-          if (closed) return
-          release()
-          events.emit({ type: 'close' })
-          events.clear()
+          end()
+        })
+        onAbort(signal, () => {
+          reject(signal?.reason)
+          end()
         })
       })
       // A failure before the answer closes the channel; `connect` gives that failure instead.
@@ -209,9 +217,9 @@ export function openAIRealtimeWebRTC(options: OpenAIRealtimeWebRTCOptions): Real
           }
         }),
       )
-      signal?.addEventListener('abort', release, { once: true })
 
       try {
+        signal?.throwIfAborted()
         const offer = await pc.createOffer()
         await pc.setLocalDescription(offer)
         const response = await fetch(url, {
@@ -248,12 +256,7 @@ export function openAIRealtimeWebRTC(options: OpenAIRealtimeWebRTCOptions): Real
           if (responseActive) send({ type: 'response.cancel' })
           send({ type: 'output_audio_buffer.clear' })
         },
-        close: () => {
-          if (closed) return
-          release()
-          events.emit({ type: 'close' })
-          events.clear()
-        },
+        close: end,
       }
     },
   }

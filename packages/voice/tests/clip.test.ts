@@ -232,6 +232,25 @@ describe('clipSpeechToText with endOnSilence', () => {
   })
 })
 
+describe('clipSpeechToText with a signal', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  it('stops the watch of the pauses when the signal aborts', async () => {
+    const { microphone, transcriber } = clipMicrophone()
+    const abort = new AbortController()
+    const stt = clipSpeechToText({
+      microphone,
+      transcriber,
+      endOnSilence: { ms: 1000, level: 0.1 },
+    })
+    await stt.listen({ signal: abort.signal })
+    expect(vi.getTimerCount()).toBe(1)
+    abort.abort()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
 describe('clipTextToSpeech', () => {
   it('makes a clip and plays it', async () => {
     const played: Blob[] = []

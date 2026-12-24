@@ -2,6 +2,7 @@
 // ADR 0036). The microphone sends PCM16 all the time, and the model answers with PCM16. When
 // the user speaks over the answer (barge-in), the adapter gives `interrupted`, and the host
 // stops the output.
+import { onAbort } from './abort'
 import type { AmplitudeSource } from './amplitude'
 import { Listeners } from './listeners'
 
@@ -151,7 +152,6 @@ function openSocket(
       open = true
       resolve(wire)
     }
-    signal?.addEventListener('abort', () => socket.close(), { once: true })
     socket.addEventListener('open', () => setup(wire, ready))
     socket.addEventListener('error', () => {
       if (!open) reject(new Error(`The realtime session could not connect to ${url.split('?')[0]}`))
@@ -176,6 +176,7 @@ function openSocket(
         if (isRecord(message)) handle(message, wire, ready)
       })
     })
+    onAbort(signal, () => socket.close())
   })
 }
 

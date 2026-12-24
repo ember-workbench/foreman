@@ -209,4 +209,39 @@ describe('openAIRealtimeWebRTC', () => {
     await expect(voice.connect()).rejects.toThrow('WebRTC is off')
     expect(microphone.stopped).toBe(true)
   })
+
+  it('fails when the signal aborts while the data channel opens', async () => {
+    const { voice, connections, microphone } = setup()
+    const abort = new AbortController()
+    const pending = voice.connect({ signal: abort.signal })
+    const pc = await connections.next()
+    await pc.answered()
+    abort.abort(new Error('The user left'))
+    await expect(pending).rejects.toThrow('The user left')
+    expect(pc.closed).toBe(true)
+    expect(microphone.stopped).toBe(true)
+  })
+
+  it('makes no offer when the signal aborted before the connect', async () => {
+    const { voice, connections, fetch, microphone } = setup()
+    const pending = voice.connect({ signal: AbortSignal.abort(new Error('Too late')) })
+    await expect(pending).rejects.toThrow('Too late')
+    expect(connections.last?.calls).not.toContain('createOffer')
+    expect(fetch.requests).toEqual([])
+    expect(microphone.stopped).toBe(true)
+  })
+
+  it('gives close when the signal aborts an open call', async () => {
+    const { voice, connections } = setup()
+    const abort = new AbortController()
+    const pending = voice.connect({ signal: abort.signal })
+    const pc = await connections.next()
+    await pc.answered()
+    pc.channel?.open()
+    const session = await pending
+    const events: RealtimeEvent[] = []
+    session.on(event => events.push(event))
+    abort.abort()
+    expect(types(events)).toEqual(['close'])
+  })
 })
