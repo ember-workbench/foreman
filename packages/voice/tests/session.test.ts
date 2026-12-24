@@ -9,8 +9,22 @@ import {
   RECORDED_PHRASE,
   RecordedFetch,
 } from '@foreman-ts/test-support'
-import { VoiceSession, encodePcm16, openAIRealtime, openAIRealtimeWebRTC } from '../src/index.ts'
-import type { PcmMicrophone, PcmPlayer } from '../src/index.ts'
+import {
+  VoiceSession,
+  encodePcm16,
+  openAIRealtime,
+  openAIRealtimeWebRTC,
+  silentAmplitude,
+} from '../src/index.ts'
+import type {
+  PcmMicrophone,
+  PcmPlayer,
+  Playback,
+  SpeechSession,
+  SpeechToText,
+  TextToSpeech,
+  VoiceSessionOptions,
+} from '../src/index.ts'
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
@@ -176,10 +190,11 @@ function fakePcm() {
 }
 
 describe('VoiceSession, duplex', () => {
-  async function connect() {
+  async function connect(options: VoiceSessionOptions = {}) {
     const sockets = FakeWebSocket.sockets()
     const pcm = fakePcm()
     const voice = new VoiceSession({
+      ...options,
       realtime: openAIRealtime({ apiKey: 'ek', socket: sockets.factory }),
       pcmMicrophone: pcm.microphone,
       pcmPlayer: pcm.player,

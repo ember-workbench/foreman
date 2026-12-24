@@ -5,8 +5,8 @@ import {
   RECORDED_DEEPGRAM_STREAM,
   RECORDED_PHRASE,
 } from '@foreman-ts/test-support'
-import { deepgramLive } from '../src/index.ts'
-import type { Transcript } from '../src/index.ts'
+import { deepgramLive, silentAmplitude } from '../src/index.ts'
+import type { PcmMicrophone, Transcript } from '../src/index.ts'
 
 function setup(options: Partial<Parameters<typeof deepgramLive>[0]> = {}) {
   const sockets = FakeWebSocket.sockets()
@@ -144,5 +144,39 @@ describe('deepgramLive', () => {
     vi.advanceTimersByTime(9000)
     expect(socket.sent).toEqual([])
     await expect(session.stop()).resolves.toBe(RECORDED_PHRASE)
+  })
+
+  /** A microphone that opens when the test says so, and counts its stops. */
+  function slowMicrophone() {
+    const opens: (() => void)[] = []
+    let stops = 0
+    const microphone: PcmMicrophone = {
+      start: () =>
+        new Promise(resolve =>
+          opens.push(() => resolve({ amplitude: silentAmplitude, stop: () => void (stops += 1) })),
+        ),
+    }
+    return { microphone, open: () => opens[0]?.(), stops: () => stops }
+  }
+
+  it('closes the socket when the microphone does not open', async () => {
+    const microphone: PcmMicrophone = {
+      start: async () => {
+        throw new Error('The user said no')
+      },
+    }
+    const { sockets, stt } = setup({ microphone })
+    const pending = stt.listen()
+    sockets.last?.open()
+    await expect(pending).rejects.toThrow('The user said no')
+    expect(sockets.last?.readyState).toBe(3)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('reads no result in other messages', async () => {
+    const { socket, heard } = await open()
+    for (const message of ['no JSON', 'null', '7', { type: 'Metadata' }]) socket.receive(message)
+    socket.receive({ type: 'Results', is_final: false })
+    expect(heard).toEqual([{ text: '', final: false }])
   })
 })
