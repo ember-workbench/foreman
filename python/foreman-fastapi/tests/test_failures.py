@@ -241,6 +241,25 @@ class ApiRaceTest(ServerCase):
         cancel.wait(5)
         raise ProviderError("The turn was stopped.", code="cancelled")
 
+    def test_one_of_two_agent_turns_at_the_same_time_gets_session_busy(self):
+        self.serve(self.wait_chat, store=SlowStore())
+        session_id = self.session()
+        bodies = [self.turn_body(session_id), self.turn_body(session_id)]
+        self.resources.store.slow = True
+        results = together(*[lambda body=body: self.request("POST", "/turns", body) for body in bodies])
+        self.resources.store.slow = False
+        self.assertEqual([201, 409], sorted(status for status, _ in results), results)
+        self.assertEqual(["session-busy"], [body["errors"][0]["code"] for status, body in results if status == 409])
+        self.assertEqual(1, len(self.resources.list("turn", {"session": session_id})))
+
+    def test_an_agent_turn_in_a_paused_session_is_a_conflict(self):
+        self.serve(self.wait_chat)
+        session_id = self.session()
+        self.resources.patch("session", session_id, {"state": "paused"})
+        status, body = self.request("POST", "/turns", self.turn_body(session_id))
+        self.assertEqual((409, "conflict"), (status, body["errors"][0]["code"]))
+        self.assertEqual([], self.resources.list("turn", {"session": session_id}))
+
 
 class DeleteTest(ServerCase):
     def upload(self, session_id=None):

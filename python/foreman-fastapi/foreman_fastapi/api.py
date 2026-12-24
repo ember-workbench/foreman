@@ -499,6 +499,11 @@ class Api:
         writer = runtime.Writer(self.resources, self._bridge)
         with self.runtime.lock:
             session = self.resources.find("session", session_id)
+            # The check of the session came before the lock: another turn can have it now.
+            if session["attributes"]["state"] not in ("idle", "userTurn"):
+                self.resources.delete("turn", turn["id"])
+                self._check_turn_session(turn["attributes"], session)
+                raise ResourceError("conflict", "The session is not ready for an agent turn.")
             mode = turn["attributes"].get("mode")
             if mode is not None and session["attributes"]["state"] == "idle" and mode != session["attributes"]["mode"]:
                 session = writer.fire(session, "setMode", mode, session_id=session_id)
