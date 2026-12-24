@@ -100,7 +100,11 @@ function userMessages(message: Message): ChatCompletionMessageParam[] {
   const out: ChatCompletionMessageParam[] = []
   for (const part of message.content)
     if (part.type === 'tool-result')
-      out.push({ role: 'tool', tool_call_id: part.id, content: part.result })
+      out.push({
+        role: 'tool',
+        tool_call_id: part.id,
+        content: part.isError ? `Error: ${part.result}` : part.result,
+      })
   const parts = userParts(message)
   if (parts.length === 0) return out
   const onlyText = parts.every(part => part.type === 'text')

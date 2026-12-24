@@ -465,4 +465,17 @@ describe('toWebLLMRequest', () => {
     expect(toWebLLMRequest({ model: 'm', messages })).toEqual(expected)
     expect(toWebLLMRequest({ model: 'm', messages, system: [], tools: [] })).toEqual(expected)
   })
+
+  it('marks the result of a tool call that failed', () => {
+    const { messages } = toWebLLMRequest({
+      model: 'm',
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'tool-result', id: 'c1', result: 'No network.', isError: true }],
+        },
+      ],
+    })
+    expect(messages).toEqual([{ role: 'tool', tool_call_id: 'c1', content: 'Error: No network.' }])
+  })
 })
