@@ -81,3 +81,36 @@ describe('a store that fails', () => {
     expect(errors).toEqual([down()])
   })
 })
+
+describe('a stop at a bad time', () => {
+  it('stops while the approval goes to the clients', async () => {
+    const snapshots = new MemorySnapshotStore()
+    const server = testServer({
+      snapshots,
+      tools: { search: () => 'found' },
+      runTurn: async run => {
+        await run.callTool({ name: 'search', arguments: {} })
+      },
+    })
+    // The turn machine goes to `awaitingHuman`, and its snapshot takes a long time.
+    let release = () => {}
+    let waits = false
+    const put = snapshots.put.bind(snapshots)
+    snapshots.put = async (key, snapshot) => {
+      if (key.startsWith('turn:') && JSON.stringify(snapshot).includes('awaitingHuman') && !waits) {
+        waits = true
+        await new Promise<void>(resolve => (release = resolve))
+      }
+      return put(key, snapshot)
+    }
+    const { turn, session } = await agentTurn(server, {
+      tools: [{ name: 'search', approval: 'ask' }],
+    })
+    await until(() => waits)
+    const stopping = server.runtime.stopTurn(turn)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    release()
+    expect((await stopping).attributes.state).toBe('cancelled')
+    expect(await server.runtime.isBusy(session)).toBe(false)
+  })
+})

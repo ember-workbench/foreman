@@ -1275,6 +1275,8 @@ export class SessionRuntime {
   ): Promise<{ approved: boolean; reason?: string }> {
     const kind: HumanKind = 'approval'
     const answer = this.#waitForApproval(ref, tool.attributes.name, context.signal)
+    // A stop can reject the wait before the `await` below. That is not an unhandled error.
+    answer.catch(() => undefined)
     await this.#turnEvent(context, 'requestHuman', [kind])
     const result = await answer
     await this.#turnEvent(context, 'answerHuman')
