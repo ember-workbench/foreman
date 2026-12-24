@@ -1,6 +1,6 @@
 """The small Dovetail server of the package (ADR 0053).
 
-The rules of the Dovetail wire protocol (docs/protocol.md of joegaudet/dovetail) that the Foreman
+The rules of the Dovetail wire protocol (docs/protocol.md of ember-workbench/dovetail) that the Foreman
 session rooms use: hello, ping, join with since, leave, write, the store feed, the doc relay
 and awareness. The routes: SSE and WebSocket.
 """
