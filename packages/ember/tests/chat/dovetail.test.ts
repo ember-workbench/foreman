@@ -504,3 +504,34 @@ describe('ForemanConnection and the documents of a create', () => {
     stop()
   })
 })
+
+describe('ForemanFeed.deliver and the feed', () => {
+  it('does not put back an old state of a turn that the feed gave first', async () => {
+    const feed = new ForemanFeed()
+    const route = feed.sink()
+    const a = recorder()
+    const echo = echoFetch()
+    // The agent turn runs to its end, and the feed gives the `done` turn before the answer of
+    // the POST comes back with the `pending` turn.
+    const fetch = async (url: string, init: RequestInit = {}) => {
+      const response = await echo(url, init)
+      const document = (await response.clone().json()) as { data: Record<string, unknown> }
+      const attributes = document.data['attributes'] as Record<string, unknown>
+      if (attributes['author'] === 'agent')
+        route.apply(upsert({ ...document.data, attributes: { ...attributes, state: 'done' } }))
+      return response
+    }
+    const connection = feed.connection({ session: 's1', user: 'ana', client: fakeClient(), fetch })
+    const stop = connection.connect(a.sink)
+    await connection.send({
+      type: 'message',
+      text: 'Hello',
+      parent: null,
+      agents: ['planner'],
+      attachments: [],
+    })
+    const agentTurn = a.got.resources.filter(r => (r as { id: string }).id === 'turn-3')
+    expect(agentTurn.at(-1)).toMatchObject({ attributes: { state: 'done' } })
+    stop()
+  })
+})
