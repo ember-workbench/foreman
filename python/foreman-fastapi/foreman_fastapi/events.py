@@ -16,7 +16,7 @@ CLIENT_TYPES = ["tool.result"]
 NOTIFICATION_KINDS = ["run-done", "approval-needed", "error"]
 TURN_MODES = ["strict", "round-robin", "moderator", "handoff"]
 HUMAN_KINDS = ["approval", "form", "choice"]
-ISO_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$")
+ISO_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})\Z")
 MAX_SAFE_INTEGER = 2**53 - 1
 
 # The events of each machine, with the type of each argument (ADR 0003, ADR 0013).

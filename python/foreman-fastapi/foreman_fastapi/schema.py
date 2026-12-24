@@ -13,10 +13,10 @@ from pathlib import Path
 from . import protocol
 
 FILE = Path(__file__).with_name("schemas.json")
-ISO_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$")
+ISO_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})\Z")
 FORMATS = {
-    "uri": re.compile(r"^[a-z][a-z0-9+.-]*:[^\s]+$", re.IGNORECASE),
-    "uri-reference": re.compile(r"^\S*$"),
+    "uri": re.compile(r"^[a-z][a-z0-9+.-]*:[^\s]+\Z", re.IGNORECASE),
+    "uri-reference": re.compile(r"^\S*\Z"),
     "date-time": ISO_TIME,
 }
 

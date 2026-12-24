@@ -356,6 +356,14 @@ class BadInputTest(ServerCase):
         self.assertEqual("must be integer", validate({"type": "integer"}, 2.5, "").message)
         self.assertEqual("must be integer", validate({"type": "integer"}, math.inf, "").message)
 
+    def test_a_time_and_a_url_do_not_end_with_a_line_end(self):
+        event = {"v": 1, "session": "s", "seq": 0, "type": "error", "code": "c", "message": "m", "at": "2026-12-04T10:00:00Z"}
+        self.assertTrue(parse_event(event)["ok"])
+        self.assertEqual("at", parse_event({**event, "at": event["at"] + "\n"})["error"]["path"])
+        for name, value in (("date-time", event["at"]), ("uri", "https://a.test/x"), ("uri-reference", "/x")):
+            self.assertIsNone(validate({"format": name}, value, ""), name)
+            self.assertEqual("format", validate({"format": name}, value + "\n", "").keyword, name)
+
 
 class Upload:
     """The part of a request that `read_body` reads."""
