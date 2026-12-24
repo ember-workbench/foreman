@@ -6,49 +6,50 @@ function escape(char: string): string {
   return /[.*+?^${}()|[\]\\/]/.test(char) ? `\\${char}` : char
 }
 
+/** The regular expression for one part of a glob, and the index of the next part. */
+interface Piece {
+  out: string
+  next: number
+}
+
+function translateStar(glob: string, i: number): Piece {
+  if (glob.charAt(i + 1) !== '*') return { out: '[^/]*', next: i + 1 }
+  const atStart = i === 0 || glob.charAt(i - 1) === '/'
+  if (atStart && glob.charAt(i + 2) === '/') return { out: '(?:.*/)?', next: i + 3 }
+  return { out: '.*', next: i + 2 }
+}
+
+function translateSet(glob: string, i: number): Piece {
+  const end = glob.indexOf(']', i + 2)
+  if (end === -1) return { out: '\\[', next: i + 1 }
+  let set = glob.slice(i + 1, end)
+  if (set.startsWith('!')) set = `^${set.slice(1)}`
+  return { out: `[${set.replaceAll('\\', '\\\\')}]`, next: end + 1 }
+}
+
+function translateGroup(glob: string, i: number): Piece {
+  const end = glob.indexOf('}', i)
+  if (end === -1) return { out: '\\{', next: i + 1 }
+  const options = glob.slice(i + 1, end).split(',')
+  return { out: `(?:${options.map(translate).join('|')})`, next: end + 1 }
+}
+
+function translatePiece(glob: string, i: number): Piece {
+  const char = glob.charAt(i)
+  if (char === '*') return translateStar(glob, i)
+  if (char === '?') return { out: '[^/]', next: i + 1 }
+  if (char === '[') return translateSet(glob, i)
+  if (char === '{') return translateGroup(glob, i)
+  return { out: escape(char), next: i + 1 }
+}
+
 function translate(glob: string): string {
   let out = ''
   let i = 0
   while (i < glob.length) {
-    const char = glob.charAt(i)
-    if (char === '*') {
-      if (glob.charAt(i + 1) === '*') {
-        const atStart = i === 0 || glob.charAt(i - 1) === '/'
-        if (atStart && glob.charAt(i + 2) === '/') {
-          out += '(?:.*/)?'
-          i += 3
-          continue
-        }
-        out += '.*'
-        i += 2
-        continue
-      }
-      out += '[^/]*'
-    } else if (char === '?') {
-      out += '[^/]'
-    } else if (char === '[') {
-      const end = glob.indexOf(']', i + 2)
-      if (end === -1) {
-        out += '\\['
-      } else {
-        let set = glob.slice(i + 1, end)
-        if (set.startsWith('!')) set = `^${set.slice(1)}`
-        out += `[${set.replaceAll('\\', '\\\\')}]`
-        i = end
-      }
-    } else if (char === '{') {
-      const end = glob.indexOf('}', i)
-      if (end === -1) {
-        out += '\\{'
-      } else {
-        const options = glob.slice(i + 1, end).split(',')
-        out += `(?:${options.map(translate).join('|')})`
-        i = end
-      }
-    } else {
-      out += escape(char)
-    }
-    i += 1
+    const piece = translatePiece(glob, i)
+    out += piece.out
+    i = piece.next
   }
   return out
 }

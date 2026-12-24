@@ -77,20 +77,57 @@ def _related_id(body, name):
     return None
 
 
+def _action_of(type_, segments):
+    """The action name of a route below an item (`stop`, `content`), or None."""
+    return _ACTIONS.get(type_) if len(segments) == 3 and segments[1] else None
+
+
 def _route_of(path):
     """The route of a path below /foreman (/foreman/sessions/{id}) and its resource type."""
-    if path == "/version":
-        return protocol.API_BASE + path, None
     segments = path.split("/")[1:]
-    if segments == ["whoami"]:
+    if path == "/version" or segments == ["whoami"]:
         return protocol.API_BASE + path, None
     type_ = type_of_plural(segments[0]) if segments else None
-    action = _ACTIONS.get(type_) if len(segments) == 3 and segments[1] else None
+    action = _action_of(type_, segments)
     if type_ is None or (len(segments) > 2 and segments[2] != action):
         return protocol.API_BASE + "/*", None
     item = len(segments) >= 2 and segments[1] != ""
     tail = f"/{action}" if len(segments) == 3 else ""
     return f"{protocol.API_BASE}/{segments[0]}" + ("/{id}" if item else "") + tail, type_
+
+
+class _Call:
+    """The parts of one request that the router needs."""
+
+    def __init__(self, method, path, query, headers, body):
+        self.method = method
+        self.path = path
+        self.query = query
+        self.headers = headers
+        self.body = body
+        self.segments = path.split("/")[1:]
+        self.type_ = type_of_plural(self.segments[0]) if self.segments else None
+        self.principal = None
+
+
+def _filters_of(params):
+    """The `filter[name]` values of the query pairs."""
+    filters = {}
+    for key, value in params:
+        match = _FILTER.match(key)
+        if match:
+            filters[match.group(1)] = value
+    return filters
+
+
+def _related_data_id(record, name):
+    """The id in the to-one relationship `name` of a stored record, or None."""
+    return ((record["relationships"].get(name) or {}).get("data") or {}).get("id")
+
+
+def _page_size_ok(size):
+    """True when `page[size]` is not there, or is a whole number from 1 to the largest page."""
+    return size is None or (size.isdigit() and 1 <= int(size) <= MAX_PAGE_SIZE)
 
 
 def _present(record):
@@ -124,6 +161,7 @@ class Api:
     `max_attachment_bytes` for each one.
     """
 
+    # skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
     def __init__(
         self,
         resources,
@@ -177,67 +215,105 @@ class Api:
             return Response(500, {"errors": [{"status": "500", "title": "Internal error"}]})
 
     def _handle(self, method, path, query, headers, body):
-        versions = protocol.parse_version_header(headers.get("foreman-version"))
-        header = {"header": protocol.VERSION_HEADER}
-        if versions is None:
-            return _problem("bad-request", f"{protocol.VERSION_HEADER} must be a list of versions.", header)
-        version = protocol.negotiate_version(versions)
-        if version is None:
-            supported = ", ".join(str(v) for v in protocol.SUPPORTED_VERSIONS)
-            return _problem("unsupported-version", f"This server supports the versions {supported}.", header)
-
-        match = _BEARER.match(headers.get("authorization") or "")
-        token = match.group(1) if match else None
-        principal = self._authenticate(token) if token is not None else None
-        if principal is None:
-            detail = "The request has no bearer token." if token is None else "The server refuses the token."
-            return _problem("unauthenticated", detail, headers={"www-authenticate": "Bearer"})
-
-        segments = path.split("/")[1:]
-        type_ = type_of_plural(segments[0]) if segments else None
-        write = method not in ("GET", "HEAD")
-        scope = "registry-write" if write and type_ and registry_kind(type_) else "request"
-        decision = self._limiter.check(principal, scope)
-        if not decision["ok"]:
-            return _problem("rate-limited", "Too many requests.", headers={"retry-after": str(decision["retry_after"])})
-
-        resource_route = len(segments) <= 2
-        if resource_route and method in ("POST", "PATCH") and (headers.get("content-type") or "").strip() != protocol.MEDIA_TYPE:
-            return _problem(
-                "unsupported-media-type", f"The body must be {protocol.MEDIA_TYPE}.", {"header": "Content-Type"}
-            )
-
-        response = self._route(method, path, query, segments, type_, principal, body, headers)
+        call = _Call(method, path, query, headers, body)
+        version, problem = self._negotiate(headers)
+        problem = problem or self._authenticated(call) or self._limited(call) or self._media_type_problem(call)
+        if problem is not None:
+            return problem
+        response = self._route(call)
         response.headers["foreman-version"] = str(version)
         return response
 
-    def _route(self, method, path, query, segments, type_, principal, body, headers):
-        if segments == ["whoami"] and method == "GET":
-            return Response(200, {"data": {"type": "principal", "id": principal_id(principal)}})
-        if type_ is not None and len(segments) == 3 and segments[1] and segments[2] == _ACTIONS.get(type_):
-            id = unquote(segments[1])
-            if type_ == "turn" and method == "POST":
-                return self._stop(id, principal)
-            if type_ == "attachment" and method == "POST":
-                return self._upload(id, principal, headers, body)
-            if type_ == "attachment" and method == "GET":
-                return self._download(id, principal)
-        if type_ is not None and len(segments) == 3 and segments[1] and method == "GET" and segments[2] in schema.relationships(type_):
-            return self._related(type_, unquote(segments[1]), segments[2], principal)
-        if type_ is not None and len(segments) == 1:
-            if method == "GET":
-                return self._list(type_, query, principal)
-            if method == "POST":
-                return self._create(type_, body, principal)
-        if type_ is not None and len(segments) == 2 and segments[1]:
-            id = unquote(segments[1])
-            if method == "GET":
-                return self._show(type_, id, principal)
-            if method == "PATCH":
-                return self._update(type_, id, body, principal)
-            if method == "DELETE":
-                return self._destroy(type_, id, principal)
-        return _problem("not-found", f"No route for {method} {protocol.API_BASE}{path}.")
+    @staticmethod
+    def _negotiate(headers):
+        """The negotiated version and None, or None and the problem response."""
+        versions = protocol.parse_version_header(headers.get("foreman-version"))
+        header = {"header": protocol.VERSION_HEADER}
+        if versions is None:
+            return None, _problem("bad-request", f"{protocol.VERSION_HEADER} must be a list of versions.", header)
+        version = protocol.negotiate_version(versions)
+        if version is None:
+            supported = ", ".join(str(v) for v in protocol.SUPPORTED_VERSIONS)
+            return None, _problem("unsupported-version", f"This server supports the versions {supported}.", header)
+        return version, None
+
+    def _authenticated(self, call):
+        """Sets the principal of the call. Gives the problem response when the token fails."""
+        match = _BEARER.match(call.headers.get("authorization") or "")
+        token = match.group(1) if match else None
+        call.principal = self._authenticate(token) if token is not None else None
+        if call.principal is None:
+            detail = "The request has no bearer token." if token is None else "The server refuses the token."
+            return _problem("unauthenticated", detail, headers={"www-authenticate": "Bearer"})
+        return None
+
+    def _limited(self, call):
+        write = call.method not in ("GET", "HEAD")
+        scope = "registry-write" if write and call.type_ and registry_kind(call.type_) else "request"
+        decision = self._limiter.check(call.principal, scope)
+        if decision["ok"]:
+            return None
+        return _problem("rate-limited", "Too many requests.", headers={"retry-after": str(decision["retry_after"])})
+
+    @staticmethod
+    def _media_type_problem(call):
+        content_type = (call.headers.get("content-type") or "").strip()
+        if len(call.segments) <= 2 and call.method in ("POST", "PATCH") and content_type != protocol.MEDIA_TYPE:
+            return _problem(
+                "unsupported-media-type", f"The body must be {protocol.MEDIA_TYPE}.", {"header": "Content-Type"}
+            )
+        return None
+
+    def _route(self, call):
+        if call.segments == ["whoami"] and call.method == "GET":
+            return Response(200, {"data": {"type": "principal", "id": principal_id(call.principal)}})
+        if call.type_ is not None:
+            for route in (self._route_action, self._route_related, self._route_collection, self._route_item):
+                response = route(call)
+                if response is not None:
+                    return response
+        return _problem("not-found", f"No route for {call.method} {protocol.API_BASE}{call.path}.")
+
+    def _route_action(self, call):
+        segments, type_ = call.segments, call.type_
+        if len(segments) != 3 or not segments[1] or segments[2] != _ACTIONS.get(type_):
+            return None
+        id = unquote(segments[1])
+        key = (type_, call.method)
+        if key == ("turn", "POST"):
+            return self._stop(id, call.principal)
+        if key == ("attachment", "POST"):
+            return self._upload(id, call.principal, call.headers, call.body)
+        if key == ("attachment", "GET"):
+            return self._download(id, call.principal)
+        return None
+
+    def _route_related(self, call):
+        segments = call.segments
+        if len(segments) == 3 and segments[1] and call.method == "GET" and segments[2] in schema.relationships(call.type_):
+            return self._related(call.type_, unquote(segments[1]), segments[2], call.principal)
+        return None
+
+    def _route_collection(self, call):
+        if len(call.segments) != 1:
+            return None
+        if call.method == "GET":
+            return self._list(call.type_, call.query, call.principal)
+        if call.method == "POST":
+            return self._create(call.type_, call.body, call.principal)
+        return None
+
+    def _route_item(self, call):
+        if len(call.segments) != 2 or not call.segments[1]:
+            return None
+        id = unquote(call.segments[1])
+        if call.method == "GET":
+            return self._show(call.type_, id, call.principal)
+        if call.method == "PATCH":
+            return self._update(call.type_, id, call.body, call.principal)
+        if call.method == "DELETE":
+            return self._destroy(call.type_, id, call.principal)
+        return None
 
     def _allowed(self, principal, action, type_, id=None):
         resource = {"type": type_} if id is None else {"type": type_, "id": id}
@@ -257,16 +333,12 @@ class Api:
     def _list(self, type_, query, principal):
         if not self._allowed(principal, "list", type_):
             return self._forbidden()
-        filter, params = {}, parse_qsl(query or "", keep_blank_values=True)
-        for key, value in params:
-            match = _FILTER.match(key)
-            if match:
-                filter[match.group(1)] = value
+        params = parse_qsl(query or "", keep_blank_values=True)
         page = dict(params)
         size, after = page.get("page[size]"), page.get("page[after]")
-        if size is not None and not (size.isdigit() and 1 <= int(size) <= MAX_PAGE_SIZE):
+        if not _page_size_ok(size):
             return _problem("bad-request", f"page[size] must be a whole number from 1 to {MAX_PAGE_SIZE}.", {"parameter": "page[size]"})
-        records, next_id = self.resources.page(type_, filter, after, None if size is None else int(size))
+        records, next_id = self.resources.page(type_, _filters_of(params), after, None if size is None else int(size))
         body = {"data": [_present(r) for r in records]}
         if next_id is not None:
             kept = [(key, value) for key, value in params if key != "page[after]"] + [("page[after]", next_id)]
@@ -292,18 +364,21 @@ class Api:
         if not self._allowed(principal, "read", type_, id):
             return self._forbidden()
         definition = schema.relationships(type_)[name]
-        stored = self.resources.find(type_, id)["relationships"].get(name)
-        if stored is None and definition["many"] and definition["read_only"]:
-            # A read-only to-many (`turn.messages`) is not in the record: its resources name the owner.
-            owned = self.resources.list(definition["type"], {type_: id})
-            identifiers = [{"type": r["type"], "id": r["id"]} for r in owned]
-        else:
-            data = (stored or {}).get("data")
-            identifiers = [data] if isinstance(data, dict) else list(data or [])
+        identifiers = self._identifiers(type_, id, name, definition)
         if not all(self._allowed(principal, "read", item["type"], item["id"]) for item in identifiers):
             return self._forbidden()
         records = [_present(r) for r in (self.resources.get(i["type"], i["id"]) for i in identifiers) if r]
         return Response(200, {"data": records if definition["many"] else (records[0] if records else None)})
+
+    def _identifiers(self, type_, id, name, definition):
+        """The resource identifiers that a relationship of a record names."""
+        stored = self.resources.find(type_, id)["relationships"].get(name)
+        if stored is None and definition["many"] and definition["read_only"]:
+            # A read-only to-many (`turn.messages`) is not in the record: its resources name the owner.
+            owned = self.resources.list(definition["type"], {type_: id})
+            return [{"type": r["type"], "id": r["id"]} for r in owned]
+        data = (stored or {}).get("data")
+        return [data] if isinstance(data, dict) else list(data or [])
 
     def _update(self, type_, id, body, principal):
         if not self._allowed(principal, "update", type_, id):
@@ -384,20 +459,8 @@ class Api:
         if session_id is None:
             raise ResourceError("invalid", "A turn needs a session.", "/data/relationships/session")
         attributes = _attributes_of(body)
-        author_id = attributes.get("authorId")
-        if attributes.get("author") == "user" and author_id != principal_id(principal):
-            raise ResourceError(
-                "invalid", "The authorId of a user turn is the id of the user.", "/data/attributes/authorId"
-            )
-        if attributes.get("author") == "agent" and isinstance(author_id, str):
-            if self.resources.get("agent", author_id) is None:
-                raise ResourceError("invalid", f"No agent has the id {author_id}.", "/data/attributes/authorId")
-        session = self.resources.get("session", session_id)
-        if session is not None and session["attributes"]["state"] in runtime.BUSY:
-            raise ResourceError("session-busy", "An agent turn of the session runs.")
-        agent_turn = attributes.get("author") == "agent"
-        if agent_turn and session is not None and runtime.budget_spent(runtime.budget_of(self.resources, session)):
-            raise ResourceError("budget-exceeded", "The budget of the session is spent.")
+        self._check_turn_author(attributes, principal)
+        self._check_turn_session(attributes, self.resources.get("session", session_id))
         turn = self.resources.create("turn", body)
         if turn["attributes"]["author"] == "user":
             now = self.resources.now()
@@ -411,18 +474,35 @@ class Api:
             self._bridge.emit(session_id, event)
         return self.resources.patch("turn", turn["id"], {"state": "error"})
 
+    def _check_turn_author(self, attributes, principal):
+        author_id = attributes.get("authorId")
+        if attributes.get("author") == "user" and author_id != principal_id(principal):
+            raise ResourceError(
+                "invalid", "The authorId of a user turn is the id of the user.", "/data/attributes/authorId"
+            )
+        if attributes.get("author") == "agent" and isinstance(author_id, str):
+            if self.resources.get("agent", author_id) is None:
+                raise ResourceError("invalid", f"No agent has the id {author_id}.", "/data/attributes/authorId")
+
+    def _check_turn_session(self, attributes, session):
+        if session is None:
+            return
+        if session["attributes"]["state"] in runtime.BUSY:
+            raise ResourceError("session-busy", "An agent turn of the session runs.")
+        if attributes.get("author") == "agent" and runtime.budget_spent(runtime.budget_of(self.resources, session)):
+            raise ResourceError("budget-exceeded", "The budget of the session is spent.")
+
     def _submit(self, turn, session_id):
         """The session takes the agents of the turn, and the runtime runs them (ADR 0130)."""
         agents = [ref["id"] for ref in ((turn["relationships"].get("agents") or {}).get("data") or [])]
         agents = agents or [turn["attributes"]["authorId"]]
+        writer = runtime.Writer(self.resources, self._bridge)
         with self.runtime.lock:
             session = self.resources.find("session", session_id)
             mode = turn["attributes"].get("mode")
             if mode is not None and session["attributes"]["state"] == "idle" and mode != session["attributes"]["mode"]:
-                session = runtime.fire(self.resources, self._bridge, session, "setMode", mode, session_id=session_id)
-            runtime.fire(
-                self.resources, self._bridge, session, "submit", agents, session_id=session_id, mode=session["attributes"]["mode"]
-            )
+                session = writer.fire(session, "setMode", mode, session_id=session_id)
+            writer.fire(session, "submit", agents, session_id=session_id, mode=session["attributes"]["mode"])
         self.runtime.start(turn, session_id, agents)
         return self.resources.find("turn", turn["id"])
 
@@ -484,8 +564,8 @@ class Api:
 
     def _resume(self, approval, approved):
         """Sends `tool.resume` to the room of the session, and wakes the waiting tool call."""
-        tool_call = ((approval["relationships"].get("toolCall") or {}).get("data") or {}).get("id")
-        turn_id = ((approval["relationships"].get("turn") or {}).get("data") or {}).get("id")
+        tool_call = _related_data_id(approval, "toolCall")
+        turn_id = _related_data_id(approval, "turn")
         if tool_call is None or turn_id is None:
             return
         reason = None if approved else runtime.DENIED

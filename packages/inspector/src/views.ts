@@ -116,41 +116,66 @@ function toolCallView(call: ChatToolCall, trace: InspectorTrace | undefined): To
   return { id: call.id, name: call.name, state: call.state, latency }
 }
 
+/** The fields of a turn view that come from its usage. */
+type UsageFields = Pick<
+  TurnView,
+  'tokens' | 'cache' | 'inputTokens' | 'outputTokens' | 'cacheRead' | 'cacheWrite' | 'cacheHitRate'
+>
+
+function usageFields(usage: ChatTurn['usage']): UsageFields {
+  if (usage === null) {
+    return {
+      tokens: NONE,
+      cache: NONE,
+      inputTokens: NONE,
+      outputTokens: NONE,
+      cacheRead: NONE,
+      cacheWrite: NONE,
+      cacheHitRate: NONE,
+    }
+  }
+  const rate = cacheHitRate(usage)
+  return {
+    tokens: `${formatCount(usage.inputTokens)} in, ${formatCount(usage.outputTokens)} out`,
+    cache: `${formatCount(usage.cacheReadTokens)} read (${formatPercent(rate)})`,
+    inputTokens: formatCount(usage.inputTokens),
+    outputTokens: formatCount(usage.outputTokens),
+    cacheRead: formatCount(usage.cacheReadTokens),
+    cacheWrite: formatCount(usage.cacheWriteTokens),
+    cacheHitRate: formatPercent(rate),
+  }
+}
+
+/** The time to first token of an agent turn. Other turns have none. */
+function firstTokenOf(turn: ChatTurn, trace: InspectorTrace | undefined): string {
+  if (turn.author !== 'agent') return NONE
+  const ms = trace?.turn(turn.id).firstTokenMs ?? between(turn.startedAt, turn.firstTokenAt)
+  return formatDuration(ms)
+}
+
+function startedOf(turn: ChatTurn, trace: InspectorTrace | undefined): string {
+  const started = trace?.turn(turn.id).startedAt ?? turn.startedAt
+  return started === null ? 'Not known' : formatClock(started)
+}
+
 export function turnView(
   session: ChatSession,
   turn: ChatTurn,
   index: number,
   trace: InspectorTrace | undefined,
 ): TurnView {
-  const timing = trace?.turn(turn.id)
-  const usage = turn.usage
-  const isAgent = turn.author === 'agent'
-  const rate = usage === null ? null : cacheHitRate(usage)
   const author = session.personaOf(turn).name
-  const started = timing?.startedAt ?? turn.startedAt
   return {
     id: turn.id,
     number: `#${index + 1}`,
     author,
     authorDetail: `${author} (${turn.author} ${turn.authorId})`,
     state: turn.state,
-    tokens:
-      usage === null
-        ? NONE
-        : `${formatCount(usage.inputTokens)} in, ${formatCount(usage.outputTokens)} out`,
-    cache:
-      usage === null ? NONE : `${formatCount(usage.cacheReadTokens)} read (${formatPercent(rate)})`,
+    ...usageFields(turn.usage),
     cost: turn.costUsd === null ? NONE : formatUsd(turn.costUsd),
     latency: latencyOf(turn, trace),
-    started: started === null ? 'Not known' : formatClock(started),
-    firstToken: isAgent
-      ? formatDuration(timing?.firstTokenMs ?? between(turn.startedAt, turn.firstTokenAt))
-      : NONE,
-    inputTokens: usage === null ? NONE : formatCount(usage.inputTokens),
-    outputTokens: usage === null ? NONE : formatCount(usage.outputTokens),
-    cacheRead: usage === null ? NONE : formatCount(usage.cacheReadTokens),
-    cacheWrite: usage === null ? NONE : formatCount(usage.cacheWriteTokens),
-    cacheHitRate: usage === null ? NONE : formatPercent(rate),
+    started: startedOf(turn, trace),
+    firstToken: firstTokenOf(turn, trace),
     prompt: promptOf(session, turn),
     output: turn.text,
     error: turn.error,
@@ -195,9 +220,9 @@ export interface MachineView {
   detail: string
 }
 
-export function machineViews(session: ChatSession): MachineView[] {
+function sessionRows(session: ChatSession): MachineView[] {
   const holder = session.holder ?? 'none'
-  const rows: MachineView[] = [
+  return [
     {
       key: 'session',
       machine: 'session',
@@ -220,36 +245,43 @@ export function machineViews(session: ChatSession): MachineView[] {
       detail: session.editOf === null ? NONE : `edits ${session.editOf}`,
     },
   ]
-  for (const turn of session.turns) {
-    const details = [
-      turn.humanKind === null ? null : `human step ${turn.humanKind}`,
-      turn.error,
-    ].filter(detail => detail !== null)
-    rows.push({
+}
+
+function turnRows(turn: ChatTurn): MachineView[] {
+  const details = [
+    turn.humanKind === null ? null : `human step ${turn.humanKind}`,
+    turn.error,
+  ].filter(detail => detail !== null)
+  const rows: MachineView[] = [
+    {
       key: `turn:${turn.id}`,
       machine: 'turn',
       id: turn.id,
       state: turn.state,
       detail: details.length === 0 ? NONE : details.join(', '),
+    },
+  ]
+  for (const call of turn.toolCalls) {
+    rows.push({
+      key: `tool-call:${call.id}`,
+      machine: 'tool-call',
+      id: call.id,
+      state: call.state,
+      detail: call.reason === null ? call.name : `${call.name}, ${call.reason}`,
     })
-    for (const call of turn.toolCalls) {
-      rows.push({
-        key: `tool-call:${call.id}`,
-        machine: 'tool-call',
-        id: call.id,
-        state: call.state,
-        detail: call.reason === null ? call.name : `${call.name}, ${call.reason}`,
-      })
-    }
-    for (const approval of turn.approvals) {
-      rows.push({
-        key: `approval:${approval.id}`,
-        machine: 'approval',
-        id: approval.id,
-        state: approval.state,
-        detail: approval.kind,
-      })
-    }
+  }
+  for (const approval of turn.approvals) {
+    rows.push({
+      key: `approval:${approval.id}`,
+      machine: 'approval',
+      id: approval.id,
+      state: approval.state,
+      detail: approval.kind,
+    })
   }
   return rows
+}
+
+export function machineViews(session: ChatSession): MachineView[] {
+  return [...sessionRows(session), ...session.turns.flatMap(turnRows)]
 }

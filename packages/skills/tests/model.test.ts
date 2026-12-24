@@ -73,6 +73,14 @@ describe('the skill model', () => {
     expect(['', 'A', 'a--b', '-a', 'a/b', '../a', 'a'.repeat(65)].some(isSkillName)).toBe(false)
   })
 
+  it('refuses a files field that is not an object', () => {
+    const result = validateSkill({ name: 'a', description: 'b', body: '', files: 'x' })
+    expect(result).toEqual({
+      ok: false,
+      issues: [{ path: '/files', message: 'must be an object' }],
+    })
+  })
+
   it('refuses a file that is not text', () => {
     const result = validateSkill({ name: 'a', description: 'b', body: '', files: { x: 1 } })
     expect(result.ok).toBe(false)

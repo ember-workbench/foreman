@@ -141,27 +141,46 @@ export class ForemanFeed {
     const id = resource['id']
     if (typeof type !== 'string' || typeof id !== 'string') return
     if (type === EVENT_TYPE) {
-      const attributes = resource['attributes']
-      const event = isObject(attributes) ? attributes['event'] : undefined
-      const session = isObject(event) ? event['session'] : undefined
-      if (typeof session === 'string') for (const sink of this.#of(session)) sink.event(event)
+      this.#routeEvent(resource)
       return
     }
     if (!CHAT_TYPES.has(type)) return
     if (type === 'session') {
-      for (const sink of this.#of(id)) sink.resource(resource)
+      this.#give(id, resource)
       return
     }
     if (type === 'turn') {
-      const session = related(resource, 'session') ?? this.#turnSession.get(id)
-      if (session === undefined) return
-      this.#turnSession.set(id, session)
-      for (const sink of this.#of(session)) sink.resource(resource)
-      const waiting = this.#waiting.get(id) ?? []
-      this.#waiting.delete(id)
-      for (const other of waiting) this.#routeResource(other)
+      this.#routeTurn(id, resource)
       return
     }
+    this.#routeChild(resource)
+  }
+
+  /** Gives an event of a `foreman-event` resource to the sinks of its session. */
+  #routeEvent(resource: Record<string, unknown>): void {
+    const attributes = resource['attributes']
+    const event = isObject(attributes) ? attributes['event'] : undefined
+    const session = isObject(event) ? event['session'] : undefined
+    if (typeof session === 'string') for (const sink of this.#of(session)) sink.event(event)
+  }
+
+  #give(session: string, resource: Record<string, unknown>): void {
+    for (const sink of this.#of(session)) sink.resource(resource)
+  }
+
+  /** Gives a turn to its session, then gives the resources that waited for the turn. */
+  #routeTurn(id: string, resource: Record<string, unknown>): void {
+    const session = related(resource, 'session') ?? this.#turnSession.get(id)
+    if (session === undefined) return
+    this.#turnSession.set(id, session)
+    this.#give(session, resource)
+    const waiting = this.#waiting.get(id) ?? []
+    this.#waiting.delete(id)
+    for (const other of waiting) this.#routeResource(other)
+  }
+
+  /** Gives a message, tool call or approval to the session of its turn, or keeps it waiting. */
+  #routeChild(resource: Record<string, unknown>): void {
     const turn = related(resource, 'turn')
     if (turn === null) return
     const session = this.#turnSession.get(turn)
@@ -169,7 +188,7 @@ export class ForemanFeed {
       this.#waiting.set(turn, [...(this.#waiting.get(turn) ?? []), resource])
       return
     }
-    for (const sink of this.#of(session)) sink.resource(resource)
+    this.#give(session, resource)
   }
 
   #of(session: string): Set<ChatSink> {
@@ -210,30 +229,9 @@ class ForemanConnection implements ChatConnection {
     const { session } = this.#options
     switch (command.type) {
       case 'message':
-      case 'edit': {
-        const parts: JsonValue[] = [{ type: 'text', text: command.text }]
-        if (command.type === 'message') {
-          for (const file of command.attachments) {
-            parts.push({
-              type: 'file',
-              name: file.name,
-              mediaType: file.mediaType,
-              url: file.file === undefined ? file.url : await this.#upload(file, file.file),
-            })
-          }
-        }
-        const turn = await this.#create(
-          'turn',
-          { author: 'user', authorId: this.#options.user },
-          {
-            session: ref('session', session),
-            parent: { data: command.parent === null ? null : { type: 'turn', id: command.parent } },
-          },
-        )
-        await this.#create('message', { role: 'user', parts }, { turn: ref('turn', turn) })
-        if (command.agents.length > 0) await this.#agentTurn(command.agents, turn, command.mode)
+      case 'edit':
+        await this.#sendUserTurn(command)
         return
-      }
       case 'regenerate':
         await this.#agentTurn([command.agent], command.parent)
         return
@@ -252,24 +250,54 @@ class ForemanConnection implements ChatConnection {
         if (command.turn === undefined) throw new Error('No agent turn runs, so nothing stops.')
         await this.#request('POST', `${API_BASE}/turns/${encodeURIComponent(command.turn)}/stop`)
         return
-      case 'tool-result': {
-        const { type: _type, ...result } = command
-        const event = {
-          v: PROTOCOL_VERSION,
-          session,
-          seq: this.#seq++,
-          at: new Date().toISOString(),
-          type: 'tool.result',
-          ...result,
-        }
-        const id = `${session}:client:${command.toolCall}`
-        await this.#options.client.write(this.#room, {
-          op: 'upsert',
-          document: { data: { type: EVENT_TYPE, id, attributes: { event } } },
-        })
+      case 'tool-result':
+        await this.#sendToolResult(command)
         return
+    }
+  }
+
+  /** Makes the user turn and its message, and then the agent turns. */
+  async #sendUserTurn(command: Extract<ChatCommand, { type: 'message' | 'edit' }>): Promise<void> {
+    const parts: JsonValue[] = [{ type: 'text', text: command.text }]
+    if (command.type === 'message') {
+      for (const file of command.attachments) {
+        parts.push({
+          type: 'file',
+          name: file.name,
+          mediaType: file.mediaType,
+          url: file.file === undefined ? file.url : await this.#upload(file, file.file),
+        })
       }
     }
+    const turn = await this.#create(
+      'turn',
+      { author: 'user', authorId: this.#options.user },
+      {
+        session: ref('session', this.#options.session),
+        parent: { data: command.parent === null ? null : { type: 'turn', id: command.parent } },
+      },
+    )
+    await this.#create('message', { role: 'user', parts }, { turn: ref('turn', turn) })
+    if (command.agents.length > 0) await this.#agentTurn(command.agents, turn, command.mode)
+  }
+
+  /** Writes the result of a client tool as a `foreman-event` resource. */
+  async #sendToolResult(command: Extract<ChatCommand, { type: 'tool-result' }>): Promise<void> {
+    const { session } = this.#options
+    const { type: _type, ...result } = command
+    const event = {
+      v: PROTOCOL_VERSION,
+      session,
+      seq: this.#seq++,
+      at: new Date().toISOString(),
+      type: 'tool.result',
+      ...result,
+    }
+    const id = `${session}:client:${command.toolCall}`
+    await this.#options.client.write(this.#room, {
+      op: 'upsert',
+      document: { data: { type: EVENT_TYPE, id, attributes: { event } } },
+    })
   }
 
   /**

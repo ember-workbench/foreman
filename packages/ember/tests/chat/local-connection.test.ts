@@ -332,3 +332,118 @@ describe('LocalConnection: human steps', () => {
     expect(connection.lastAnswer).toBe('Done.')
   })
 })
+
+describe('LocalConnection: turn ends', () => {
+  const turnAttributes = (got: ReturnType<typeof recorder>['got']) =>
+    attributes(resourcesOf(got, 'turn').find(turn => attributes(turn)['author'] === 'agent'))
+
+  it('adds the usage of each step to the agent turn', async () => {
+    const { connection, got } = scripted({
+      helper: [
+        [
+          { usage: { inputTokens: 3, outputTokens: 4, cacheReadTokens: 5, cacheWriteTokens: 6 } },
+          { usage: { inputTokens: 1, outputTokens: 2 } },
+          { text: 'Done.' },
+        ],
+      ],
+    })
+    await connection.send(message('Go.', null))
+    await connection.settled()
+    expect(turnAttributes(got)['usage']).toEqual({
+      inputTokens: 4,
+      outputTokens: 6,
+      cacheReadTokens: 5,
+      cacheWriteTokens: 6,
+    })
+    const notice = got.events.find(event => event['type'] === 'notification')
+    expect(notice).toMatchObject({ kind: 'run-done', title: 'The answer is done.' })
+  })
+
+  it('ends the turn with an error when the agent fails a step', async () => {
+    const { connection, got } = scripted({ helper: [[{ error: 'Broken.' }]] })
+    await connection.send(message('Go.', null))
+    await connection.settled()
+    const notice = got.events.find(event => event['type'] === 'notification')
+    expect(notice).toMatchObject({ kind: 'error', title: 'The turn failed.' })
+  })
+
+  it('fails the turn when the agent throws', async () => {
+    const connection = new LocalConnection({
+      session: 's1',
+      agent: 'helper',
+      user: 'ana',
+      agentFor: () => {
+        throw new Error('No agent.')
+      },
+      clock,
+    })
+    const { got, sink } = recorder()
+    connection.connect(sink)
+    await connection.send(message('Go.', null))
+    await connection.settled()
+    const fail = got.events.find(event => event['machine'] === 'turn' && event['event'] === 'fail')
+    expect(fail?.['args']).toEqual(['No agent.'])
+    const notice = got.events.find(event => event['type'] === 'notification')
+    expect(notice).toMatchObject({ kind: 'error' })
+  })
+
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])(
+    'ignores a turn event named %s and fails the turn when the agent throws',
+    async name => {
+      const agent = {
+        id: 'helper',
+        async *run() {
+          yield { type: 'machine', machine: 'turn', id: 't', event: name, args: [] }
+          throw new Error('Broken.')
+        },
+      } as unknown as Agent
+      const connection = new LocalConnection({
+        session: 's1',
+        agent: 'helper',
+        user: 'ana',
+        agentFor: () => agent,
+        clock,
+      })
+      const { got, sink } = recorder()
+      connection.connect(sink)
+      await connection.send(message('Go.', null))
+      await connection.settled()
+      const fail = got.events.find(
+        event => event['machine'] === 'turn' && event['event'] === 'fail',
+      )
+      expect(fail?.['args']).toEqual(['Broken.'])
+      const notice = got.events.find(event => event['type'] === 'notification')
+      expect(notice).toMatchObject({ kind: 'error' })
+    },
+  )
+
+  it('cancels the turn on a stop', async () => {
+    const { connection, got } = scripted({ helper: [[{ hang: true }]] })
+    await connection.send(message('Wait.', null))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await connection.send({ type: 'stop' })
+    await connection.settled()
+    const turnEvents = got.events
+      .filter(event => event['machine'] === 'turn')
+      .map(event => event['event'])
+    expect(turnEvents).toContain('cancel')
+  })
+
+  it('gives the error of a tool result that failed', async () => {
+    const { connection, got } = scripted({
+      helper: [
+        [
+          {
+            toolCall: { id: 'c1', name: 'weather', arguments: {} },
+            result: { ok: false, error: 'No data.' },
+          },
+          { text: 'Sorry.' },
+        ],
+      ],
+    })
+    await connection.send(message('Weather?', null))
+    await connection.settled()
+    const call = resourcesOf(got, 'tool-call').find(resource => 'error' in attributes(resource))
+    expect(attributes(call)).toMatchObject({ result: null, error: 'No data.' })
+  })
+})

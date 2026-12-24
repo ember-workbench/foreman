@@ -64,9 +64,9 @@ export function problem(
   c: Context,
   code: ErrorCode,
   detail?: string,
-  source?: ErrorObject['source'],
-  headers: Record<string, string> = {},
+  extra: { source?: ErrorObject['source']; headers?: Record<string, string> } = {},
 ): Response {
+  const { source, headers = {} } = extra
   return c.body(JSON.stringify(errorDocument(code, detail, source)), ERROR_CODES[code], {
     'content-type': MEDIA_TYPE,
     ...headers,
@@ -220,49 +220,10 @@ function handlersFor(type: ResourceType, options: HttpOptions): TypeHandlers {
     case 'turn':
       return {
         async create(body, principal, span) {
-          const sessionId = relatedId(body, 'session')
-          if (sessionId === undefined)
-            throw new ResourceError(
-              'invalid',
-              'A turn needs a session.',
-              '/data/relationships/session',
-            )
+          const { sessionId, agents } = await checkTurnBody({ resources, runtime }, body, principal)
           const attributes = attributesOf(body)
-          const author = attributes['author']
-          if (author === 'user' && attributes['authorId'] !== principal.id)
-            throw new ResourceError(
-              'invalid',
-              'The authorId of a user turn is the id of the user.',
-              '/data/attributes/authorId',
-            )
-          if ((await resources.get('session', sessionId)) === null)
-            throw new ResourceError(
-              'invalid',
-              `No session has the id ${sessionId}.`,
-              '/data/relationships/session',
-            )
-          if (await runtime.isBusy(sessionId))
-            throw new ResourceError('session-busy', 'An agent turn of the session runs.')
-          const agents = relatedIds(body, 'agents')
-          if (author === 'agent') {
-            const machine = await runtime.machineOf(sessionId)
-            if (!machine.can.submit)
-              throw new ResourceError('conflict', 'The session is not ready for an agent turn.')
-            const agentId = attributes['authorId']
-            if (typeof agentId === 'string' && (await resources.get('agent', agentId)) === null)
-              throw new ResourceError(
-                'invalid',
-                `No agent has the id ${agentId}.`,
-                '/data/attributes/authorId',
-              )
-            if (agents !== undefined && agents.length > 0 && agents[0] !== agentId)
-              throw new ResourceError(
-                'invalid',
-                'The authorId of a multi-agent turn is the first agent.',
-                '/data/attributes/authorId',
-              )
-            await runtime.checkBudget(sessionId)
-          }
+          if (attributes['author'] === 'agent')
+            await checkAgentTurn({ resources, runtime }, { sessionId, attributes, agents })
           const turn = await resources.create('turn', body)
           if (turn.attributes.author === 'agent') {
             const mode = turn.attributes.mode
@@ -371,6 +332,154 @@ async function deleteSessionResources(
   }
 }
 
+/** The identifiers of a relationship of `record`. */
+async function relatedIdentifiers(
+  resources: Resources,
+  relationship: {
+    type: ResourceType
+    id: string
+    name: string
+    definition: RelationshipDefinition
+  },
+  record: StoredRecord,
+): Promise<Identifier[]> {
+  const { type, id, name, definition } = relationship
+  if (definition.many && definition.readOnly && record.relationships?.[name] === undefined)
+    return (await resources.list(definition.type, { [type]: id })).map(item => ({
+      type: definition.type,
+      id: item.id,
+    }))
+  return [linkageOf(record, name) ?? []].flat()
+}
+
+/** The records of the identifiers that the store has. */
+async function existingRecords(
+  resources: Resources,
+  identifiers: Identifier[],
+): Promise<StoredRecord[]> {
+  const found: StoredRecord[] = []
+  for (const item of identifiers) {
+    const record: StoredRecord | null = await resources.get(item.type, item.id)
+    if (record !== null) found.push(record)
+  }
+  return found
+}
+
+/** Checks the session and the author of a new turn. */
+async function checkTurnBody(
+  deps: { resources: Resources; runtime: SessionRuntime },
+  body: unknown,
+  principal: Principal,
+): Promise<{ sessionId: string; agents: string[] | undefined }> {
+  const { resources, runtime } = deps
+  const sessionId = relatedId(body, 'session')
+  if (sessionId === undefined)
+    throw new ResourceError('invalid', 'A turn needs a session.', '/data/relationships/session')
+  const attributes = attributesOf(body)
+  if (attributes['author'] === 'user' && attributes['authorId'] !== principal.id)
+    throw new ResourceError(
+      'invalid',
+      'The authorId of a user turn is the id of the user.',
+      '/data/attributes/authorId',
+    )
+  if ((await resources.get('session', sessionId)) === null)
+    throw new ResourceError(
+      'invalid',
+      `No session has the id ${sessionId}.`,
+      '/data/relationships/session',
+    )
+  if (await runtime.isBusy(sessionId))
+    throw new ResourceError('session-busy', 'An agent turn of the session runs.')
+  return { sessionId, agents: relatedIds(body, 'agents') }
+}
+
+/** Checks that the session can take an agent turn. */
+async function checkAgentTurn(
+  deps: { resources: Resources; runtime: SessionRuntime },
+  turn: { sessionId: string; attributes: Record<string, unknown>; agents: string[] | undefined },
+): Promise<void> {
+  const { resources, runtime } = deps
+  const { sessionId, attributes, agents } = turn
+  const machine = await runtime.machineOf(sessionId)
+  if (!machine.can.submit)
+    throw new ResourceError('conflict', 'The session is not ready for an agent turn.')
+  const agentId = attributes['authorId']
+  if (typeof agentId === 'string' && (await resources.get('agent', agentId)) === null)
+    throw new ResourceError(
+      'invalid',
+      `No agent has the id ${agentId}.`,
+      '/data/attributes/authorId',
+    )
+  if (agents !== undefined && agents.length > 0 && agents[0] !== agentId)
+    throw new ResourceError(
+      'invalid',
+      'The authorId of a multi-agent turn is the first agent.',
+      '/data/attributes/authorId',
+    )
+  await runtime.checkBudget(sessionId)
+}
+
+/** Negotiates the version. A refusal is the answer; null means that the request goes on. */
+function checkVersion(c: Context<Env>): Response | null {
+  const versions = parseVersionHeader(c.req.header(VERSION_HEADER))
+  if (versions === null)
+    return problem(c, 'bad-request', `${VERSION_HEADER} must be a list of versions.`, {
+      source: { header: VERSION_HEADER },
+    })
+  const version = negotiateVersion(versions)
+  if (version === null)
+    return problem(
+      c,
+      'unsupported-version',
+      `This server supports the versions ${SUPPORTED_VERSIONS.join(', ')}.`,
+      { source: { header: VERSION_HEADER } },
+    )
+  c.header(VERSION_HEADER, String(version))
+  return null
+}
+
+/** Authenticates the bearer token and sets the principal. */
+async function checkPrincipal(
+  c: Context<Env>,
+  authenticate: Authenticate,
+): Promise<Response | null> {
+  const token = bearerToken(c.req.header('authorization'))
+  const principal = token === null ? null : await authenticate(token)
+  if (principal === null)
+    return problem(
+      c,
+      'unauthenticated',
+      token === null ? 'The request has no bearer token.' : 'The server refuses the token.',
+      { headers: { 'www-authenticate': 'Bearer' } },
+    )
+  c.set('principal', principal)
+  return null
+}
+
+/** Checks the rate limit of the principal. */
+async function checkLimit(c: Context<Env>, limiter: RateLimiter): Promise<Response | null> {
+  const plural = c.req.path.split('/')[2] ?? ''
+  const type = RESOURCE_TYPES.find(candidate => RESOURCES[candidate].plural === plural)
+  const write = c.req.method !== 'GET' && c.req.method !== 'HEAD'
+  const scope = write && type !== undefined && isRegistryKind(type) ? 'registry-write' : 'request'
+  const decision = await limiter.check(c.get('principal'), scope)
+  if (decision.ok) return null
+  return problem(c, 'rate-limited', 'Too many requests.', {
+    headers: { 'retry-after': String(decision.retryAfter) },
+  })
+}
+
+/** Checks the media type of a request body. */
+function checkMediaType(c: Context<Env>): Response | null {
+  if ((c.req.method !== 'POST' && c.req.method !== 'PATCH') || isActionRoute(c.req.path))
+    return null
+  const contentType = c.req.header('content-type') ?? ''
+  if (contentType.trim() === MEDIA_TYPE) return null
+  return problem(c, 'unsupported-media-type', `The body must be ${MEDIA_TYPE}.`, {
+    source: { header: 'Content-Type' },
+  })
+}
+
 /** The answer for a path that has no route. */
 export const notFound = (c: Context) =>
   problem(c, 'not-found', `No route for ${c.req.method} ${c.req.path}.`)
@@ -410,51 +519,9 @@ export function foremanRoutes(options: HttpOptions): Hono<Env> {
   app.get('/foreman/version', c => c.json({ versions: [...SUPPORTED_VERSIONS] }))
 
   app.use('/foreman/*', async (c, next) => {
-    const versions = parseVersionHeader(c.req.header(VERSION_HEADER))
-    if (versions === null)
-      return problem(c, 'bad-request', `${VERSION_HEADER} must be a list of versions.`, {
-        header: VERSION_HEADER,
-      })
-    const version = negotiateVersion(versions)
-    if (version === null)
-      return problem(
-        c,
-        'unsupported-version',
-        `This server supports the versions ${SUPPORTED_VERSIONS.join(', ')}.`,
-        { header: VERSION_HEADER },
-      )
-    c.header(VERSION_HEADER, String(version))
-
-    const token = bearerToken(c.req.header('authorization'))
-    const principal = token === null ? null : await authenticate(token)
-    if (principal === null)
-      return problem(
-        c,
-        'unauthenticated',
-        token === null ? 'The request has no bearer token.' : 'The server refuses the token.',
-        undefined,
-        { 'www-authenticate': 'Bearer' },
-      )
-    c.set('principal', principal)
-
-    const plural = c.req.path.split('/')[2] ?? ''
-    const type = RESOURCE_TYPES.find(candidate => RESOURCES[candidate].plural === plural)
-    const write = c.req.method !== 'GET' && c.req.method !== 'HEAD'
-    const scope = write && type !== undefined && isRegistryKind(type) ? 'registry-write' : 'request'
-    const decision = await limiter.check(principal, scope)
-    if (!decision.ok)
-      return problem(c, 'rate-limited', 'Too many requests.', undefined, {
-        'retry-after': String(decision.retryAfter),
-      })
-
-    if ((c.req.method === 'POST' || c.req.method === 'PATCH') && !isActionRoute(c.req.path)) {
-      const contentType = c.req.header('content-type') ?? ''
-      if (contentType.trim() !== MEDIA_TYPE)
-        return problem(c, 'unsupported-media-type', `The body must be ${MEDIA_TYPE}.`, {
-          header: 'Content-Type',
-        })
-    }
-    return next()
+    const refused = checkVersion(c) ?? (await checkPrincipal(c, authenticate))
+    if (refused !== null) return refused
+    return (await checkLimit(c, limiter)) ?? checkMediaType(c) ?? next()
   })
 
   actionRoutes(app, options)
@@ -476,7 +543,7 @@ export function foremanRoutes(options: HttpOptions): Hono<Env> {
           c,
           'bad-request',
           `page[size] must be a whole number from 1 to ${MAX_PAGE_SIZE}.`,
-          { parameter: 'page[size]' },
+          { source: { parameter: 'page[size]' } },
         )
       // shortcut: the page is cut from the full list of the store; a store query can do it in SQL.
       const all: StoredRecord[] = await resources.list(type, filterOf(c.req.url))
@@ -522,20 +589,14 @@ export function foremanRoutes(options: HttpOptions): Hono<Env> {
       if (!(await allowed(c, 'read', id))) return forbidden(c)
       const record: StoredRecord = await resources.find(type, id)
       // A read-only to-many (`turn.messages`) is not in the record: its resources name the owner.
-      const identifiers: Identifier[] =
-        definition.many && definition.readOnly && record.relationships?.[name] === undefined
-          ? (await resources.list(definition.type, { [type]: id })).map(item => ({
-              type: definition.type,
-              id: item.id,
-            }))
-          : [linkageOf(record, name) ?? []].flat()
+      const identifiers = await relatedIdentifiers(
+        resources,
+        { type, id, name, definition },
+        record,
+      )
       for (const item of identifiers)
         if (!(await authorize(c.get('principal'), 'read', item))) return forbidden(c)
-      const related: StoredRecord[] = []
-      for (const item of identifiers) {
-        const record: StoredRecord | null = await resources.get(item.type, item.id)
-        if (record !== null) related.push(record)
-      }
+      const related = await existingRecords(resources, identifiers)
       if (definition.many) return jsonApi(c, { data: related.map(present) })
       const [one] = related
       return jsonApi(c, { data: one === undefined ? null : present(one) })
@@ -566,7 +627,7 @@ export function foremanRoutes(options: HttpOptions): Hono<Env> {
         c,
         error.code,
         error.message,
-        error.pointer === undefined ? undefined : { pointer: error.pointer },
+        error.pointer === undefined ? {} : { source: { pointer: error.pointer } },
       )
     options.onError?.(error)
     return c.body(JSON.stringify({ errors: [{ status: '500', title: 'Internal error' }] }), 500, {
@@ -600,7 +661,9 @@ function actionRoutes(app: Hono<Env>, options: HttpOptions): void {
 
   const limit = options.maxAttachmentBytes
   const tooLarge = (c: Context) =>
-    problem(c, 'invalid', `The file is larger than ${limit} bytes.`, { pointer: '/data' })
+    problem(c, 'invalid', `The file is larger than ${limit} bytes.`, {
+      source: { pointer: '/data' },
+    })
   // The body limit stops the read of a large body, also of a body with no Content-Length.
   const limited = bodyLimit({ maxSize: limit, onError: tooLarge })
 

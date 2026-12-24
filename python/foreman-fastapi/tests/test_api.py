@@ -236,6 +236,72 @@ class ApiTest(unittest.TestCase):
         ]:
             self.assertIsNone(self.resources.get(type_, id), type_)
 
+    def test_a_related_link_gives_the_resources_of_a_relationship(self):
+        session = self.create("session", {"mode": "strict"})[2]["data"]["id"]
+        turn = self.create("turn", {"author": "user", "authorId": "u1"}, {"session": _ref("session", session)})[2]
+        turn_id = turn["data"]["id"]
+        status, _, data = self.request("GET", f"/foreman/turns/{turn_id}/session")
+        self.assertEqual((200, session), (status, data["data"]["id"]))
+        message = self.create("message", {"role": "user", "parts": []}, {"turn": _ref("turn", turn_id)})[2]
+        status, _, data = self.request("GET", f"/foreman/turns/{turn_id}/messages")
+        self.assertEqual((200, [message["data"]["id"]]), (status, [r["id"] for r in data["data"]]))
+        self.refuse = ("read", "message")
+        self.assertEqual(403, self.request("GET", f"/foreman/turns/{turn_id}/messages")[0])
+        self.refuse = ("read", "turn")
+        self.assertEqual(403, self.request("GET", f"/foreman/turns/{turn_id}/session")[0])
+
+    def test_the_authorize_hook_guards_each_operation(self):
+        tool = self.create("tool", {"name": "echo"})[2]["data"]["id"]
+        for action, method, path in [
+            ("create", "POST", "/foreman/tools"),
+            ("update", "PATCH", f"/foreman/tools/{tool}"),
+            ("read", "GET", f"/foreman/tools/{tool}"),
+            ("delete", "DELETE", f"/foreman/tools/{tool}"),
+        ]:
+            self.refuse = (action, "tool")
+            body = {"data": {"type": "tool", "id": tool}} if method in ("POST", "PATCH") else None
+            self.assertEqual((403, action), (self.request(method, path, body=body)[0], action))
+
+    def test_a_turn_stops_and_an_attachment_has_content(self):
+        session = self.create("session", {"mode": "strict"})[2]["data"]["id"]
+        turn = self.create("turn", {"author": "user", "authorId": "u1"}, {"session": _ref("session", session)})[2]
+        self.refuse = ("update", "turn")
+        self.assertEqual(403, self.request("POST", f"/foreman/turns/{turn['data']['id']}/stop")[0])
+        self.refuse = None
+        self.assertEqual(200, self.request("POST", f"/foreman/turns/{turn['data']['id']}/stop")[0])
+        self.assertEqual(404, self.request("GET", f"/foreman/turns/{turn['data']['id']}/stop")[0])
+        relationships = {"session": _ref("session", session)}
+        attachment = self.create("attachment", {"name": "a.txt", "mediaType": "text/plain"}, relationships)[2]
+        path = f"/foreman/attachments/{attachment['data']['id']}/content"
+        self.refuse = ("read", "attachment")
+        self.assertEqual(403, self.request("GET", path)[0])
+        self.refuse = ("update", "attachment")
+        self.assertEqual(403, self.request("POST", path, headers={"content-type": "text/plain"})[0])
+        self.refuse = None
+        self.assertEqual(404, self.request("GET", path)[0])
+        self.assertEqual(200, self.client.post(path, content=b"abc", headers={"authorization": "Bearer conformance"}).status_code)
+        self.assertEqual(b"abc", self.client.get(path, headers={"authorization": "Bearer conformance"}).content)
+
+    def test_a_list_page_size_must_be_in_range(self):
+        status, _, data = self.request("GET", "/foreman/tools?page%5Bsize%5D=0")
+        self.assertEqual((400, {"parameter": "page[size]"}), (status, data["errors"][0]["source"]))
+        for name in ("a", "b", "c"):
+            self.create("tool", {"name": name})
+        status, _, data = self.request("GET", "/foreman/tools?page%5Bsize%5D=2")
+        self.assertEqual((200, 2, True), (status, len(data["data"]), "page%5Bafter%5D" in data["links"]["next"] or "page[after]" in data["links"]["next"]))
+
+    def test_a_turn_of_a_busy_session_is_refused(self):
+        session = self.create("session", {"mode": "strict"})[2]["data"]["id"]
+        agent = self.create("agent", {"name": "helper", "kind": "loop"})[2]["data"]["id"]
+        self.resources.patch("session", session, {"state": "agentTurn"})
+        status, _, data = self.create("turn", {"author": "agent", "authorId": agent}, {"session": _ref("session", session)})
+        self.assertEqual((409, "session-busy"), (status, data["errors"][0]["code"]))
+
+    def test_a_client_changes_no_tool_call(self):
+        call = self.resources.insert("tool-call", {"attributes": {"name": "echo"}})
+        status, _, data = self.request("PATCH", f"/foreman/tool-calls/{call['id']}", body={"data": {"type": "tool-call"}})
+        self.assertEqual((422, "/data/type"), (status, self.pointer(data)))
+
     def test_an_unknown_error_is_500_and_goes_to_on_error(self):
         def authorize(*_):
             raise RuntimeError("boom")

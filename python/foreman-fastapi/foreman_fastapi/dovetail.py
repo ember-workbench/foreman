@@ -299,41 +299,50 @@ class _Checker:
     def message(self, m):
         kind = m.get("type")
         if kind == "hello":
-            for index, version in enumerate(self.array(m.get("versions"), "versions")):
-                if not (isinstance(version, int) and not isinstance(version, bool)):
-                    self.fail(self.join("versions", index), "must be an integer")
-            if "token" in m:
-                self.string(m["token"], "token")
-            if "client" in m:
-                client = self.object(m["client"], "client")
-                self.name(client.get("name"), "client.name")
-                self.name(client.get("version"), "client.version")
+            self.hello_message(m)
         elif kind == "ping":
             self.name(m.get("id"), "id")
         elif kind in ("join", "leave", "write"):
-            self.name(m.get("id"), "id")
-            self.name(m.get("room"), "room")
-            if kind == "join":
-                self.optional_name(m, "since", "")
-            if kind == "write":
-                self.store_op(m.get("op"), "op")
+            self.room_message(m, kind)
         elif kind in ("doc-update", "doc-sync"):
-            self.name(m.get("room"), "room")
-            self.name(m.get("doc"), "doc")
-            if kind == "doc-update":
-                self.base64(m.get("update"), "update")
-                self.optional_name(m, "origin", "")
-            elif m.get("step") == 1:
-                self.base64(m.get("stateVector"), "stateVector")
-            elif m.get("step") == 2:
-                self.base64(m.get("update"), "update")
-            else:
-                self.fail("step", "must be 1 or 2")
+            self.doc_message(m, kind)
         else:
             self.name(m.get("room"), "room")
             self.optional_name(m, "clientId", "")
             if m.get("state") is not None:
                 self.json_object(m["state"], "state")
+
+    def hello_message(self, m):
+        for index, version in enumerate(self.array(m.get("versions"), "versions")):
+            if not (isinstance(version, int) and not isinstance(version, bool)):
+                self.fail(self.join("versions", index), "must be an integer")
+        if "token" in m:
+            self.string(m["token"], "token")
+        if "client" in m:
+            client = self.object(m["client"], "client")
+            self.name(client.get("name"), "client.name")
+            self.name(client.get("version"), "client.version")
+
+    def room_message(self, m, kind):
+        self.name(m.get("id"), "id")
+        self.name(m.get("room"), "room")
+        if kind == "join":
+            self.optional_name(m, "since", "")
+        if kind == "write":
+            self.store_op(m.get("op"), "op")
+
+    def doc_message(self, m, kind):
+        self.name(m.get("room"), "room")
+        self.name(m.get("doc"), "doc")
+        if kind == "doc-update":
+            self.base64(m.get("update"), "update")
+            self.optional_name(m, "origin", "")
+        elif m.get("step") == 1:
+            self.base64(m.get("stateVector"), "stateVector")
+        elif m.get("step") == 2:
+            self.base64(m.get("update"), "update")
+        else:
+            self.fail("step", "must be 1 or 2")
 
     def feed(self, ops):
         if len(ops) > self.limits["max_ops"]:
@@ -428,6 +437,7 @@ class DovetailServer:
       none, one process).
     """
 
+    # skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
     def __init__(self, authenticate=None, authorize=None, handle_write=None, limits=None, history=1000,
                  awareness_timeout=30, clock=time.monotonic, on_error=None, notifications=None, broker=None,
                  wall_clock=None):
@@ -492,6 +502,7 @@ class DovetailServer:
         moment = self._wall_clock().astimezone(timezone.utc)
         return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
+    # skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
     def notify(self, user_id, verb, actor, target, id=None, attributes=None):
         """Makes a notification for a user, stores it and sends it to the per-user room."""
         times = {"verb": verb, "createdAt": self._now(), "readAt": None, "seenAt": None, "archivedAt": None}
@@ -620,25 +631,37 @@ class DovetailServer:
             return self._hello(connection, message)
         if connection.version is None:
             raise _Refusal("invalid-message", "Send hello first.")
-        if kind == "ping":
-            connection.send({"type": "pong", "ref": message["id"]})
-        elif kind == "join":
-            self._join(connection, message)
-        elif kind == "leave":
-            self._leave(connection, message["room"])
-            connection.send({"type": "ack", "ref": message["id"]})
-        elif kind == "write":
-            self._write(connection, message)
-        elif kind == "doc-update" or (kind == "doc-sync" and message["step"] == 2):
-            self._joined(connection, message["room"])
-            self._store_update(connection, message["room"], message["doc"], message["update"])
-        elif kind == "doc-sync":
-            self._joined(connection, message["room"])
-            self._sync(connection, message["room"], message["doc"])
-        else:
-            self._joined(connection, message["room"])
-            self._set_awareness(connection, message["room"], message.get("state"))
+        if kind == "doc-update" or (kind == "doc-sync" and message["step"] == 2):
+            kind = "doc-store"
+        handler = getattr(self, "_on_" + kind.replace("-", "_"), self._on_awareness)
+        handler(connection, message)
         return None
+
+    @staticmethod
+    def _on_ping(connection, message):
+        connection.send({"type": "pong", "ref": message["id"]})
+
+    def _on_join(self, connection, message):
+        self._join(connection, message)
+
+    def _on_leave(self, connection, message):
+        self._leave(connection, message["room"])
+        connection.send({"type": "ack", "ref": message["id"]})
+
+    def _on_write(self, connection, message):
+        self._write(connection, message)
+
+    def _on_doc_store(self, connection, message):
+        self._joined(connection, message["room"])
+        self._store_update(connection, message["room"], message["doc"], message["update"])
+
+    def _on_doc_sync(self, connection, message):
+        self._joined(connection, message["room"])
+        self._sync(connection, message["room"], message["doc"])
+
+    def _on_awareness(self, connection, message):
+        self._joined(connection, message["room"])
+        self._set_awareness(connection, message["room"], message.get("state"))
 
     def _hello(self, connection, message):
         if connection.version is not None:
@@ -775,49 +798,41 @@ class _QueueSink:
         self.loop.call_soon_threadsafe(self.queue.put_nowait, (code, reason))
 
 
-def dovetail_routes(server, prefix):
-    """The routes of a Dovetail server, under `prefix` (as /foreman/dovetail).
+def _answer(status, body):
+    return HttpResponse(json.dumps(body), status_code=status, media_type="application/vnd.api+json")
 
-    - `GET <prefix>/ws`: the WebSocket endpoint.
-    - `GET <prefix>/sse` and `POST <prefix>/sse/{connection}`: the SSE endpoint. The stream
-      starts with an `open` event that has the id of the connection. Each client frame goes in
-      its own POST.
-    - `GET <prefix>/notifications?filter=unread|all|archived&before=<next>&limit=<n>` and
-      `POST <prefix>/notifications/read-all`: the notifications of the user of the token.
-    """
-    router = APIRouter()
-    streams = {}
 
-    def answer(status, body):
-        return HttpResponse(json.dumps(body), status_code=status, media_type="application/vnd.api+json")
+def _user_of(server, request):
+    header = request.headers.get("authorization") or ""
+    user = server.authenticate(header[len("Bearer ") :] if header.startswith("Bearer ") else None)
+    return None if user is None else _user_id(user)
 
-    def user_of(request):
-        header = request.headers.get("authorization") or ""
-        user = server.authenticate(header[len("Bearer ") :] if header.startswith("Bearer ") else None)
-        return None if user is None else _user_id(user)
 
+def _add_notification_routes(router, server, prefix):
     @router.get(f"{prefix}/notifications")
     def notifications(request: Request):
         """A page of notifications, the newest first, with `meta.next` and `meta.unread`."""
-        user_id = user_of(request)
+        user_id = _user_of(server, request)
         if user_id is None:
-            return answer(401, {"errors": [{"status": "401", "title": "Unauthorized"}]})
+            return _answer(401, {"errors": [{"status": "401", "title": "Unauthorized"}]})
         query = request.query_params
         filter = query.get("filter", "all")
         if filter not in NOTIFICATION_FILTERS:
-            return answer(400, {"errors": [{"status": "400", "title": "Unknown filter"}]})
+            return _answer(400, {"errors": [{"status": "400", "title": "Unknown filter"}]})
         limit = query.get("limit", "20")
         page = server.notifications.list(user_id, filter, query.get("before"), int(limit) if limit.isdigit() else 20)
         meta = {"next": page["next"], "unread": server.notifications.unread_count(user_id)}
-        return answer(200, {"data": page["data"], "meta": meta})
+        return _answer(200, {"data": page["data"], "meta": meta})
 
     @router.post(f"{prefix}/notifications/read-all")
     def read_all(request: Request):
-        user_id = user_of(request)
+        user_id = _user_of(server, request)
         if user_id is None:
-            return answer(401, {"errors": [{"status": "401", "title": "Unauthorized"}]})
-        return answer(200, {"meta": {"updated": server.mark_all_read(user_id)}})
+            return _answer(401, {"errors": [{"status": "401", "title": "Unauthorized"}]})
+        return _answer(200, {"meta": {"updated": server.mark_all_read(user_id)}})
 
+
+def _add_websocket_route(router, server, prefix):
     @router.websocket(f"{prefix}/ws")
     async def dovetail_ws(websocket: WebSocket):
         await websocket.accept()
@@ -845,6 +860,10 @@ def dovetail_routes(server, prefix):
         finally:
             sender.cancel()
             connection.closed()
+
+
+def _add_sse_routes(router, server, prefix):
+    streams = {}
 
     @router.get(f"{prefix}/sse")
     async def dovetail_sse():
@@ -874,15 +893,26 @@ def dovetail_routes(server, prefix):
     async def dovetail_sse_post(connection_id: str, request: Request):
         connection = streams.get(connection_id)
         if connection is None:
-            return HttpResponse(
-                json.dumps({"errors": [{"status": "404", "title": "Not found"}]}),
-                status_code=404,
-                media_type="application/vnd.api+json",
-            )
+            return _answer(404, {"errors": [{"status": "404", "title": "Not found"}]})
         body = await request.body()
         if len(body) > server.limits["max_message_bytes"]:
             return HttpResponse(status_code=413)
         await run_in_threadpool(connection.receive, body.decode("utf-8", errors="replace"))
         return HttpResponse(status_code=202)
 
+
+def dovetail_routes(server, prefix):
+    """The routes of a Dovetail server, under `prefix` (as /foreman/dovetail).
+
+    - `GET <prefix>/ws`: the WebSocket endpoint.
+    - `GET <prefix>/sse` and `POST <prefix>/sse/{connection}`: the SSE endpoint. The stream
+      starts with an `open` event that has the id of the connection. Each client frame goes in
+      its own POST.
+    - `GET <prefix>/notifications?filter=unread|all|archived&before=<next>&limit=<n>` and
+      `POST <prefix>/notifications/read-all`: the notifications of the user of the token.
+    """
+    router = APIRouter()
+    _add_notification_routes(router, server, prefix)
+    _add_websocket_route(router, server, prefix)
+    _add_sse_routes(router, server, prefix)
     return router

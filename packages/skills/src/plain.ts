@@ -24,6 +24,22 @@ function folderOf(skill: Skill): string | undefined {
   return FOLDER_GLOB.exec(trigger.glob)?.[1]
 }
 
+/** The folder of a nested file, or undefined for a file at the root. */
+function folderOfPath(
+  config: PlainCodecOptions,
+  fileName: string,
+  path: string,
+): string | undefined {
+  if (!config.nested) return undefined
+  const parts = path.split(/[\\/]/).filter(part => part !== '')
+  if (baseName(path) !== fileName || parts.length <= 1) return undefined
+  return parts.slice(0, -1).join('/')
+}
+
+function skillName(config: PlainCodecOptions, folder: string | undefined): string {
+  return folder === undefined ? config.name : slugName(`${folder}-${config.name}`)
+}
+
 export function plainCodec(config: PlainCodecOptions): SkillCodec<string> {
   const fileName = baseName(config.file)
   return {
@@ -40,13 +56,8 @@ export function plainCodec(config: PlainCodecOptions): SkillCodec<string> {
     },
 
     decode(text, options: DecodeOptions = {}) {
-      const parts = (options.path ?? '').split(/[\\/]/).filter(part => part !== '')
-      const folder =
-        config.nested && baseName(options.path ?? '') === fileName && parts.length > 1
-          ? parts.slice(0, -1).join('/')
-          : undefined
-      const name =
-        options.name ?? (folder === undefined ? config.name : slugName(`${folder}-${config.name}`))
+      const folder = folderOfPath(config, fileName, options.path ?? '')
+      const name = options.name ?? skillName(config, folder)
       const description =
         options.description ?? firstLine(text) ?? `The instructions of ${fileName}.`
       const skill: Skill = { name, description, body: text }

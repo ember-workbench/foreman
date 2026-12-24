@@ -17,7 +17,7 @@ the packages.
 
 - **`setup-foreman.sh`** checks the npm login and the npm org `foreman-ts` (npm has no command
   that makes an org, so the script stops and gives the page). Then it adds a trusted publisher
-  (`npm trust github <package> --repo joegaudet/foreman --file release.yml --yes`) for each
+  (`npm trust github <package> --repo ember-workbench/foreman --file release.yml --yes`) for each
   package in `packages/` that is not private and is on npm. It shows the pages for the trusted
   publishers of the gems and of the PyPI package. `--workflow` changes the workflow file.
 - **`ship-foreman.sh`** runs `bash ~/.claude/skills/oss-release/release.sh --merge

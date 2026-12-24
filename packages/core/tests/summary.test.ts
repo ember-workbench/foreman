@@ -78,6 +78,27 @@ describe('compactHistory', () => {
     expect(calls).toEqual([{ previous: 'old', messages: history.slice(2, 6) }])
   })
 
+  it('keeps only the last user turn when the tokens to keep are not a number', async () => {
+    const { calls, summarize } = recording()
+    const history = [user(ten), assistant(ten), user(ten), assistant(ten), user(ten)]
+    const out = await compactHistory(history, null, {
+      thresholdTokens: 20,
+      keepTokens: Number.NaN,
+      summarize,
+    })
+    expect(out.summary).toEqual({ text: 'summary 1', covers: 4 })
+    expect(out.recent).toEqual([history[4]])
+    expect(calls[0]?.messages).toEqual(history.slice(0, 4))
+  })
+
+  it('keeps only the last user turn when the threshold is not a number', async () => {
+    const { summarize } = recording()
+    const history = [user(ten), assistant(ten), user(ten), assistant(ten), user(ten)]
+    const options = { summarize } as unknown as Parameters<typeof compactHistory>[2]
+    const out = await compactHistory(history, null, options)
+    expect(out.summary?.covers).toBe(4)
+  })
+
   it('keeps the last user turn when it is larger than the tokens to keep', async () => {
     const { summarize } = recording()
     const history = [user(ten), assistant(ten), user(ten.repeat(5)), assistant(ten)]
