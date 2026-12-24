@@ -350,6 +350,12 @@ class BadInputTest(ServerCase):
             loads("[" * 200_000)
         self.assertEqual("is not JSON", parse_event("[" * 200_000)["error"]["message"])
 
+    def test_a_whole_number_can_have_many_digits(self):
+        self.assertIsNone(validate({"type": "integer"}, 10**400, ""))
+        self.assertIsNone(validate({"type": "integer"}, 2.0, ""))
+        self.assertEqual("must be integer", validate({"type": "integer"}, 2.5, "").message)
+        self.assertEqual("must be integer", validate({"type": "integer"}, math.inf, "").message)
+
 
 class Upload:
     """The part of a request that `read_body` reads."""
