@@ -230,6 +230,17 @@ describe('runEvals', () => {
     ])
   })
 
+  it('gives the same answer each time for a pattern with the flag g', async () => {
+    const contains = textContains(/sunny/g)
+    const excludes = textExcludes(/rain/g)
+    const report = await runEvals({
+      provider: new FakeProvider(['a', 'b', 'c'].map(() => FakeProvider.text('It is sunny.'))),
+      model: 'm',
+      cases: ['a', 'b', 'c'].map(name => ({ name, input: 'x', checks: [contains, excludes] })),
+    })
+    expect(report.cases.map(result => result.pass)).toEqual([true, true, true])
+  })
+
   it('compares each kind of argument', async () => {
     const args = { list: [1, { a: 1, b: 2 }], none: null, text: 'x' }
     const same: JsonObject[] = [{}, { none: null }, { list: [1, { a: 1 }] }, { text: 'x' }]
