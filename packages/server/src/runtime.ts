@@ -502,6 +502,8 @@ export class SessionRuntime {
     const restored = await this.#restoreOrphan(turn.id, toolCallId)
     if (restored === null) return
     const { turnMachine, callMachine, call } = restored
+    // The turn stopped before the answer came: its calls are cancelled.
+    if (!callMachine.can.approve && !callMachine.can.deny) return
     const turnEvent = (event: TurnEventName, args: JsonValue[] = []) =>
       this.#machineEvent(sessionId, { machine: 'turn', id: turn.id, event }, turnMachine, args)
     const callEvent: CallEvent = (event, args = []) =>

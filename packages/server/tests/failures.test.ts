@@ -163,4 +163,27 @@ describe('a stop at a bad time', () => {
       },
     ])
   })
+
+  it('does not change a cancelled tool call when its approval gets an answer', async () => {
+    const server = testServer({
+      tools: { search: () => 'found' },
+      runTurn: async run => {
+        await run.callTool({ name: 'search', arguments: {} })
+      },
+    })
+    const { turn } = await agentTurn(server, { tools: [{ name: 'search', approval: 'ask' }] })
+    let approval: string | undefined
+    for (let i = 0; i < 100 && approval === undefined; i++) {
+      await new Promise(resolve => setTimeout(resolve, 1))
+      approval = (await listOf(server, '/foreman/approvals'))[0]?.id
+    }
+    await server.runtime.stopTurn(turn)
+    const before = await listOf(server, '/foreman/tool-calls')
+    const answered = await send(server, 'PATCH', `/foreman/approvals/${approval}`, {
+      body: { data: { type: 'approval', id: approval, attributes: { answer: 'approve' } } },
+    })
+    expect(answered.status).toBe(200)
+    expect(before).toMatchObject([{ attributes: { state: 'cancelled', error: null } }])
+    expect(await listOf(server, '/foreman/tool-calls')).toEqual(before)
+  })
 })
