@@ -179,8 +179,8 @@ export class McpAgent implements Agent {
   readonly name: string
   readonly config: McpAgentConfig
   #client: Promise<McpClient> | null = null
-  /** The queue of the turn that runs. Shortcut: one turn at a time gets the elicitations. */
-  #active: AsyncQueue<Item> | null = null
+  /** The queue of each turn that runs. */
+  readonly #active = new Set<AsyncQueue<Item>>()
 
   constructor(config: McpAgentConfig) {
     this.name = config.name
@@ -206,25 +206,26 @@ export class McpAgent implements Agent {
   }
 
   #elicit(request: McpElicitation): Promise<ElicitResult> {
-    const queue = this.#active
-    if (!queue) return Promise.resolve({ action: 'decline' })
+    const [queue, ...others] = this.#active
+    // An elicitation does not name its turn. With two turns, the wrong person could approve it.
+    if (!queue || others.length > 0) return Promise.resolve({ action: 'decline' })
     return new Promise(answer => queue.push({ kind: 'elicit', request, answer }))
   }
 
   run(input: TurnInput, options: RunOptions = {}): AsyncGenerator<AgentEvent, TurnResult> {
     const config = this.config
     const getClient = () => this.client()
-    const setActive = (queue: AsyncQueue<Item> | null) => (this.#active = queue)
+    const active = this.#active
     return runAgentTurn(input, options, {}, async function* (turn: AgentTurn) {
       const client = await getClient()
       const queue = new AsyncQueue<Item>()
-      setActive(queue)
+      active.add(queue)
       const context: TurnContext = { config, input, options, turn, streamed: false, forms: 0 }
       startRemoteCall(client, context, queue)
       try {
         while (!(yield* handleItem(context, await queue.next())));
       } finally {
-        setActive(null)
+        active.delete(queue)
       }
     })
   }

@@ -430,6 +430,42 @@ describe('McpAgent', () => {
     await agent.close()
   })
 
+  it('declines an elicitation when two turns run, because it cannot know the turn', async () => {
+    const waits: (() => void)[] = []
+    const server = toolServer(async () => {
+      await new Promise<void>(resolve => waits.push(resolve))
+      const answer = await server.elicitInput({
+        mode: 'form',
+        message: 'Name?',
+        requestedSchema: { type: 'object', properties: {} },
+      })
+      return { content: [{ type: 'text', text: answer.action }] }
+    })
+    const agent = agentOn(server)
+    const asked: string[] = []
+    const form = (turnId: string) => ({
+      form: async () => {
+        asked.push(turnId)
+        return { submitted: true as const, values: {} }
+      },
+    })
+    const run = (turnId: string) => collect(agent.run({ turnId, history: [prompt] }, form(turnId)))
+    const turns = [run('t1'), run('t2')]
+    await expect.poll(() => waits.length).toBe(2)
+    waits[0]()
+    expect((await turns[0]).result.messages.at(-1)?.message.content).toEqual([
+      { type: 'text', text: 'decline' },
+    ])
+    expect(asked).toEqual([])
+    // The second turn is alone now, so it gets its elicitation.
+    waits[1]()
+    expect((await turns[1]).result.messages.at(-1)?.message.content).toEqual([
+      { type: 'text', text: 'accept' },
+    ])
+    expect(asked).toEqual(['t2'])
+    await agent.close()
+  })
+
   it('keeps the connection after an error of the tool', async () => {
     let connections = 0
     let calls = 0
