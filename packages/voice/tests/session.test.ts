@@ -354,6 +354,21 @@ describe('VoiceSession, duplex', () => {
     expect(second.voice.state).toBe('idle')
   })
 
+  it('goes to error when onTranscript fails', async () => {
+    const { voice, socket } = await connect({
+      onTranscript: async () => {
+        throw new Error('The chat is closed')
+      },
+    })
+    socket.receive({
+      type: 'conversation.item.input_audio_transcription.completed',
+      transcript: 'Hi',
+    })
+    await flush()
+    expect(voice.state).toBe('error')
+    expect(voice.error).toBe('The chat is closed')
+  })
+
   it('fails to connect with no realtime adapter', async () => {
     const voice = new VoiceSession({})
     await voice.connect()

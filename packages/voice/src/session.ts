@@ -181,8 +181,8 @@ export class VoiceSession {
   }
 
   /**
-   * A pause ended a text and the microphone stays open: gives the text to `onTranscript`. The
-   * machine stays `listening`, so the session does not speak a reply here.
+   * A pause ended a text and the microphone stays open, or a realtime session gave the text of
+   * the user: gives the text to `onTranscript`. The session does not speak a reply here.
    */
   async #utterance(text: string, generation: number): Promise<void> {
     try {
@@ -296,7 +296,7 @@ export class VoiceSession {
         if (m.value === 'speaking') m.finishSpeaking()
         return
       case 'transcript':
-        if (event.role === 'user' && event.final) void this.#options.onTranscript?.(event.text)
+        if (event.role === 'user' && event.final) void this.#utterance(event.text, generation)
         return
       case 'error':
         return this.#fail(event.message)
