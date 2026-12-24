@@ -299,6 +299,61 @@ describe('WebLLMProvider', () => {
     await collect(provider.stream(request))
     expect(loads).toBe(1)
   })
+
+  const choice = (delta: object, finish_reason: string | null = null) => ({
+    choices: [{ index: 0, delta, finish_reason }],
+  })
+
+  it('joins the pieces of each call by its index, and uses the finish reason stop with none', async () => {
+    const piece = (index: number, call: object) => choice({ tool_calls: [{ index, ...call }] })
+    const provider = new WebLLMProvider({
+      engine: scripted([
+        piece(0, { id: 'c1', function: { name: 'one' } }),
+        piece(1, { id: 'c2', function: { name: 'two', arguments: '{"a":' } }),
+        piece(0, {}),
+        piece(1, { function: { arguments: '[1,null,true,"x"]}' } }),
+      ]),
+    })
+    expect(await collect(provider.stream(request))).toEqual([
+      { type: 'tool-call', id: 'c1', name: 'one', arguments: {} },
+      { type: 'tool-call', id: 'c2', name: 'two', arguments: { a: [1, null, true, 'x'] } },
+      { type: 'finish', reason: 'tool-use' },
+    ])
+    const empty = new WebLLMProvider({ engine: scripted([choice({ content: '' })]) })
+    expect(await collect(empty.stream(request))).toEqual([{ type: 'finish', reason: 'stop' }])
+  })
+
+  it('gives an error for strict arguments that are not JSON', async () => {
+    const call = { index: 0, id: 'c1', function: { name: 'lookup', arguments: '{"a"' } }
+    const provider = new WebLLMProvider({ engine: scripted([choice({ tool_calls: [call] })]) })
+    expect(await collect(provider.stream(request))).toEqual([
+      { type: 'error', message: 'The model gave arguments for lookup that are not a JSON object.' },
+      { type: 'finish', reason: 'error' },
+    ])
+  })
+
+  it('gives the text that the scanner held when the stream ends', async () => {
+    const provider = new WebLLMProvider({
+      engine: scripted([choice({ content: 'See <tool' }), choice({}, 'stop')]),
+    })
+    const chunks = await collect(provider.stream(toolRequest))
+    const text = chunks.flatMap(chunk => (chunk.type === 'text-delta' ? [chunk.text] : []))
+    expect(text.join('')).toBe('See <tool')
+    expect(text.length).toBeGreaterThan(1)
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: 'stop' })
+  })
+
+  it('does not repair when the request has no tools', async () => {
+    const provider = new WebLLMProvider({ engine: new FakeEngine(['text-call']) })
+    const chunks = await collect(provider.stream({ ...request, tools: [] }))
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: 'stop' })
+  })
+
+  it('has the name webllm, or the name of the config', () => {
+    const engine = new FakeEngine([])
+    expect(new WebLLMProvider({ engine }).name).toBe('webllm')
+    expect(new WebLLMProvider({ engine, name: 'local' }).name).toBe('local')
+  })
 })
 
 describe('toWebLLMRequest', () => {
@@ -361,5 +416,19 @@ describe('toWebLLMRequest', () => {
       max_tokens: 100,
       temperature: 0.2,
     })
+  })
+
+  it('leaves out the system message, the tools and the settings when there are none', () => {
+    const expected = {
+      model: 'm',
+      stream: true,
+      stream_options: { include_usage: true },
+      messages: [{ role: 'assistant', content: 'Hi' }],
+    }
+    const messages = [
+      { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'Hi' }] },
+    ]
+    expect(toWebLLMRequest({ model: 'm', messages })).toEqual(expected)
+    expect(toWebLLMRequest({ model: 'm', messages, system: [], tools: [] })).toEqual(expected)
   })
 })
