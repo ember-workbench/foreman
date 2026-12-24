@@ -163,6 +163,40 @@ describe('AcpAgent', () => {
     await agent.close()
   })
 
+  /** The number of processes in the stderr text that still run. */
+  const running = (stderr: string) =>
+    [...stderr.matchAll(/pid=(\d+)/g)].filter(([, pid]) => {
+      try {
+        return process.kill(Number(pid), 0)
+      } catch {
+        return false
+      }
+    }).length
+
+  const texts = (result: TurnResult) =>
+    result.messages.flatMap(entry =>
+      entry.message.content.flatMap(part => (part.type === 'text' ? [part.text] : [])),
+    )
+
+  for (const [name, extra] of [
+    ['by default', {}],
+    ['with keepSession', keep],
+  ] as const)
+    it(`never runs two turns at the same time in one session, ${name}`, async () => {
+      let stderr = ''
+      const agent = acpAgent('slow', text => (stderr += text), extra)
+      const one = agent.run({ turnId: 't1', history: [user('One')] })
+      const first = [(await one.next()).value]
+      const two = collect(agent.run({ turnId: 't2', history: [user('Two')] }))
+      for await (const event of one) first.push(event)
+      const done = first.at(-1) as Extract<AgentEvent, { type: 'done' }>
+      expect(texts(done.result)).toEqual(['Start. Prompt 1: One'])
+      expect(texts((await two).result)).toEqual(['Start. Prompt 1: Two'])
+      expect(stderr.match(/session cwd=/g)).toHaveLength(2)
+      agent.close()
+      await expect.poll(() => running(stderr), { timeout: 5000 }).toBe(0)
+    })
+
   it('fails the turn when the command does not start', async () => {
     const agent = new AcpAgent({ name: 'missing', command: '/no/such/command' })
     const { result } = await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))

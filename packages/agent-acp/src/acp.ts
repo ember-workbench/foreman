@@ -143,7 +143,10 @@ async function openLive(config: AcpAgentConfig, signal: AbortSignal): Promise<Li
 export class AcpAgent implements Agent {
   readonly name: string
   readonly config: AcpAgentConfig
-  #live: Live | null = null
+  /** The process of each turn that runs, and the kept one. */
+  #open = new Set<Live>()
+  /** The session that the next turn takes. A turn that runs has its session for itself. */
+  #kept: Live | null = null
 
   constructor(config: AcpAgentConfig) {
     this.name = config.name
@@ -155,28 +158,44 @@ export class AcpAgent implements Agent {
     return this.config.keepSession === true
   }
 
-  /** Stops the process and its session. The next turn starts a new one. */
+  /** Stops each process and its session. The next turn starts a new one. */
   close(): void {
-    const live = this.#live
-    this.#live = null
-    if (live) closeLive(live, this.config.cancelGraceMs ?? 2000)
+    this.#kept = null
+    for (const live of this.#open) closeLive(live, this.config.cancelGraceMs ?? 2000)
+  }
+
+  /** The kept session, if it is open. No other turn can take it after this. */
+  #take(): Live | null {
+    const live = this.#kept
+    this.#kept = null
+    return live && !live.state.closed ? live : null
+  }
+
+  async #start(signal: AbortSignal): Promise<Live> {
+    const live = await openLive(this.config, signal)
+    this.#open.add(live)
+    void live.child.exited.then(() => this.#open.delete(live))
+    return live
+  }
+
+  /** Keeps the session of a turn that ended, or stops it. */
+  #release(live: Live, ok: boolean): void {
+    // An error can leave the session in a bad state: the next turn starts a new one.
+    if (ok && this.config.keepSession && !this.#kept) this.#kept = live
+    else closeLive(live)
   }
 
   run(input: TurnInput, options: RunOptions = {}): AsyncGenerator<AgentEvent, TurnResult> {
     const config = this.config
-    const take = () => {
-      const live = this.#live
-      return live && !live.state.closed ? live : null
-    }
-    const keep = (live: Live | null) => (this.#live = live)
+    const take = () => this.#take()
+    const start = (signal: AbortSignal) => this.#start(signal)
+    const release = (live: Live, ok: boolean) => this.#release(live, ok)
     return runAgentTurn(input, options, {}, async function* (turn: AgentTurn) {
       const open = take()
-      const live = open ?? (await openLive(config, turn.signal))
-      keep(live)
+      const live = open ?? (await start(turn.signal))
       const queue = new AsyncQueue<Item>()
       live.state.queue = queue
       const stop = () => {
-        keep(null)
         // Close stdin after the cancel is written, then kill after the grace time.
         void live.connection.agent
           .notify(methods.agent.session.cancel, { sessionId: live.sessionId })
@@ -192,11 +211,7 @@ export class AcpAgent implements Agent {
       } finally {
         turn.signal.removeEventListener('abort', stop)
         live.state.queue = null
-        // An error can leave the session in a bad state: the next turn starts a new one.
-        if (!turn.signal.aborted && (!ok || !config.keepSession)) {
-          keep(null)
-          closeLive(live)
-        }
+        if (!turn.signal.aborted) release(live, ok)
       }
     })
   }

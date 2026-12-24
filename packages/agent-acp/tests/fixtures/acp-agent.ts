@@ -15,10 +15,11 @@ let prompts = 0
 process.stdin.on('end', () => process.stderr.write('stdin closed\n'))
 
 const app = agent({ name: 'fake-acp-agent' })
-  .onRequest(methods.agent.initialize, () => ({
-    protocolVersion: PROTOCOL_VERSION,
-    agentCapabilities: {},
-  }))
+  .onRequest(methods.agent.initialize, async () => {
+    process.stderr.write(`initialize pid=${process.pid}\n`)
+    if (scenario === 'silent') await new Promise(() => {})
+    return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} }
+  })
   .onRequest(methods.agent.session.new, ({ params }) => {
     process.stderr.write(`session cwd=${params.cwd}\n`)
     return { sessionId: 'session-1' }
@@ -150,6 +151,20 @@ const app = agent({ name: 'fake-acp-agent' })
         await ask({ toolCallId: 'p1', title: 'Named by title' }, 'allow_always')
         await ask({ toolCallId: 'p2' }, 'allow_once')
         return { stopReason: 'end_turn' }
+      }
+      case 'slow':
+        await say('Start.')
+        await new Promise(resolve => setTimeout(resolve, 100))
+        await say(` Prompt ${prompts}: ${prompt}`)
+        return { stopReason: 'end_turn' }
+      case 'ask-and-wait': {
+        const answer = await client.request(methods.client.session.requestPermission, {
+          sessionId: params.sessionId,
+          toolCall: { toolCallId: 'p1', title: 'Wait' },
+          options: [{ optionId: 'only', name: 'Only', kind: 'allow_once' }],
+        })
+        process.stderr.write(`permission ${answer.outcome.outcome}\n`)
+        return { stopReason: 'cancelled' }
       }
       case 'refusal':
         return { stopReason: 'refusal' }
