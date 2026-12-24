@@ -94,7 +94,8 @@ export function ChatApp({
   }
   useInput((text, key) => {
     if (state.approval !== null) {
-      if (text === 'y' || text === 'n' || key.return) chat.answer(text === 'y')
+      const answer = text.toLowerCase()
+      if (answer === 'y' || answer === 'n' || key.return) chat.answer(answer === 'y')
       return
     }
     if (key.escape) {

@@ -72,6 +72,15 @@ describe('ChatApp', () => {
     term.press('y')
     await until(() => calls.includes('answer true'))
     expect(calls).toEqual(['send Hi', 'stop', 'answer true'])
+    for (const [key, answer] of [
+      ['N', 'answer false'],
+      ['Y', 'answer true'],
+    ] as const) {
+      calls.length = 0
+      term.press(key)
+      await until(() => calls.length > 0)
+      expect(calls).toEqual([answer])
+    }
     app.unmount()
   })
 })
