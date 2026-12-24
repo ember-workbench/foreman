@@ -236,7 +236,12 @@ export interface Listening {
 export function listen(server: ForemanServer, options: ListenOptions = {}): Promise<Listening> {
   const own = options.websocket === undefined ? new WebSocketServer({ noServer: true }) : null
   const websocket = options.websocket ?? own
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
+    // The port can be in use. Later errors of the server go to Node, as before.
+    const refuse = (error: Error) => {
+      own?.close()
+      reject(error)
+    }
     const http = serve(
       {
         fetch: server.app.fetch,
@@ -245,6 +250,7 @@ export function listen(server: ForemanServer, options: ListenOptions = {}): Prom
         ...(websocket === null ? {} : { websocket: { server: websocket } }),
       },
       info => {
+        http.off('error', refuse)
         resolve({
           port: info.port,
           url: `http://${options.hostname ?? 'localhost'}:${info.port}`,
@@ -258,5 +264,6 @@ export function listen(server: ForemanServer, options: ListenOptions = {}): Prom
         })
       },
     )
+    http.once('error', refuse)
   })
 }
