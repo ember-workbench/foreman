@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { HttpAgent } from '@ag-ui/client'
+import type { AbstractAgent } from '@ag-ui/client'
 import type { ProviderMessage } from '@foreman-ts/protocol'
 import type { AgentEvent, FormRequest, TurnResult } from '@foreman-ts/core'
 import type { ContractContext, ContractSubject } from '@foreman-ts/core/contract'
@@ -376,6 +377,26 @@ describe('AgUiAgent', () => {
     expect(remote.aborted).toBe(1)
   })
 
+  it('calls abortRun of an agent that is not an HttpAgent', async () => {
+    let aborted = 0
+    let unsubscribed = 0
+    // The part of an `AbstractAgent` that the adapter uses: this run gives no event.
+    const remote = {
+      run: () => ({ subscribe: () => ({ unsubscribe: () => (unsubscribed += 1) }) }),
+      abortRun: () => (aborted += 1),
+    } as unknown as AbstractAgent
+    const controller = new AbortController()
+    const agent = new AgUiAgent({ name: 'remote', agent: remote })
+    const turn = collect(
+      agent.run({ turnId: 't1', history: [user('Hi')] }, { signal: controller.signal }),
+    )
+    await new Promise(resolve => setTimeout(resolve, 5))
+    controller.abort()
+    expect((await turn).result.state).toBe('cancelled')
+    await expect.poll(() => unsubscribed).toBe(1)
+    expect(aborted).toBe(1)
+  })
+
   it('takes an AG-UI agent object', async () => {
     const recorded = new RecordedFetch([{ body: recording('text.sse'), headers: SSE }])
     const remote = new HttpAgent({ url: 'https://agent.test', fetch: recorded.fetch })
@@ -511,6 +532,8 @@ describe('the events of a run', () => {
       ['c1', 'one', { a: 1 }],
       ['c2', 'two', {}],
     ])
+    const kinds = events.map(event => event.type)
+    expect(kinds.lastIndexOf('tool-call')).toBeLessThan(kinds.indexOf('text-delta'))
   })
 
   it('fails the turn for bad arguments and for a run error with no message', async () => {
