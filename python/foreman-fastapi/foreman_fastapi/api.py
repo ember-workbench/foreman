@@ -20,6 +20,8 @@ from .schema import ResourceError
 NO_RUNNER = "This server has no agent runner."
 _BEARER = re.compile(r"\ABearer\s+(\S+)\s*\Z", re.IGNORECASE)
 _FILTER = re.compile(r"\Afilter\[([\w-]+)\]\Z")
+# A whole number of the digits 0 to 9. `isdigit` also takes other digits, as "²".
+_WHOLE = re.compile(r"\A0*[0-9]{1,9}\Z")
 # The routes below an item that are not resources: POST /turns/{id}/stop and
 # POST|GET /attachments/{id}/content.
 _ACTIONS = {"turn": "stop", "attachment": "content"}
@@ -131,7 +133,7 @@ def _related_data_id(record, name):
 
 def _page_size_ok(size):
     """True when `page[size]` is not there, or is a whole number from 1 to the largest page."""
-    return size is None or (size.isdigit() and 1 <= int(size) <= MAX_PAGE_SIZE)
+    return size is None or (_WHOLE.match(size) is not None and 1 <= int(size) <= MAX_PAGE_SIZE)
 
 
 def _present(record):

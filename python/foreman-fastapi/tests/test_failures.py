@@ -333,6 +333,16 @@ class DeleteTest(ServerCase):
         self.assertEqual(404, self.request("DELETE", f"/attachments/{attachment}")[0])
 
 
+class BadInputTest(ServerCase):
+    def test_a_page_size_has_only_the_digits_0_to_9(self):
+        self.serve()
+        for size, status in (("1", 200), ("0010", 200), ("1000", 200), ("0", 400), ("1001", 400), ("²", 400), ("٣", 400), ("9" * 5000, 400)):
+            self.assertEqual(status, self.request("GET", f"/sessions?page[size]={size}")[0], size[:5])
+        for limit in ("²", "9" * 5000, "x", "2"):
+            self.assertEqual(200, self.request("GET", f"/dovetail/notifications?limit={limit}")[0], limit[:5])
+        self.assertEqual([], self.errors)
+
+
 class Upload:
     """The part of a request that `read_body` reads."""
 

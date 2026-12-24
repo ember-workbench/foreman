@@ -820,7 +820,7 @@ def _add_notification_routes(router, server, prefix):
         if filter not in NOTIFICATION_FILTERS:
             return _answer(400, {"errors": [{"status": "400", "title": "Unknown filter"}]})
         limit = query.get("limit", "20")
-        page = server.notifications.list(user_id, filter, query.get("before"), int(limit) if limit.isdigit() else 20)
+        page = server.notifications.list(user_id, filter, query.get("before"), int(limit) if re.fullmatch("[0-9]{1,9}", limit) else 20)
         meta = {"next": page["next"], "unread": server.notifications.unread_count(user_id)}
         return _answer(200, {"data": page["data"], "meta": meta})
 
