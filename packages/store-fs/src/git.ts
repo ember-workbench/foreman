@@ -30,7 +30,38 @@ export interface GitSkillStoreOptions {
 }
 
 export interface GitSkillStore extends SkillStore {
-  versions(name: string): Promise<(SkillVersion & { commit: string })[]>
+  versions(name: string): Promise<GitSkillVersion[]>
+}
+
+type GitSkillVersion = SkillVersion & { commit: string }
+
+interface LogCommit {
+  commit: string
+  updatedAt: string
+  deleted: boolean
+}
+
+/** The commits in the output of `git log --name-status`. `deleted`: the commit deletes `skillMd`. */
+function commitsIn(log: string, skillMd: string): LogCommit[] {
+  const commits: LogCommit[] = []
+  for (const line of log.split('\n')) {
+    const head = /^commit ([0-9a-f]+) (\S+)$/.exec(line)
+    if (head) commits.push({ commit: head[1] ?? '', updatedAt: head[2] ?? '', deleted: false })
+    const last = commits.at(-1)
+    if (last && line === `D\t${skillMd}`) last.deleted = true
+  }
+  return commits
+}
+
+/** The versions of a skill: its commits, without the commits that delete `SKILL.md`. */
+function versionsIn(log: string, skillMd: string): GitSkillVersion[] {
+  return commitsIn(log, skillMd)
+    .filter(item => !item.deleted)
+    .map((item, index) => ({
+      version: index + 1,
+      commit: item.commit,
+      updatedAt: new Date(item.updatedAt).toISOString(),
+    }))
 }
 
 /** Makes a store on a git repository. It throws `SkillStoreError` when `dir` is not in one. */
@@ -78,7 +109,7 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
       () => false,
     )
 
-  async function versionsOf(name: string): Promise<(SkillVersion & { commit: string })[]> {
+  async function versionsOf(name: string): Promise<GitSkillVersion[]> {
     if (!isSkillName(name)) return []
     let out: string
     try {
@@ -100,24 +131,7 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
       if (await hasCommit()) throw error
       return []
     }
-    const skillMd = posix.join(prefix, rel(name), 'SKILL.md')
-    const commits: { commit: string; updatedAt: string; deleted: boolean }[] = []
-    for (const line of out.split('\n')) {
-      const head = /^commit ([0-9a-f]+) (\S+)$/.exec(line)
-      if (head) {
-        commits.push({ commit: head[1] ?? '', updatedAt: head[2] ?? '', deleted: false })
-        continue
-      }
-      const last = commits.at(-1)
-      if (last && line === `D\t${skillMd}`) last.deleted = true
-    }
-    return commits
-      .filter(item => !item.deleted)
-      .map((item, index) => ({
-        version: index + 1,
-        commit: item.commit,
-        updatedAt: new Date(item.updatedAt).toISOString(),
-      }))
+    return versionsIn(out, posix.join(prefix, rel(name), 'SKILL.md'))
   }
 
   async function readAt(commit: string, name: string) {

@@ -1,5 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import type * as fs from 'node:fs/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { writeSkillFolder } from '../src/index.ts'
 import { removeDir, tempDir } from './helpers.ts'
@@ -7,7 +8,7 @@ import { removeDir, tempDir } from './helpers.ts'
 // The rename of the new folder fails here. A real file system does this for example when a
 // different process holds the target.
 vi.mock('node:fs/promises', async original => {
-  const real = await original<typeof import('node:fs/promises')>()
+  const real = await original<typeof fs>()
   return {
     ...real,
     rename: async (from: string, to: string) => {
@@ -27,6 +28,8 @@ describe('writeSkillFolder with a rename that fails', () => {
     const skill = { name: 'x', description: 'X.', body: 'Old.\n' }
     blocked = false
     await writeSkillFolder(join(dir, 'x'), skill)
+    await writeSkillFolder(join(dir, 'x'), skill)
+    expect(await readdir(dir)).toEqual(['x'])
     blocked = true
     await expect(writeSkillFolder(join(dir, 'x'), { ...skill, body: 'New.\n' })).rejects.toThrow(
       'EBUSY',
