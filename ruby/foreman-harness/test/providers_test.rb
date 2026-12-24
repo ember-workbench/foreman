@@ -179,4 +179,49 @@ class ProvidersTest < Minitest::Test
     error = assert_raises(H::ProviderError) { provider.chat(REQUEST, H::CancelSignal.new) }
     assert_includes error.message, "The model is gone."
   end
+
+  def test_a_request_with_no_system_and_no_tools_leaves_them_out
+    request = { "model" => "m", "messages" => [] }
+    H::AnthropicProvider.new(api_key: "k", transport: recorded("provider-anthropic/recordings/text.sse")).chat(request, H::CancelSignal.new)
+    assert_equal %w[max_tokens messages model stream], @requests.first[:body].keys.sort
+    H::OpenAIProvider.new(api_key: nil, transport: recorded("provider-openai/recordings/text.sse")).chat(request, H::CancelSignal.new)
+    assert_equal %w[messages model stream stream_options], @requests.first[:body].keys.sort
+    refute @requests.first[:headers].key?("authorization")
+  end
+
+  def test_the_model_sees_the_error_of_a_tool
+    part = { "type" => "tool-result", "toolCall" => "u1", "result" => nil, "error" => "No disk" }
+    messages = [{ "role" => "user", "parts" => [part] }]
+    H::AnthropicProvider.new(api_key: "k", transport: recorded("provider-anthropic/recordings/text.sse"))
+                        .chat(REQUEST.merge("messages" => messages), H::CancelSignal.new)
+    assert_equal [{ "type" => "tool_result", "tool_use_id" => "u1", "content" => "Error: No disk", "is_error" => true }],
+                 @requests.first[:body]["messages"][0]["content"]
+  end
+
+  def test_anthropic_takes_the_input_of_the_first_event_and_the_error_of_the_stream
+    start = '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c","name":"time","input":{"zone":"AST"}}}'
+    chat = ->(*bodies) { H::AnthropicProvider.new(api_key: "k", transport: events(*bodies)).chat(REQUEST, H::CancelSignal.new) }
+    assert_equal({ "zone" => "AST" }, chat.call(start, '{"type":"message_stop"}')["parts"][0]["arguments"])
+    error = assert_raises(H::ProviderError) { chat.call(start, '{"type":"error","error":{"message":"Overloaded"}}') }
+    assert_equal "Overloaded", error.message
+    usage = chat.call('{"type":"message_start","message":{"usage":{"input_tokens":3,"output_tokens":2}}}',
+                      '{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{}}')["usage"]
+    assert_equal [3, 2], usage.values_at("inputTokens", "outputTokens")
+  end
+
+  def test_openai_takes_events_in_any_order
+    provider = H::OpenAIProvider.new(api_key: "k", transport: events('{"usage":{"prompt_tokens":4}}', '{"choices":[{"finish_reason":"stop"}]}',
+                                                                     '{"choices":[{"delta":{"content":"Hi"}}]}'))
+    response = provider.chat(REQUEST, H::CancelSignal.new)
+    assert_equal ["stop", 4, [{ "type" => "text", "text" => "Hi" }]],
+                 [response["stopReason"], response["usage"]["inputTokens"], response["parts"]]
+  end
+
+  def test_provider_for_builds_an_openai_provider
+    provider_for = H::HttpProvider.provider_for(H::Vault.new(key: "k" * 32))
+    %w[openai openai-compatible].each do |kind|
+      provider = provider_for.call({}, { "attributes" => { "kind" => kind, "baseUrl" => "https://a.test/v1/" } })
+      assert_equal "https://a.test/v1", provider.instance_variable_get(:@base_url)
+    end
+  end
 end

@@ -159,4 +159,34 @@ class BridgeTest < Minitest::Test
     @bridge.emit(@session["id"], { "type" => "error", "code" => "x", "message" => "y" })
     assert_equal ["error"], events
   end
+
+  def test_a_room_that_is_not_a_session_room_goes_to_the_fallback
+    refused = @bridge.handle_write({ room: "lobby", op: {} })
+    assert_equal [false, 422, "This room takes no writes."], [refused[:ok], refused[:status], refused[:errors][0]["title"]]
+    writes = []
+    bridge = H::Bridge.new(resources: @resources, server: -> { @server }, fallback_write: ->(write) { writes << write[:room] })
+    bridge.handle_write({ room: "lobby", op: {} })
+    assert_equal ["lobby"], writes
+  end
+
+  def test_a_write_must_be_one_event_resource
+    [nil, [], { "type" => "tool" }, { "type" => "tool", "attributes" => {} }, { "type" => "foreman-event" }].each do |data|
+      result = @bridge.handle_write({ room: @room, op: { "op" => "upsert", "document" => { "data" => data } } })
+      assert_equal "A write must be one foreman-event resource.", result[:errors][0]["title"]
+    end
+  end
+
+  def test_the_feed_has_only_the_identifiers_of_a_relationship
+    server = Object.new
+    published = []
+    server.define_singleton_method(:publish) { |room, document| published << [room, document["data"]["relationships"]] }
+    bridge = H::Bridge.new(resources: @resources, server: server)
+    one = { "type" => "turn", "id" => "t1" }
+    bridge.publish_record("s1", { "type" => "message", "id" => "m1", "attributes" => {}, "relationships" => {
+                            "turn" => { "data" => one.merge("meta" => 1) }, "none" => { "data" => nil }, "bad" => 4, "text" => { "data" => "x" },
+                            "many" => { "data" => [one, { "type" => "turn" }, { "id" => "t2" }, 5] }
+                          } })
+    assert_equal [["session:s1", { "turn" => { "data" => one }, "none" => { "data" => nil }, "text" => { "data" => nil },
+                                   "many" => { "data" => [one] } }]], published
+  end
 end

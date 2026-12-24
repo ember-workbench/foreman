@@ -450,4 +450,135 @@ class ApiTest < Minitest::Test
     %w[/rules/%ff /rules/%ff/x /turns/%ff/stop].each { |path| assert_equal 404, request("GET", "/foreman#{path}")[0] }
     assert_empty @errors
   end
+
+  # An API with a bridge that keeps its events, and a content store.
+  def api_with_events(**options)
+    events = []
+    bridge = Object.new
+    bridge.define_singleton_method(:emit) { |session, body| events << [session, body] }
+    api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } }, bridge: bridge,
+                     authorize: ->(_, action, resource) { @refuse != [action, resource["type"]] }, **options)
+    @app = Rack::URLMap.new("/foreman" => api)
+    events
+  end
+
+  def test_whoami_gives_the_principal
+    assert_equal [200, { "type" => "principal", "id" => "u1" }], request("GET", "/foreman/whoami").then { |code, _, json| [code, json["data"]] }
+    assert_equal 404, request("POST", "/foreman/whoami", body: {})[0]
+  end
+
+  def test_the_routes_that_do_not_exist
+    [%w[GET /robots/a/b], %w[GET /turns/a/stop], %w[DELETE /attachments/a/content], %w[POST /turns/a/session], %w[GET /turns/a/b/c],
+     %w[GET /turns//session], %w[GET /turns/], %w[GET /], %w[DELETE /turns], %w[GET /robots/a]].each do |method, path|
+      status, _, json = request(method, "/foreman#{path}", headers: { "CONTENT_TYPE" => MEDIA })
+      assert_equal [404, "No route for #{method} /foreman#{path}."], [status, json["errors"][0]["detail"]]
+    end
+  end
+
+  def test_each_route_asks_the_authorize_hook
+    api_with_events
+    [%w[GET /tools list tool], %w[POST /tools create tool], %w[GET /tools/a read tool], %w[PATCH /tools/a update tool],
+     %w[DELETE /tools/a delete tool], %w[POST /turns/a/stop update turn], %w[POST /attachments/a/content update attachment],
+     %w[GET /attachments/a/content read attachment], %w[GET /turns/a/session read turn]].each do |method, path, action, type|
+      @refuse = [action, type]
+      body = %w[POST PATCH].include?(method) ? { "data" => { "type" => type } } : nil
+      assert_equal 403, request(method, "/foreman#{path}", body: body)[0], "#{method} #{path}"
+      @refuse = nil
+      refute_equal 403, request(method, "/foreman#{path}", body: body)[0], "#{method} #{path}"
+    end
+  end
+
+  def test_the_stop_route_stops_a_turn
+    session = create("session", { "mode" => "strict" })[2]["data"]["id"]
+    turn = @resources.insert("turn", { "attributes" => { "author" => "agent", "authorId" => "a1" },
+                                       "relationships" => { "session" => ref("session", session) } })
+    status, _, json = request("POST", "/foreman/turns/#{turn['id']}/stop")
+    assert_equal [200, "cancelled"], [status, json["data"]["attributes"]["state"]]
+  end
+
+  def attachment
+    session = @resources.insert("session", { "attributes" => { "mode" => "strict" } })
+    @resources.insert("attachment", { "attributes" => { "name" => "a.txt", "mediaType" => "text/plain" },
+                                      "relationships" => { "session" => ref("session", session["id"]) } })["id"]
+  end
+
+  def test_an_attachment_takes_its_content_one_time
+    api_with_events(max_upload_bytes: 4)
+    path = "/foreman/attachments/#{attachment}/content"
+    upload = ->(bytes) { request("POST", path, body: bytes, headers: { "CONTENT_TYPE" => "text/plain" }) }
+    assert_equal [404, "not-found"], request("GET", path).then { |code, _, json| [code, json["errors"][0]["code"]] }
+    status, _, json = upload.call("12345")
+    assert_equal [422, "The file is larger than 4 bytes."], [status, json["errors"][0]["detail"]]
+    status, _, json = upload.call("1234")
+    assert_equal [200, 4, path], [status, *json["data"]["attributes"].values_at("size", "url")]
+    assert_equal [409, "conflict"], upload.call("12").then { |code, _, other| [code, other["errors"][0]["code"]] }
+    response = Rack::MockRequest.new(@app).get(path, "HTTP_AUTHORIZATION" => "Bearer x")
+    assert_equal [200, "text/plain", "1234"], [response.status, response["content-type"], response.body]
+  end
+
+  def test_the_related_resources_of_a_relationship
+    session = @resources.insert("session", { "attributes" => { "mode" => "strict" } })["id"]
+    turn = @resources.insert("turn", { "attributes" => { "author" => "user", "authorId" => "u1" },
+                                       "relationships" => { "session" => ref("session", session) } })["id"]
+    message = @resources.insert("message", { "attributes" => { "role" => "user" }, "relationships" => { "turn" => ref("turn", turn) } })["id"]
+    tools = %w[one two].map { |name| @resources.insert("tool", { "attributes" => { "name" => name } })["id"] }
+    agent = @resources.insert("agent", { "attributes" => { "name" => "a", "kind" => "loop" }, "relationships" => {
+                                "tools" => { "data" => tools.map { |id| { "type" => "tool", "id" => id } } }
+                              } })["id"]
+    ids = ->(path) { request("GET", "/foreman#{path}")[2]["data"].then { |data| data.is_a?(Array) ? data.map { |r| r["id"] } : data && data["id"] } }
+    assert_equal session, ids.call("/turns/#{turn}/session")
+    assert_equal [message], ids.call("/turns/#{turn}/messages")
+    assert_equal tools, ids.call("/agents/#{agent}/tools")
+    assert_equal [], ids.call("/agents/#{agent}/skills")
+    assert_nil ids.call("/agents/#{agent}/provider")
+    @refuse = %w[read tool]
+    assert_equal 403, request("GET", "/foreman/agents/#{agent}/tools")[0]
+    assert_equal 404, request("GET", "/foreman/agents/#{agent}/robots")[0]
+    json = request("GET", "/foreman/sessions/#{session}")[2]
+    refute json["data"]["relationships"]&.key?("turns")
+  end
+
+  def test_the_body_of_a_change
+    id = create("tool", { "name" => "echo" })[2]["data"]["id"]
+    assert_equal 400, request("PATCH", "/foreman/tools/#{id}", body: "{")[0]
+    status, _, json = request("PATCH", "/foreman/tool-calls/x", body: { "data" => {} })
+    assert_equal [422, "Only the server makes a tool-call."], [status, json["errors"][0]["detail"]]
+    approval = server_approval["id"]
+    status, _, json = request("PATCH", "/foreman/approvals/#{approval}", body: { "data" => { "type" => "approval", "id" => "other" } })
+    assert_equal [409, "/data/id"], [status, json["errors"][0]["source"]["pointer"]]
+    status, _, json = create("message", nil, relationships: { "turn" => ref("turn", "none") })
+    assert_equal [422, "/data/relationships/turn"], [status, json["errors"][0]["source"]["pointer"]]
+    assert_equal 404, request("DELETE", "/foreman/sessions/none")[0]
+  end
+
+  def test_an_answer_goes_to_the_room_of_the_session
+    events = api_with_events
+    session = create("session", { "mode" => "strict" })[2]["data"]["id"]
+    turn = @resources.insert("turn", { "attributes" => { "author" => "agent", "authorId" => "a1" },
+                                       "relationships" => { "session" => ref("session", session) } })["id"]
+    call = @resources.insert("tool-call", { "attributes" => { "name" => "x" }, "relationships" => { "turn" => ref("turn", turn) } })["id"]
+    links = { "turn" => ref("turn", turn), "toolCall" => ref("tool-call", call) }
+    ids = [links, links, links.slice("turn"), links.slice("toolCall")].map do |relationships|
+      @resources.insert("approval", { "attributes" => { "kind" => "approval", "prompt" => "?" }, "relationships" => relationships })["id"]
+    end
+    ids.zip(%w[approve deny approve approve]) do |id, answer|
+      assert_equal 200, request("PATCH", "/foreman/approvals/#{id}", body: { "data" => { "type" => "approval", "attributes" => { "answer" => answer } } })[0]
+    end
+    event = { "type" => "tool.resume", "toolCall" => call, "turn" => turn }
+    assert_equal [[session, event.merge("approval" => ids[0], "approved" => true)],
+                  [session, event.merge("approval" => ids[1], "approved" => false, "reason" => "The user denied the tool call.")]], events
+  end
+
+  def test_a_registry_write_has_its_own_rate_limit
+    limits = { capacity: 1, refill_per_second: 0.001 }
+    api_with_events(rate_limiter: H::RateLimiter.new(registry_writes: limits))
+    assert_equal [201, 429], %w[a b].map { |name| create("tool", { "name" => name })[0] }
+    assert_equal 201, create("session", { "mode" => "strict" })[0]
+    assert_equal 200, request("GET", "/foreman/tools")[0]
+  end
+
+  def test_the_reason_of_a_refused_token
+    assert_equal ["The request has no bearer token.", "The server refuses the token."],
+                 [nil, "bad"].map { |token| request("GET", "/foreman/tools", token: token)[2]["errors"][0]["detail"] }
+  end
 end
