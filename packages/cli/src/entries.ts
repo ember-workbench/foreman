@@ -92,13 +92,25 @@ export async function loadEntryFile(kind: Kind, path: string): Promise<Entry> {
 }
 
 /** The entry with the fields of its `file`, when it has one. The entry fields win. */
-export async function expandEntry(kind: Kind, entry: Entry, base: string): Promise<Entry> {
+export function expandEntry(kind: Kind, entry: Entry, base: string): Promise<Entry> {
+  return expandFiles(kind, entry, base, [])
+}
+
+/** `read` has the files that the entry came from, so a file that reads itself is an error. */
+async function expandFiles(
+  kind: Kind,
+  entry: Entry,
+  base: string,
+  read: readonly string[],
+): Promise<Entry> {
   const file = entry['file']
   if (file === undefined) return entry
   if (typeof file !== 'string') throw new CliError(`The file of a ${kind.noun} must be a path.`)
   const path = isAbsolute(file) ? file : resolve(base, file)
+  if (read.includes(path)) throw new CliError(`The file ${path} reads itself.`)
   const { file: _file, ...rest } = entry
-  const loaded = await expandEntry(kind, await loadEntryFile(kind, path), dirname(path))
+  const next = await loadEntryFile(kind, path)
+  const loaded = await expandFiles(kind, next, dirname(path), [...read, path])
   return { ...loaded, ...rest }
 }
 

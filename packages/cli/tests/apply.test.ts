@@ -188,6 +188,21 @@ describe('foreman apply', () => {
     expect(await counts(server)).toMatchObject({ tool: 0 })
   })
 
+  it('refuses a file that reads itself', async () => {
+    const dir = folder()
+    writeFileSync(join(dir, 'a.json'), JSON.stringify({ tools: [{ name: 'x', file: 'x.json' }] }))
+    writeFileSync(join(dir, 'x.json'), JSON.stringify({ file: 'y.json' }))
+    writeFileSync(join(dir, 'y.json'), JSON.stringify({ description: 'Y.', file: './x.json' }))
+    const server = testServer()
+    const result = await run(server, ['apply', '-f', 'a.json'], { cwd: dir })
+    expect(result.code).toBe(1)
+    expect(result.stderr).toContain(`The file ${join(dir, 'x.json')} reads itself.`)
+    writeFileSync(join(dir, 'y.json'), JSON.stringify({ description: 'Y.', approval: 'auto' }))
+    expect((await run(server, ['apply', '-f', 'a.json'], { cwd: dir })).code).toBe(0)
+    const [tool] = await server.resources.list('tool')
+    expect(tool?.attributes).toMatchObject({ description: 'Y.', approval: 'auto' })
+  })
+
   it('needs a file', async () => {
     const result = await run(testServer(), ['apply'])
     expect(result.code).not.toBe(0)
