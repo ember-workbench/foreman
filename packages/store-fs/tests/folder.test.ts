@@ -87,6 +87,17 @@ describe('folderSkillStore', () => {
     expect(await readSkillFolder(dir)).toEqual(skill)
   })
 
+  it('leaves no temporary folder when a write fails, and keeps the old skill', async () => {
+    const dir = await fresh()
+    const store = folderSkillStore({ dir })
+    const skill = { name: 'x', description: 'X.', body: 'Old.\n' }
+    await store.put(skill)
+    // `a` cannot be a file and a folder.
+    await expect(store.put({ ...skill, files: { a: '1', 'a/b': '2' } })).rejects.toThrow()
+    expect(await readdir(dir)).toEqual(['x'])
+    expect((await store.get('x'))?.skill).toEqual(skill)
+  })
+
   it('ignores a symbolic link in a skill folder', async () => {
     const dir = await fresh()
     const store = folderSkillStore({ dir })

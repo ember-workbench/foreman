@@ -59,14 +59,29 @@ export async function writeSkillFolder(dir: string, input: Skill): Promise<void>
   const id = randomUUID()
   const fresh = join(parent, `.${skill.name}.new-${id}`)
   const old = join(parent, `.${skill.name}.old-${id}`)
-  for (const [path, text] of Object.entries(toFolder(skill))) {
-    const target = join(fresh, ...path.split('/'))
-    await mkdir(dirname(target), { recursive: true })
-    await writeFile(target, text, 'utf8')
+  try {
+    for (const [path, text] of Object.entries(toFolder(skill))) {
+      const target = join(fresh, ...path.split('/'))
+      await mkdir(dirname(target), { recursive: true })
+      await writeFile(target, text, 'utf8')
+    }
+    await replaceFolder(dir, fresh, old)
+  } catch (error) {
+    await rm(fresh, { recursive: true, force: true })
+    throw error
   }
+}
+
+/** Puts the folder `fresh` at `dir`. When that fails, the old folder goes back to `dir`. */
+async function replaceFolder(dir: string, fresh: string, old: string): Promise<void> {
   const had = await exists(dir)
   if (had) await rename(dir, old)
-  await rename(fresh, dir)
+  try {
+    await rename(fresh, dir)
+  } catch (error) {
+    if (had) await rename(old, dir)
+    throw error
+  }
   if (had) await rm(old, { recursive: true, force: true })
 }
 
