@@ -73,6 +73,8 @@ export class VoiceSession {
   #stopIdle: (() => void) | null = null
   /** Changes on each cancel, so that old async steps do nothing. */
   #generation = 0
+  /** Changes on each speech and on each stop of one, so that an old speech does nothing. */
+  #speech = 0
 
   constructor(options: VoiceSessionOptions) {
     this.#options = options
@@ -193,26 +195,24 @@ export class VoiceSession {
     if (!this.machine.can['speak']) return
     const { tts, voice } = this.#options
     this.machine.speak()
-    const generation = this.#generation
+    const speech = ++this.#speech
     try {
       if (!tts) throw new Error('The voice session has no text-to-speech adapter')
       const playback = await tts.speak(text, voice ? { voice } : {})
-      if (generation !== this.#generation) return playback.stop()
+      if (speech !== this.#speech) return playback.stop()
       this.#playback = playback
       await playback.done
-      if (generation !== this.#generation || this.#playback !== playback) return
+      if (speech !== this.#speech) return
       this.#playback = null
       if (this.machine.can['finishSpeaking']) this.machine.finishSpeaking()
     } catch (error) {
-      if (generation === this.#generation) this.#fail(error)
+      if (speech === this.#speech) this.#fail(error)
     }
   }
 
   /** Stops the speech at once. */
   stopSpeaking(): void {
-    const playback = this.#playback
-    this.#playback = null
-    playback?.stop()
+    this.#stopSpeech()
     if (this.machine.can['finishSpeaking']) this.machine.finishSpeaking()
   }
 
@@ -334,13 +334,19 @@ export class VoiceSession {
     if (this.machine.can['reset']) this.machine.reset()
   }
 
+  /** Stops the speech that plays, and the speech that still has no audio. */
+  #stopSpeech(): void {
+    this.#speech += 1
+    const playback = this.#playback
+    this.#playback = null
+    playback?.stop()
+  }
+
   #release(): void {
     this.#generation += 1
     this.#listening?.cancel()
     this.#listening = null
-    const playback = this.#playback
-    this.#playback = null
-    playback?.stop()
+    this.#stopSpeech()
     this.#capture?.stop()
     this.#capture = null
     this.#stopIdle?.()

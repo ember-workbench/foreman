@@ -142,6 +142,59 @@ describe('VoiceSession, turn by turn', () => {
   })
 })
 
+describe('VoiceSession, races and failures', () => {
+  /** A text to speech that waits until the test gives the playback. */
+  function slowSpeech() {
+    const starts: (() => void)[] = []
+    const fails: ((error: Error) => void)[] = []
+    const stopped: string[] = []
+    const tts: TextToSpeech = {
+      speak: text =>
+        new Promise((resolve, reject) => {
+          const playback: Playback = {
+            done: new Promise(() => {}),
+            stop: () => void stopped.push(text),
+            amplitude: silentAmplitude,
+          }
+          starts.push(() => resolve(playback))
+          fails.push(reject)
+        }),
+    }
+    return { tts, starts, fails, stopped }
+  }
+
+  it('does not play a speech that the user stopped before its audio came', async () => {
+    const { tts, starts, stopped } = slowSpeech()
+    const voice = new VoiceSession({ tts })
+    const first = voice.speak('First')
+    voice.stopSpeaking()
+    expect(voice.state).toBe('idle')
+    const second = voice.speak('Second')
+    starts[0]?.()
+    await first
+    expect(stopped).toEqual(['First'])
+    expect(voice.state).toBe('speaking')
+    starts[1]?.()
+    await flush()
+    voice.stopSpeaking()
+    await flush()
+    expect(stopped).toEqual(['First', 'Second'])
+    expect(voice.state).toBe('idle')
+    void second
+  })
+
+  it('does not show the failure of a speech that the user stopped', async () => {
+    const { tts, fails } = slowSpeech()
+    const voice = new VoiceSession({ tts })
+    const first = voice.speak('First')
+    voice.stopSpeaking()
+    void voice.speak('Second')
+    fails[0]?.(new Error('The server is gone'))
+    await first
+    expect(voice.state).toBe('speaking')
+  })
+})
+
 /** A PCM microphone and player that the test drives. */
 function fakePcm() {
   const chunks: Int16Array[] = []
