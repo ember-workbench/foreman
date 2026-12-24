@@ -119,6 +119,25 @@ describe('toAnthropicBody', () => {
     ])
   })
 
+  it('leaves out each field that the request does not have', () => {
+    const result = { type: 'tool-result' as const, id: 't1', result: 'ok' }
+    expect(
+      toAnthropicBody({
+        model: 'm',
+        system: [],
+        tools: [],
+        messages: [{ role: 'user', content: [result] }],
+      }),
+    ).toStrictEqual({
+      model: 'm',
+      max_tokens: 4096,
+      stream: true,
+      messages: [
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] },
+      ],
+    })
+  })
+
   it('uses the max tokens of the request and the time to live of the cache', () => {
     const body = toAnthropicBody(
       { ...request, maxTokens: 99, system: [{ text: 'x', cache: true }] },
@@ -426,6 +445,39 @@ describe('parseAnthropicStream', () => {
     )
     expect(chunks).toEqual([
       { type: 'error', message: 'invalid_request_error: Bad.' },
+      { type: 'finish', reason: 'error' },
+    ])
+  })
+
+  it('reads events that miss a part', async () => {
+    const chunks = await collect(
+      parseAnthropicStream(
+        sse(
+          { type: 'message_start' },
+          { type: 'message_start', message: { usage: { input_tokens: 3, output_tokens: 1 } } },
+          { type: 'content_block_start', index: 0 },
+          { type: 'content_block_start', index: 0, content_block: { type: 'text' } },
+          toolStop,
+          { type: 'ping' },
+          { type: 'message_delta', delta: { stop_reason: 'max_tokens' } },
+          { type: 'message_delta', delta: { stop_reason: null }, usage: { input_tokens: 4 } },
+          { type: 'message_delta' },
+          { type: 'message_stop' },
+        ),
+      ),
+    )
+    expect(chunks).toEqual([
+      { type: 'usage', inputTokens: 4, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      { type: 'finish', reason: 'max-tokens' },
+    ])
+  })
+
+  it('gives an error event with no error, and skips the events after it', async () => {
+    const chunks = await collect(
+      parseAnthropicStream(sse({ type: 'error' }, { type: 'message_stop' })),
+    )
+    expect(chunks).toEqual([
+      { type: 'error', message: 'error: ' },
       { type: 'finish', reason: 'error' },
     ])
   })
