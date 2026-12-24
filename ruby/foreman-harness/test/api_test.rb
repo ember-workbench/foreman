@@ -392,4 +392,39 @@ class ApiTest < Minitest::Test
     assert_equal "handoff", patch.call(idle, { "mode" => "handoff" })[2]["data"]["attributes"]["mode"]
     assert_equal 404, patch.call("missing", { "title" => "T" })[0]
   end
+
+  def test_the_delete_of_a_session_stops_its_run
+    started = Queue.new
+    ended = Queue.new
+    run_agents do |cancel|
+      started << true
+      ended << cancel.wait(5)
+    end
+    agent_turn
+    started.pop
+    assert_equal 204, request("DELETE", "/foreman/sessions/#{@session}")[0]
+    assert_equal true, ended.pop
+    @runtime.wait
+    %w[session turn message].each { |type| assert_empty @resources.list(type), type }
+    assert_empty @errors
+  end
+
+  def test_the_delete_of_an_attachment_removes_its_bytes
+    contents = H::MemoryContents.new
+    api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } }, contents: contents)
+    @app = Rack::URLMap.new("/foreman" => api)
+    session = create("session", { "mode" => "strict" })[2]["data"]["id"]
+    ids = %w[a.txt b.txt].map do |name|
+      attachment = @resources.insert("attachment", { "attributes" => { "name" => name, "mediaType" => "text/plain" },
+                                                     "relationships" => { "session" => ref("session", session) } })
+      contents.put(attachment["id"], "bytes")
+      attachment["id"]
+    end
+    assert_equal 204, request("DELETE", "/foreman/attachments/#{ids[0]}")[0]
+    assert_equal [nil, "bytes"], ids.map { |id| contents.get(id) }
+    assert_equal 404, request("DELETE", "/foreman/attachments/#{ids[0]}")[0]
+    request("DELETE", "/foreman/sessions/#{session}")
+    assert_nil contents.get(ids[1])
+    assert_empty @resources.list("attachment")
+  end
 end

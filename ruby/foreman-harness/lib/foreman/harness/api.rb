@@ -273,8 +273,7 @@ module Foreman
       def destroy(type, id, principal)
         return forbidden unless allowed?(principal, "delete", type, id)
 
-        deleted = type == "session" ? delete_session(id) : @resources.delete(type, id)
-        return problem("not-found", "No #{type} has the id #{id}.") unless deleted
+        return problem("not-found", "No #{type} has the id #{id}.") unless delete_record(type, id)
 
         [204, {}, []]
       end
@@ -467,19 +466,30 @@ module Foreman
         @runtime.resume(approval, approved) unless @run_turn
       end
 
-      # Deletes a session with its turns, messages, tool calls and approvals.
+      def delete_record(type, id)
+        case type
+        when "session" then delete_session(id)
+        when "attachment"
+          @contents.delete(id)
+          @resources.delete(type, id)
+        else @resources.delete(type, id)
+        end
+      end
+
+      # Stops the turns of a session, and deletes it with its turns, messages, tool calls,
+      # approvals and attachments.
       def delete_session(id)
         return false if @resources.get("session", id).nil?
 
         @resources.list("turn", { "session" => id }).each do |turn|
+          @runtime.stop(turn["id"])
           %w[message tool-call approval].each do |type|
             @resources.list(type, { "turn" => turn["id"] }).each { |record| @resources.delete(type, record["id"]) }
           end
           @resources.delete("turn", turn["id"])
         end
         @resources.list("attachment", { "session" => id }).each do |attachment|
-          @resources.delete("attachment", attachment["id"])
-          @contents.delete(attachment["id"])
+          delete_record("attachment", attachment["id"])
         end
         @resources.delete("session", id)
       end

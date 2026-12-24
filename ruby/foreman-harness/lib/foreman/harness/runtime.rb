@@ -194,8 +194,9 @@ module Foreman
       def fire(session_id, resource, machine, event, *args, extra: {})
         type, id = resource
         @lock.synchronize do
+          raise Cancelled, "The turn has ended." if type == "turn" && ended?(@resources.get("turn", id))
+
           record = @resources.find(type, id)
-          raise Cancelled, "The turn has ended." if type == "turn" && FINAL_TURN.include?(record["attributes"]["state"])
 
           machine.state = record["attributes"]["state"]
           machine.fire(event, *args)
@@ -205,6 +206,9 @@ module Foreman
           patched
         end
       end
+
+      # A turn that is deleted has ended also.
+      def ended?(turn) = turn.nil? || FINAL_TURN.include?(turn["attributes"]["state"])
 
       def run_agents(turn, session_id, agents, cancel)
         current = turn
@@ -359,7 +363,8 @@ module Foreman
         traced_chat(run, provider, request, message_id, texts).tap { run.cancel.check! }
       rescue StandardError
         text = texts.join
-        store_message(run.turn, message_id, [{ "type" => "text", "text" => text }]) unless text.empty?
+        kept = !text.empty? && @resources.get("turn", run.turn["id"])
+        store_message(run.turn, message_id, [{ "type" => "text", "text" => text }]) if kept
         raise
       end
 
