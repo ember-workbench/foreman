@@ -106,6 +106,19 @@ describe('gitSkillStore', () => {
     expect((await store.versions('a')).map(item => item.version)).toEqual([1, 2])
   })
 
+  it('commits the skill when the commit of the put before it failed', async () => {
+    const dir = await fresh()
+    const hook = join(dir, '.git', 'hooks', 'pre-commit')
+    await mkdir(join(dir, '.git', 'hooks'), { recursive: true })
+    await writeFile(hook, '#!/bin/sh\nexit 1\n')
+    await chmod(hook, 0o755)
+    const store = await gitSkillStore({ dir })
+    await expect(store.put(skillA)).rejects.toThrow('git commit failed')
+    await writeFile(hook, '#!/bin/sh\nexit 0\n')
+    expect((await store.put(skillA)).version).toBe(1)
+    expect(gitLog(dir)).toHaveLength(1)
+  })
+
   it('has no version of a bad name or of a skill that is not there', async () => {
     const dir = await fresh()
     const store = await gitSkillStore({ dir })

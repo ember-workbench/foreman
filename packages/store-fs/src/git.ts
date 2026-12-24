@@ -130,11 +130,13 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
     return { skill, version: 1, updatedAt: mtime.toISOString() }
   }
 
-  async function commit(name: string, message: string): Promise<void> {
+  /** Commits the folder of one skill. It gives false when the folder has no change. */
+  async function commit(name: string, message: string): Promise<boolean> {
     await git(['add', '-A', '--', rel(name)])
     const staged = await git(['diff', '--cached', '--name-only', '--', rel(name)])
-    if (staged.trim() === '') return
+    if (staged.trim() === '') return false
     await git(['commit', '-q', '-m', message, '--', rel(name)], identity)
+    return true
   }
 
   return {
@@ -169,10 +171,14 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
       return queue(async () => {
         const skill = parseSkill(input, 'git store')
         const now = await current(skill.name)
-        if (now && sameSkill(now.skill, skill)) return now
-        await mkdir(root, { recursive: true })
-        await writeSkillFolder(join(root, skill.name), skill)
-        await commit(skill.name, `${now ? 'Update' : 'Add'} skill ${skill.name}`)
+        const same = now !== undefined && sameSkill(now.skill, skill)
+        if (!same) {
+          await mkdir(root, { recursive: true })
+          await writeSkillFolder(join(root, skill.name), skill)
+        }
+        // The files can be the same with no commit: the commit of an earlier put failed.
+        const changed = await commit(skill.name, `${now ? 'Update' : 'Add'} skill ${skill.name}`)
+        if (same && !changed) return now
         return (await current(skill.name)) as StoredSkill
       })
     },
