@@ -45,8 +45,11 @@ export interface WebLLMProviderConfig {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+const isPlain = (value: unknown): value is string | boolean | null =>
+  value === null || typeof value === 'string' || typeof value === 'boolean'
+
 function toJson(value: unknown): JsonValue {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (isPlain(value)) return value
   if (typeof value === 'number') return Number.isFinite(value) ? value : null
   if (Array.isArray(value)) return value.map(toJson)
   if (isRecord(value)) return toJsonObject(value)
@@ -115,8 +118,7 @@ function userMessages(message: Message): ChatCompletionMessageParam[] {
   return out
 }
 
-/** The WebLLM request of a Foreman request. The system blocks become one system message. */
-export function toWebLLMRequest(request: ProviderRequest): ChatCompletionRequestStreaming {
+function toMessages(request: ProviderRequest): ChatCompletionMessageParam[] {
   const messages: ChatCompletionMessageParam[] = []
   const system = (request.system ?? []).map(block => block.text).join('\n\n')
   if (system !== '') messages.push({ role: 'system', content: system })
@@ -124,6 +126,12 @@ export function toWebLLMRequest(request: ProviderRequest): ChatCompletionRequest
     messages.push(
       ...(message.role === 'assistant' ? [assistantMessage(message)] : userMessages(message)),
     )
+  return messages
+}
+
+/** The WebLLM request of a Foreman request. The system blocks become one system message. */
+export function toWebLLMRequest(request: ProviderRequest): ChatCompletionRequestStreaming {
+  const messages = toMessages(request)
   const tools = (request.tools ?? []).map(toolDefinition)
   return {
     model: request.model,
@@ -131,6 +139,12 @@ export function toWebLLMRequest(request: ProviderRequest): ChatCompletionRequest
     stream_options: { include_usage: true },
     messages,
     ...(tools.length ? { tools } : {}),
+    ...modelSettings(request),
+  }
+}
+
+function modelSettings(request: ProviderRequest) {
+  return {
     ...(request.maxTokens === undefined ? {} : { max_tokens: request.maxTokens }),
     ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
   }
@@ -191,12 +205,16 @@ function mergeCall(calls: Map<number, OpenCall>, call: ToolCallDelta): void {
   calls.set(call.index, open)
 }
 
+/** The text to show now. The scanner holds back text that can be a tool call. */
+const visibleText = (content: string | null | undefined, { scanner }: StreamState) =>
+  content && scanner ? scanner.push(content) : content
+
 function* readChoice(
   choice: ChatCompletionChunk['choices'][number],
   state: StreamState,
 ): Generator<ProviderChunk> {
   const delta = choice.delta
-  const text = delta.content && state.scanner ? state.scanner.push(delta.content) : delta.content
+  const text = visibleText(delta.content, state)
   if (text) yield { type: 'text-delta', text }
   for (const call of delta.tool_calls ?? []) mergeCall(state.calls, call)
   if (choice.finish_reason) state.finish = FINISH[choice.finish_reason] ?? 'stop'
@@ -233,21 +251,28 @@ function callChunk(call: OpenCall, repair: boolean): ProviderChunk | null {
   return { type: 'tool-call', id: call.id || newToolCallId(), name: call.name, arguments: args }
 }
 
-function* finishChunks(state: StreamState): Generator<ProviderChunk> {
-  const ended = state.scanner?.end() ?? { text: '', calls: [] }
-  if (ended.text) yield { type: 'text-delta', text: ended.text }
+const failure = (message: string): ProviderChunk[] => [
+  { type: 'error', message },
+  { type: 'finish', reason: 'error' },
+]
+
+/** The chunks of the open calls. It gives false when it ended the stream with an error. */
+function* openCallChunks(state: StreamState): Generator<ProviderChunk, boolean> {
   for (const call of state.calls.values()) {
     const chunk = callChunk(call, state.repair)
     if (!chunk) {
-      yield {
-        type: 'error',
-        message: `The model gave arguments for ${call.name} that are not a JSON object.`,
-      }
-      yield { type: 'finish', reason: 'error' }
-      return
+      yield* failure(`The model gave arguments for ${call.name} that are not a JSON object.`)
+      return false
     }
     yield chunk
   }
+  return true
+}
+
+function* finishChunks(state: StreamState): Generator<ProviderChunk> {
+  const ended = state.scanner?.end() ?? { text: '', calls: [] }
+  if (ended.text) yield { type: 'text-delta', text: ended.text }
+  if (!(yield* openCallChunks(state))) return
   for (const call of ended.calls) yield { type: 'tool-call', id: newToolCallId(), ...call }
   const count = state.calls.size + ended.calls.length
   yield { type: 'finish', reason: count > 0 ? 'tool-use' : (state.finish ?? 'stop') }
@@ -294,8 +319,7 @@ export class WebLLMProvider implements Provider {
       yield* readStream(chunks, state, signal)
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) throw abortError()
-      yield { type: 'error', message: error instanceof Error ? error.message : String(error) }
-      yield { type: 'finish', reason: 'error' }
+      yield* failure(error instanceof Error ? error.message : String(error))
       return
     } finally {
       signal?.removeEventListener('abort', onAbort)
