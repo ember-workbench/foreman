@@ -296,6 +296,9 @@ export class ChatSession {
   /** The cost of the session in US dollars (`session.costUsd`), or null. */
   @tracked costUsd: number | null = null
 
+  /** The messages of the offline queue that wait for their turn after the connection opened. */
+  @tracked private unsent: readonly QueuedMessage[] = []
+
   readonly #connection: ChatConnection
   readonly #tools: Record<string, ClientTool>
   readonly #toolCalls = new Map<string, ChatToolCall>()
@@ -303,6 +306,7 @@ export class ChatSession {
   readonly #listeners = new Set<(notice: ChatNotice) => void>()
   #disconnect: (() => void) | null = null
   #queued = 0
+  #sendsUnsent = false
 
   constructor(options: ChatSessionOptions) {
     this.id = options.id
@@ -372,10 +376,10 @@ export class ChatSession {
     return this.machine.queue
   }
 
-  /** The messages in the offline queue. */
+  /** The messages that wait: for the connection, or for the end of the agent turn. */
   get queued(): readonly QueuedMessage[] {
     void this.outbox.state
-    return this.outbox.queue
+    return [...this.unsent, ...this.outbox.queue]
   }
 
   /** True while the connection is closed. */
@@ -501,6 +505,7 @@ export class ChatSession {
   #applyMachine(event: MachineEvent): void {
     if (event.machine === 'session') {
       applyMachineEvent(this.machine, event)
+      void this.#sendUnsent()
     } else if (event.machine === 'turn') {
       const turn = this.#turn(event.id)
       stampTurnEvent(turn, event)
@@ -545,7 +550,10 @@ export class ChatSession {
     if (typeof a['mode'] === 'string' && a['mode'] !== this.machine.mode) {
       setContext(this.machine, { mode: a['mode'] })
     }
-    if (typeof a['state'] === 'string') restore(this.machine, a['state'])
+    if (typeof a['state'] === 'string') {
+      restore(this.machine, a['state'])
+      void this.#sendUnsent()
+    }
     if (isObject(a['skills'])) this.#applySkills(a['skills'])
     if (isObject(a['usage'])) this.usage = a['usage'] as unknown as Usage
     if (typeof a['costUsd'] === 'number') this.costUsd = a['costUsd']
@@ -667,12 +675,30 @@ export class ChatSession {
   #online(open: boolean): void {
     if (open && this.outbox.can.connect) {
       this.outbox.connect()
-      const queued = this.outbox.queue
+      this.unsent = [...this.unsent, ...this.outbox.queue]
       this.outbox.drain()
-      for (const message of queued) void this.#sendMessage(message.text, [...message.attachments])
+      void this.#sendUnsent()
     } else if (!open && this.outbox.can.disconnect) {
       this.outbox.disconnect()
     }
+  }
+
+  /**
+   * Sends the messages that wait, one after the other. The server takes a message only when no
+   * agent holds the turn, so the next one goes when the session is idle again. A message that
+   * the server refuses stays the first one.
+   */
+  async #sendUnsent(): Promise<void> {
+    if (this.#sendsUnsent) return
+    this.#sendsUnsent = true
+    for (;;) {
+      const [message] = this.unsent
+      if (message === undefined || !this.canSend || this.isOffline) break
+      await this.#sendMessage(message.text, [...message.attachments])
+      if (this.commandError !== null) break
+      this.unsent = this.unsent.slice(1)
+    }
+    this.#sendsUnsent = false
   }
 
   // ---- the commands of the user ----

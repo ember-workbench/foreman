@@ -115,4 +115,52 @@ module('Chat | Composer', function (hooks) {
     )
     await new ComposerHarness(ember()).actions.should.equal('Talk')
   })
+
+  test('sends a queued message only when no agent holds the turn', async function () {
+    s.session.stop()
+    s = setupSession(
+      {},
+      {
+        // The server starts an agent turn for each message, and refuses a message during it.
+        respond: async (command, fake) => {
+          if (command.type !== 'message') return
+          if (session.agentsHoldTurn) throw new Error('An agent turn of the session runs.')
+          await fake.session$('submit', ['planner'])
+        },
+      },
+    )
+    const session = s.session
+    await render(<template><Composer @session={{session}} /></template>)
+    const composer = new ComposerHarness(ember())
+    await s.fake.online(false)
+    for (const text of ['First', 'Second', 'Third']) await composer.write(text)
+    await s.fake.online(true)
+    await s.server.commandTypes.should.eql(['message'])
+    await composer.queued.should.eql(['Second', 'Third'])
+    await s.fake.session$('agentDone')
+    await composer.queued.should.eql(['Third'])
+    await s.fake.online(false)
+    await s.fake.session$('agentDone')
+    await composer.queued.should.eql(['Third'])
+    await s.fake.online(true)
+    await composer.queued.should.eql([])
+    await s.server.lastCommand.should.include({ type: 'message', text: 'Third' })
+    await s.server.commandTypes.should.eql(['message', 'message', 'message'])
+  })
+
+  test('keeps a queued message that the server refuses, and sends it again later', async function () {
+    const session = s.session
+    await render(<template><Composer @session={{session}} /></template>)
+    const composer = new ComposerHarness(ember())
+    await s.fake.online(false)
+    for (const text of ['First', 'Second']) await composer.write(text)
+    s.fake.refuseNext('An agent turn of the session runs.')
+    await s.fake.online(true)
+    await composer.queued.should.eql(['First', 'Second'])
+    await s.fake.session$('submit', ['planner'])
+    await s.fake.session$('agentDone')
+    await composer.queued.should.eql([])
+    await s.server.lastCommand.should.include({ text: 'Second' })
+    await s.server.commandTypes.should.eql(['message', 'message', 'message'])
+  })
 })
