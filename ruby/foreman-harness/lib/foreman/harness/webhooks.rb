@@ -131,9 +131,7 @@ module Foreman
 
       def check(url)
         uri = URI.parse(url)
-        unless uri.scheme == "https" || (@allow_http && uri.scheme == "http")
-          raise WebhookError, "A webhook URL must use https."
-        end
+        raise WebhookError, "A webhook URL must use https." unless allowed_scheme?(uri.scheme)
         raise WebhookError, "A webhook URL must not hold a user name or a password." if uri.userinfo
         unless self.class.allowed_host?(uri.host, @allow)
           raise WebhookError, "The host #{uri.host} is not on the webhook allow list."
@@ -143,6 +141,8 @@ module Foreman
       rescue URI::InvalidURIError
         raise WebhookError, "The webhook URL is not valid: #{url}"
       end
+
+      def allowed_scheme?(scheme) = scheme == "https" || (@allow_http && scheme == "http")
 
       # shortcut: the check resolves the host, and the transport resolves it again, so a DNS
       # answer that changes between the two (rebinding) is not seen. Pin the address in the

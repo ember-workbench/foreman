@@ -71,14 +71,18 @@ module Foreman
         problem = validate(schema("#{pascal(type)}Write"), body, "")
         raise invalid(problem) if problem
 
-        data = body["data"]
+        check_relationships(type, body["data"]["relationships"] || {})
+        body["data"]
+      end
+
+      # Each relationship of a body must be one that a client can write.
+      def check_relationships(type, relationships)
         definitions = relationships(type)
-        (data["relationships"] || {}).each_key do |name|
+        relationships.each_key do |name|
           pointer = "/data/relationships/#{name}"
           raise ResourceError.new("invalid", "#{name} is not a relationship", pointer) unless definitions.key?(name)
           raise ResourceError.new("invalid", "#{name} is read-only", pointer) if definitions[name]["read_only"]
         end
-        data
       end
 
       # Checks a full set of attributes of `type`: each attribute is there and valid.
@@ -158,22 +162,19 @@ module Foreman
         left.instance_of?(right.class) && left == right
       end
 
+      def referenced(schema) = schema(schema["$ref"].delete_prefix("#/components/schemas/"))
+
       # The first problem of `value` against `schema`, or nil. The keywords run in the order of
       # Ajv, so the first problem is the same as in the Node server.
       def validate(schema, value, pointer)
-        if schema.key?("$ref")
-          problem = validate(schema(schema["$ref"].delete_prefix("#/components/schemas/")), value, pointer)
-          return problem if problem
-        end
-        problem = general_problem(schema, value, pointer)
-        return problem if problem
-
-        problem = case value
-                  when String then string_problem(schema, value, pointer)
-                  when Numeric then number_problem(schema, value, pointer)
-                  when Array then array_problem(schema, value, pointer)
-                  when Hash then object_problem(schema, value, pointer)
-                  end
+        problem = validate(referenced(schema), value, pointer) if schema.key?("$ref")
+        problem ||= general_problem(schema, value, pointer)
+        problem ||= case value
+                    when String then string_problem(schema, value, pointer)
+                    when Numeric then number_problem(schema, value, pointer)
+                    when Array then array_problem(schema, value, pointer)
+                    when Hash then object_problem(schema, value, pointer)
+                    end
         problem || combination_problem(schema, value, pointer)
       end
 
@@ -240,16 +241,10 @@ module Foreman
       end
 
       def object_problem(schema, value, pointer)
-        (schema["required"] || []).each do |name|
-          unless value.key?(name)
-            return Problem.new("required", "#{pointer}/#{name}", "must have required property '#{name}'", pointer)
-          end
-        end
         properties = schema["properties"] || {}
-        if schema["additionalProperties"] == false
-          extra = value.keys.find { |name| !properties.key?(name) }
-          return Problem.new("additionalProperties", "#{pointer}/#{extra}", "must NOT have additional properties", pointer) if extra
-        end
+        problem = required_problem(schema, value, pointer) || extra_problem(schema, value, pointer, properties)
+        return problem if problem
+
         properties.each do |name, definition|
           next unless value.key?(name)
 
@@ -257,6 +252,20 @@ module Foreman
           return problem if problem
         end
         nil
+      end
+
+      def required_problem(schema, value, pointer)
+        missing = (schema["required"] || []).find { |name| !value.key?(name) }
+        return if missing.nil?
+
+        Problem.new("required", "#{pointer}/#{missing}", "must have required property '#{missing}'", pointer)
+      end
+
+      def extra_problem(schema, value, pointer, properties)
+        return unless schema["additionalProperties"] == false
+
+        extra = value.keys.find { |name| !properties.key?(name) }
+        Problem.new("additionalProperties", "#{pointer}/#{extra}", "must NOT have additional properties", pointer) if extra
       end
 
       def combination_problem(schema, value, pointer)

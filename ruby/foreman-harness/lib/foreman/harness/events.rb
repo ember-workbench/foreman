@@ -10,6 +10,8 @@ module Foreman
     # suite checks both.
     module Events
       MAX_NAME_LENGTH = 256
+      # The largest whole number that JavaScript keeps exactly.
+      MAX_SEQ = (2**53) - 1
       DEFAULT_LIMITS = { max_event_bytes: 1024 * 1024, max_name_length: MAX_NAME_LENGTH, max_depth: 32 }.freeze
       SERVER_TYPES = %w[token.delta machine tool.call presence notification error tool.resume].freeze
       CLIENT_TYPES = %w[tool.result].freeze
@@ -54,17 +56,11 @@ module Foreman
       # { ok: false, error: { code:, path:, message: } }. `from` is :client or :server.
       def parse_event(input, from: nil, limits: {})
         checker = Checker.new(DEFAULT_LIMITS.merge(limits))
-        value = input
-        if input.is_a?(String)
-          checker.too_large if input.bytesize > checker.limits[:max_event_bytes]
-          begin
-            value = JSON.parse(input)
-          rescue JSON::ParserError
-            checker.fail("", "is not JSON")
-          end
-        end
-        event = checker.event(value, from&.to_sym)
-        checker.too_large if !input.is_a?(String) && JSON.generate(event).bytesize > checker.limits[:max_event_bytes]
+        event = if input.is_a?(String)
+                  checker.event(checker.parsed(input), from&.to_sym)
+                else
+                  checker.event(input, from&.to_sym).tap { |copy| checker.check_size(JSON.generate(copy)) }
+                end
         { ok: true, event: event }
       rescue Failure => e
         { ok: false, error: { code: e.code, path: e.path, message: e.message } }
@@ -91,15 +87,13 @@ module Foreman
       def name?(value) = value.is_a?(String) && !value.empty? && value.length <= MAX_NAME_LENGTH
 
       def check_argument(type, value, path)
-        if type.is_a?(Array)
-          return type.include?(value) ? nil : "#{path} must be one of #{type.join(', ')}"
-        end
-
-        case type
-        when "name", "name?" then name?(value) ? nil : "#{path} must be a name"
-        when "names" then names?(value) ? nil : "#{path} must be a list of one or more names"
-        else value.is_a?(String) ? nil : "#{path} must be a string"
-        end
+        valid, expected = case type
+                          when Array then [type.include?(value), "one of #{type.join(', ')}"]
+                          when "name", "name?" then [name?(value), "a name"]
+                          when "names" then [names?(value), "a list of one or more names"]
+                          else [value.is_a?(String), "a string"]
+                          end
+        "#{path} must be #{expected}" unless valid
       end
 
       def names?(value) = value.is_a?(Array) && !value.empty? && value.all? { |item| name?(item) }
@@ -112,6 +106,15 @@ module Foreman
 
         def fail(path, message, code = "invalid-event") = raise(Failure.new(code, path, message))
         def too_large = fail("", "is larger than #{@limits[:max_event_bytes]} bytes", "too-large")
+
+        def check_size(text) = text.bytesize > @limits[:max_event_bytes] && too_large
+
+        def parsed(text)
+          check_size(text)
+          JSON.parse(text)
+        rescue JSON::ParserError
+          fail("", "is not JSON")
+        end
 
         def join(path, key)
           return "#{path}[#{key}]" if key.is_a?(Integer)
@@ -145,8 +148,7 @@ module Foreman
         def json(value, path, depth)
           fail(path, "is nested deeper than #{@limits[:max_depth]} levels") if depth > @limits[:max_depth]
           case value
-          when nil, String, true, false then value
-          when Integer then value
+          when nil, String, true, false, Integer then value
           when Float
             fail(path, "must be JSON data") unless value.finite?
             value
@@ -167,16 +169,21 @@ module Foreman
         def event(input, from)
           source = object(input, "")
           fail("v", "must be 1") unless source["v"] == 1 && source["v"].is_a?(Integer)
-          type = source["type"]
-          fail("type", "is not an event type") unless (SERVER_TYPES + CLIENT_TYPES).include?(type)
-          fail("type", "a client cannot send #{type}") if from == :client && !CLIENT_TYPES.include?(type)
-          fail("type", "the server cannot send #{type}") if from == :server && CLIENT_TYPES.include?(type)
+          type = event_type(source["type"], from)
           session = name(source["session"], "session")
           seq = source["seq"]
-          fail("seq", "must be a whole number, 0 or more") unless seq.is_a?(Integer) && seq >= 0 && seq <= (2**53) - 1
+          fail("seq", "must be a whole number, 0 or more") unless seq.is_a?(Integer) && (0..MAX_SEQ).cover?(seq)
           fail("at", "must be an ISO 8601 time") unless time?(source["at"])
           envelope = { "v" => 1, "session" => session, "seq" => seq, "at" => source["at"] }
           envelope.merge(body(type, source))
+        end
+
+        # The type of an event that the sender `from` can send.
+        def event_type(type, from)
+          fail("type", "is not an event type") unless (SERVER_TYPES + CLIENT_TYPES).include?(type)
+          fail("type", "a client cannot send #{type}") if from == :client && !CLIENT_TYPES.include?(type)
+          fail("type", "the server cannot send #{type}") if from == :server && CLIENT_TYPES.include?(type)
+          type
         end
 
         def time?(value)
@@ -190,13 +197,9 @@ module Foreman
 
         def body(type, source)
           case type
-          when "token.delta"
-            { "type" => type, "turn" => name(source["turn"], "turn"), "message" => name(source["message"], "message"),
-              "text" => string(source["text"], "text") }
+          when "token.delta" then token_delta(source)
           when "machine" then machine(source)
-          when "tool.call"
-            { "type" => type, "toolCall" => name(source["toolCall"], "toolCall"), "turn" => name(source["turn"], "turn"),
-              "name" => name(source["name"], "name"), "arguments" => json_object(source["arguments"], "arguments", 2) }
+          when "tool.call" then tool_call(source)
           when "tool.result" then tool_result(source)
           when "presence" then presence(source)
           when "notification" then notification(source)
@@ -204,6 +207,16 @@ module Foreman
           else
             { "type" => "error", "code" => name(source["code"], "code"), "message" => string(source["message"], "message") }
           end
+        end
+
+        def token_delta(source)
+          { "type" => "token.delta", "turn" => name(source["turn"], "turn"),
+            "message" => name(source["message"], "message"), "text" => string(source["text"], "text") }
+        end
+
+        def tool_call(source)
+          { "type" => "tool.call", "toolCall" => name(source["toolCall"], "toolCall"), "turn" => name(source["turn"], "turn"),
+            "name" => name(source["name"], "name"), "arguments" => json_object(source["arguments"], "arguments", 2) }
         end
 
         def machine(source)
@@ -214,13 +227,16 @@ module Foreman
           fail("args", "must be a list") unless raw.is_a?(Array)
           args = raw.each_with_index.map { |arg, index| json(arg, "args[#{index}]", 2) }
           problem = Events.check_machine_event(machine, event, args)
-          if problem
-            fail("event", problem) if problem.start_with?("#{machine} has no event")
-            argument = /\A(args\[\d+\]) (.*)\z/.match(problem)
-            fail(argument[1], argument[2]) if argument
-            fail("args", problem)
-          end
+          fail_machine(machine, problem) if problem
           { "type" => "machine", "machine" => machine, "id" => id, "event" => event, "args" => args }
+        end
+
+        # Fails with the path of the field that has the problem.
+        def fail_machine(machine, problem)
+          fail("event", problem) if problem.start_with?("#{machine} has no event")
+          argument = /\A(args\[\d+\]) (.*)\z/.match(problem)
+          fail(argument[1], argument[2]) if argument
+          fail("args", problem)
         end
 
         def tool_result(source)

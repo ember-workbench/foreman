@@ -107,19 +107,19 @@ module Foreman
           cancel.check!
           text << chunk
           buffer << chunk
-          while (line_end = buffer.index("\n"))
-            line = buffer.slice!(0..line_end).strip
-            next unless line.start_with?("data:")
-
-            data = line.delete_prefix("data:").strip
-            next done = true if data == "[DONE]"
-
-            yield JSON.parse(data)
-          end
+          each_data(buffer) { |data| data == "[DONE]" ? done = true : yield(JSON.parse(data)) }
         end
         raise ProviderError.new(error_message(text), status) unless (200..299).cover?(status)
 
         done
+      end
+
+      # Takes each full line out of the buffer, and gives the text of the `data` lines.
+      def each_data(buffer)
+        while (line_end = buffer.index("\n"))
+          line = buffer.slice!(0..line_end).strip
+          yield line.delete_prefix("data:").strip if line.start_with?("data:")
+        end
       end
 
       # A stream with no end is an answer that was cut: no tool of it must run.
@@ -169,24 +169,31 @@ module Foreman
       private
 
       def read(body, headers, cancel, &on_text)
-        blocks = []
-        usage = Hash.new(0)
-        ended = false
-        stop_reason = nil
-        stream("/v1/messages", headers, body, cancel) do |event|
-          case event["type"]
-          when "message_start" then add_usage(usage, event["message"]["usage"])
-          when "content_block_start" then blocks[event["index"]] = event["content_block"].merge("json" => +"")
-          when "content_block_delta" then delta(blocks[event["index"]], event["delta"], &on_text)
-          when "message_delta"
-            stop_reason = event["delta"]["stop_reason"]
-            add_usage(usage, event["usage"] || {})
-          when "message_stop" then ended = true
-          when "error" then raise ProviderError, event["error"]["message"]
-          end
+        state = { blocks: [], usage: Hash.new(0), stop_reason: nil, ended: false }
+        stream("/v1/messages", headers, body, cancel) { |event| read_event(state, event, &on_text) }
+        check_ended(state[:ended] || state[:stop_reason])
+        answer(state)
+      end
+
+      # Adds one event of the stream to the blocks, the usage and the stop reason.
+      def read_event(state, event, &on_text)
+        blocks = state[:blocks]
+        case event["type"]
+        when "message_start" then add_usage(state[:usage], event["message"]["usage"])
+        when "content_block_start" then blocks[event["index"]] = event["content_block"].merge("json" => +"")
+        when "content_block_delta" then delta(blocks[event["index"]], event["delta"], &on_text)
+        when "message_delta"
+          state[:stop_reason] = event["delta"]["stop_reason"]
+          add_usage(state[:usage], event["usage"] || {})
+        when "message_stop" then state[:ended] = true
+        when "error" then raise ProviderError, event["error"]["message"]
         end
-        check_ended(ended || stop_reason)
-        { "parts" => blocks.compact.filter_map { |block| part_of(block) }, "stopReason" => stop_reason,
+      end
+
+      # The answer of the provider from the data that the stream gave.
+      def answer(state)
+        usage = state[:usage]
+        { "parts" => state[:blocks].compact.filter_map { |block| part_of(block) }, "stopReason" => state[:stop_reason],
           "usage" => { "inputTokens" => usage["input"] + usage["cacheRead"] + usage["cacheWrite"],
                        "outputTokens" => usage["output"], "cacheReadTokens" => usage["cacheRead"],
                        "cacheWriteTokens" => usage["cacheWrite"] } }
@@ -259,21 +266,20 @@ module Foreman
       private
 
       def read(body, headers, cancel, &on_text)
-        text = +""
-        calls = []
-        usage = {}
-        stop_reason = nil
-        done = stream("/chat/completions", headers, body, cancel) do |chunk|
-          raise ProviderError, error_message(JSON.generate(chunk)) if chunk["error"]
+        state = { text: +"", calls: [], usage: {}, stop_reason: nil }
+        done = stream("/chat/completions", headers, body, cancel) { |chunk| read_chunk(state, chunk, &on_text) }
+        check_ended(done || state[:stop_reason])
+        answer(state)
+      end
 
-          usage = chunk["usage"] if chunk["usage"]
-          (chunk["choices"] || []).each do |choice|
-            read_delta(choice["delta"] || {}, text, calls, &on_text)
-            stop_reason = choice["finish_reason"] if choice["finish_reason"]
-          end
+      def read_chunk(state, chunk, &on_text)
+        raise ProviderError, error_message(JSON.generate(chunk)) if chunk["error"]
+
+        state[:usage] = chunk["usage"] if chunk["usage"]
+        (chunk["choices"] || []).each do |choice|
+          read_delta(choice["delta"] || {}, state[:text], state[:calls], &on_text)
+          state[:stop_reason] = choice["finish_reason"] if choice["finish_reason"]
         end
-        check_ended(done || stop_reason)
-        answer(text, calls, usage, stop_reason)
       end
 
       # Adds the text and the tool call deltas of one choice to `text` and `calls`.
@@ -286,14 +292,16 @@ module Foreman
       end
 
       # The answer of the provider from the data that the stream gave.
-      def answer(text, calls, usage, stop_reason)
+      def answer(state)
+        text = state[:text]
+        usage = state[:usage]
         parts = text.empty? ? [] : [{ "type" => "text", "text" => text }]
-        calls.compact.each do |call|
+        state[:calls].compact.each do |call|
           parts << { "type" => "tool-use", "id" => call["id"], "name" => call["name"],
                      "arguments" => parse_arguments(call["name"], call["arguments"]) }
         end
         cached = usage.dig("prompt_tokens_details", "cached_tokens").to_i
-        { "parts" => parts, "stopReason" => stop_reason,
+        { "parts" => parts, "stopReason" => state[:stop_reason],
           "usage" => { "inputTokens" => usage["prompt_tokens"].to_i, "outputTokens" => usage["completion_tokens"].to_i,
                        "cacheReadTokens" => cached, "cacheWriteTokens" => 0 } }
       end
@@ -312,16 +320,18 @@ module Foreman
         uses = parts.select { |part| part["type"] == "tool-use" }
         text = parts.select { |part| part["type"] == "text" }.map { |part| part["text"] }.join
         out = results.map { |part| { "role" => "tool", "tool_call_id" => part["toolCall"], "content" => result_text(part) } }
-        if uses.empty?
-          out << { "role" => message["role"], "content" => text } unless text.empty?
-        else
-          out << { "role" => "assistant", "content" => text.empty? ? nil : text,
-                   "tool_calls" => uses.map do |part|
-                     { "id" => part["id"], "type" => "function",
-                       "function" => { "name" => part["name"], "arguments" => JSON.generate(part["arguments"]) } }
-                   end }
-        end
+        return out << assistant_message(text, uses) unless uses.empty?
+
+        out << { "role" => message["role"], "content" => text } unless text.empty?
         out
+      end
+
+      def assistant_message(text, uses)
+        calls = uses.map do |part|
+          { "id" => part["id"], "type" => "function",
+            "function" => { "name" => part["name"], "arguments" => JSON.generate(part["arguments"]) } }
+        end
+        { "role" => "assistant", "content" => text.empty? ? nil : text, "tool_calls" => calls }
       end
     end
   end
