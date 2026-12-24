@@ -58,6 +58,21 @@ describe('the resource commands', () => {
     expect(rule?.attributes.body).toBe('Use short sentences.\n')
   })
 
+  it('names the format of a data file that is not valid', async () => {
+    const dir = folder()
+    for (const [file, format] of [
+      ['a.txt', 'JSON'],
+      ['a.json', 'JSON'],
+      ['a.yaml', 'YAML'],
+      ['a.yml', 'YAML'],
+    ] as const) {
+      writeFileSync(join(dir, file), '{"a": [')
+      const args = ['tool', 'add', 'x', '--input-schema', `@${file}`]
+      const result = await run(testServer(), args, { cwd: dir })
+      expect(result.stderr).toContain(`The file ${join(dir, file)} is not valid ${format}: `)
+    }
+  })
+
   it('sets booleans and lists from flags', async () => {
     const server = testServer()
     expect(

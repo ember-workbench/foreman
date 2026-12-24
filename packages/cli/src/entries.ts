@@ -37,12 +37,12 @@ export function toJson(value: unknown, where: string): JsonValue {
 /** The data of a JSON or YAML file. */
 export async function readDataFile(path: string): Promise<unknown> {
   const text = await readText(path)
-  const extension = extname(path).toLowerCase()
+  const yaml = ['.yaml', '.yml'].includes(extname(path).toLowerCase())
   try {
-    return extension === '.yaml' || extension === '.yml' ? parseYaml(text) : JSON.parse(text)
+    return yaml ? parseYaml(text) : JSON.parse(text)
   } catch (error) {
     throw new CliError(
-      `The file ${path} is not valid ${extension === '.json' ? 'JSON' : 'YAML'}: ${messageOf(error)}`,
+      `The file ${path} is not valid ${yaml ? 'YAML' : 'JSON'}: ${messageOf(error)}`,
     )
   }
 }
