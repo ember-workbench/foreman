@@ -377,4 +377,19 @@ class ApiTest < Minitest::Test
                       body: { "data" => { "type" => "approval", "attributes" => { "answer" => "approve" } } })
     assert_equal [200, [[approval["id"], true]], ["No mail."]], [status, resumed, @errors.map(&:message)]
   end
+
+  def test_the_mode_changes_only_when_the_session_is_idle
+    busy, idle = %w[agentTurn idle].map do |state|
+      @resources.insert("session", { "attributes" => { "mode" => "strict", "state" => state } })["id"]
+    end
+    patch = lambda do |id, attributes|
+      request("PATCH", "/foreman/sessions/#{id}", body: { "data" => { "type" => "session", "attributes" => attributes } })
+    end
+    status, _, json = patch.call(busy, { "mode" => "handoff" })
+    assert_equal [422, "/data/attributes/mode"], [status, json["errors"][0]["source"]["pointer"]]
+    assert_equal "The mode can change only when the session is idle.", json["errors"][0]["detail"]
+    assert_equal 200, patch.call(busy, { "mode" => "strict", "title" => "T" })[0]
+    assert_equal "handoff", patch.call(idle, { "mode" => "handoff" })[2]["data"]["attributes"]["mode"]
+    assert_equal 404, patch.call("missing", { "title" => "T" })[0]
+  end
 end

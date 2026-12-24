@@ -297,7 +297,20 @@ module Foreman
           raise ResourceError.new("invalid", "A message does not change. Edit makes a new turn.", "/data/attributes")
         when "tool-call" then raise ResourceError.new("invalid", "Only the server makes a tool-call.", "/data/type")
         when "approval" then answer_approval(id, body)
+        when "session" then update_session(id, body)
         else @resources.update(type, id, body)
+        end
+      end
+
+      def update_session(id, body)
+        @resources.lock.synchronize do
+          session = @resources.find("session", id)["attributes"]
+          mode = attributes_of(body)["mode"]
+          if mode && mode != session["mode"] && session["state"] != "idle"
+            raise ResourceError.new("invalid", "The mode can change only when the session is idle.", "/data/attributes/mode")
+          end
+
+          @resources.update("session", id, body)
         end
       end
 
