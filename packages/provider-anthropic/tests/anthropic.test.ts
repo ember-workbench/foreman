@@ -119,6 +119,23 @@ describe('toAnthropicBody', () => {
     ])
   })
 
+  it('puts the cache breakpoint before a thinking block at the end', () => {
+    const text = { type: 'text' as const, text: 'Hi' }
+    const thinking = { type: 'thinking' as const, text: 'Hm.', signature: 'EqQB' }
+    const body = toAnthropicBody({
+      ...request,
+      messages: [
+        { role: 'assistant', content: [text, thinking], cache: true },
+        { role: 'assistant', content: [thinking], cache: true },
+      ],
+    })
+    const block = { type: 'thinking', thinking: 'Hm.', signature: 'EqQB' }
+    expect(body.messages.map(message => message.content)).toEqual([
+      [{ type: 'text', text: 'Hi', cache_control: { type: 'ephemeral' } }, block],
+      [block],
+    ])
+  })
+
   it('leaves out each field that the request does not have', () => {
     const result = { type: 'tool-result' as const, id: 't1', result: 'ok' }
     expect(
