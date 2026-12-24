@@ -70,6 +70,13 @@ const isRecord = (value: unknown): value is Record<string, unknown> => {
   return proto === Object.prototype || proto === null
 }
 
+/** True for a JSON value that holds no other value. NaN and the infinities are not JSON. */
+const isScalar = (value: unknown): value is string | number | boolean | null =>
+  value === null ||
+  typeof value === 'string' ||
+  typeof value === 'boolean' ||
+  (typeof value === 'number' && Number.isFinite(value))
+
 /** Sets an own field. A `__proto__` key stays a field and does not change the prototype. */
 function define(target: Record<string, unknown>, key: string, value: unknown) {
   Object.defineProperty(target, key, {
@@ -119,11 +126,7 @@ class Checker {
   json(value: unknown, path: string, depth: number): JsonValue {
     if (depth > this.limits.maxDepth)
       this.fail(path, `is nested deeper than ${this.limits.maxDepth} levels`)
-    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
-    if (typeof value === 'number') {
-      if (!Number.isFinite(value)) this.fail(path, 'must be JSON data')
-      return value
-    }
+    if (isScalar(value)) return value
     if (Array.isArray(value))
       return value.map((item, index) => this.json(item, join(path, index), depth + 1))
     if (isRecord(value)) return this.jsonObject(value, path, depth)
@@ -331,31 +334,37 @@ function check(c: Checker, input: unknown, from: ParseOptions['from']): SessionE
   return BUILDERS[type]({ ...source, envelope: checkEnvelope(source) })
 }
 
+/** Refuses an event whose JSON text is larger than the limit. */
+function checkSize(c: Checker, text: string): void {
+  const { maxEventBytes } = c.limits
+  if (new TextEncoder().encode(text).length > maxEventBytes)
+    c.fail('', `is larger than ${maxEventBytes} bytes`, 'too-large')
+}
+
+function parseText(c: Checker, text: string): unknown {
+  checkSize(c, text)
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return c.fail('', 'is not JSON')
+  }
+}
+
+function checkInput(c: Checker, input: unknown, from: ParseOptions['from']): SessionEvent {
+  if (typeof input === 'string') return check(c, parseText(c, input), from)
+  const event = check(c, input, from)
+  checkSize(c, JSON.stringify(event))
+  return event
+}
+
 /**
  * Checks an event that arrived, as JSON text or as a parsed value. Returns a new event with
  * only the fields of the protocol, or the first problem.
  */
 export function parseEvent(input: unknown, options: ParseOptions = {}): ParseResult {
-  const limits: Limits = { ...DEFAULT_LIMITS, ...options.limits }
-  const c = new Checker(limits)
+  const c = new Checker({ ...DEFAULT_LIMITS, ...options.limits })
   try {
-    let value = input
-    if (typeof input === 'string') {
-      if (new TextEncoder().encode(input).length > limits.maxEventBytes)
-        c.fail('', `is larger than ${limits.maxEventBytes} bytes`, 'too-large')
-      try {
-        value = JSON.parse(input) as unknown
-      } catch {
-        c.fail('', 'is not JSON')
-      }
-    }
-    const event = check(c, value, options.from)
-    if (typeof input !== 'string') {
-      const bytes = new TextEncoder().encode(JSON.stringify(event)).length
-      if (bytes > limits.maxEventBytes)
-        c.fail('', `is larger than ${limits.maxEventBytes} bytes`, 'too-large')
-    }
-    return { ok: true, event }
+    return { ok: true, event: checkInput(c, input, options.from) }
   } catch (error) {
     if (error instanceof Failure)
       return { ok: false, error: { code: error.code, path: error.path, message: error.message } }
