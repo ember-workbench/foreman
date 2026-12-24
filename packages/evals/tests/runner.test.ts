@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LoopAgent } from '@foreman-ts/core'
 import type { Agent } from '@foreman-ts/core'
+import type { JsonObject } from '@foreman-ts/protocol'
 import { FakeProvider } from '@foreman-ts/test-support'
 import {
   RECORDING_FORMAT,
@@ -226,6 +227,42 @@ describe('runEvals', () => {
     expect(report.cases.map(result => [result.name, result.pass, result.error])).toEqual([
       ['one', false, 'No agent.'],
       ['two', false, 'No agent.'],
+    ])
+  })
+
+  it('compares each kind of argument', async () => {
+    const args = { list: [1, { a: 1, b: 2 }], none: null, text: 'x' }
+    const same: JsonObject[] = [{}, { none: null }, { list: [1, { a: 1 }] }, { text: 'x' }]
+    const other: JsonObject[] = [
+      { list: [1] },
+      { list: [1, 2] },
+      { list: { 0: 1 } },
+      { text: ['x'] },
+      { text: {} },
+      { none: {} },
+      { none: [] },
+      { list: {} },
+      { list: [1, null] },
+      { absent: null },
+    ]
+    const report = await runEvals({
+      provider: new FakeProvider([
+        FakeProvider.toolCall('search', args),
+        FakeProvider.text('Done.'),
+      ]),
+      model: 'm',
+      config: { tools: [{ ...addTool, name: 'search', run: () => 'ok' }] },
+      cases: [
+        {
+          name: 'arguments',
+          input: 'x',
+          checks: [...same, ...other].map(expected => toolCalled('search', expected)),
+        },
+      ],
+    })
+    expect(report.cases[0].checks.map(result => result.pass)).toEqual([
+      ...same.map(() => true),
+      ...other.map(() => false),
     ])
   })
 

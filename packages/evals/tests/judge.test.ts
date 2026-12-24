@@ -90,6 +90,47 @@ describe('llmJudge', () => {
     ])
   })
 
+  /** The first check of a case that a judge with this answer tests. */
+  async function judged(answer: string, options: Partial<Parameters<typeof llmJudge>[0]> = {}) {
+    const usage = { inputTokens: 1_000_000, outputTokens: 0 }
+    const report = await runEvals({
+      provider: new FakeProvider([FakeProvider.text('A')]),
+      model: 'fake',
+      cases: [
+        {
+          name: 'one',
+          input: 'Q',
+          checks: [
+            llmJudge({
+              provider: new FakeProvider([FakeProvider.text(answer, { usage })]),
+              model: 'j',
+              rubric: 'R',
+              ...options,
+            }),
+          ],
+        },
+      ],
+    })
+    return report.cases[0].checks[0]
+  }
+
+  it('takes no verdict from JSON with no boolean pass, and a verdict with no reason', async () => {
+    expect((await judged('{"pass": "yes"}')).message).toContain('gave no verdict')
+    expect((await judged('{ not json }')).message).toContain('gave no verdict')
+    expect((await judged('{"pass": false, "reason": 3}')).message).toBe('The judge says: ')
+  })
+
+  it('has the name of the options, and no cost with no price', async () => {
+    expect(await judged('{"pass": true}', { name: 'quality' })).toMatchObject({
+      name: 'quality',
+      costUsd: 0,
+    })
+    const free = await judged('{"pass": true}', { model: 'claude-opus-5-5', price: null })
+    expect(free.costUsd).toBe(0)
+    const known = await judged('{"pass": true}', { model: 'claude-opus-5-5' })
+    expect(known.costUsd).toBeGreaterThan(0)
+  })
+
   it('runs an async check of your own', async () => {
     const report = await runEvals({
       provider: new FakeProvider([FakeProvider.text('ok')]),
