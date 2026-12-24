@@ -151,3 +151,38 @@ class PostgresBrokerTest(unittest.TestCase):
         broker = PostgresBroker(lambda: connections.pop(0), poll_seconds=0.02, on_error=errors.append)
         self.addCleanup(broker.close)
         return broker
+
+    def test_a_publish_that_fails_goes_to_on_error_and_the_next_one_connects_again(self):
+        hub, errors = [], []
+        bad, good, listener = FakeConnection(hub), FakeConnection(hub), FakeConnection(hub)
+        closed = []
+        bad.execute = lambda *_: exec('raise OSError("payload string too long")')
+        bad.close = lambda: closed.append(True)
+        listener.execute('LISTEN "foreman_dovetail"')
+        server = DovetailServer(broker=self.broker([FakeConnection(hub), bad, good], errors))
+        server.publish("note:1", {"data": {"type": "note", "id": "1"}})
+        self.assertEqual(["payload string too long"], [str(error) for error in errors])
+        self.assertEqual([True], closed)
+        self.assertTrue(listener.queue.empty())
+        server.publish("note:1", {"data": {"type": "note", "id": "2"}})
+        self.assertIn('"id":"2"', listener.queue.get(timeout=5).payload)
+
+    def test_the_listener_connects_again_after_its_connection_is_lost(self):
+        hub, errors, got = [], [], queue.Queue()
+        lost, second, sender = FakeConnection(hub), FakeConnection(hub), FakeConnection(hub)
+
+        def notifies(timeout=None):
+            raise OSError("the connection is closed")
+
+        lost.notifies = notifies
+        connections = [lost, second]
+        broker = self.broker(connections, errors)
+        broker.subscribe(got.put)
+        for _ in range(200):
+            if second in hub:
+                break
+            threading.Event().wait(0.01)
+        self.assertNotIn(lost, hub)
+        sender.execute("SELECT pg_notify(%s, %s)", ("foreman_dovetail", '{"a":1}'))
+        self.assertEqual({"a": 1}, got.get(timeout=5))
+        self.assertEqual(["the connection is closed"], [str(error) for error in errors])

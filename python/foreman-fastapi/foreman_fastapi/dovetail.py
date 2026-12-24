@@ -118,6 +118,9 @@ class PostgresBroker:
 
     shortcut: Postgres refuses a NOTIFY payload of 8000 bytes or more, so a large feed does not
     reach the other processes; send large documents by reference when a host needs them.
+
+    An error of Postgres goes to `on_error`: the clients of this process still get the message.
+    The broker makes a new connection after an error.
     """
 
     def __init__(self, connect, channel="foreman_dovetail", poll_seconds=1.0, on_error=None):
@@ -130,31 +133,60 @@ class PostgresBroker:
         self._stop = threading.Event()
         self._threads = []
 
-    def subscribe(self, callback):
+    def _report(self, error):
+        if self._on_error:
+            self._on_error(error)
+
+    def _listener(self):
         listener = self._connect()
         listener.execute(f'LISTEN "{self._channel}"')
+        return listener
 
-        def listen():
+    def _listen(self, listener, callback):
+        """Gives each message to the callback until `close`. It connects again after an error."""
+        while not self._stop.is_set():
             try:
-                while not self._stop.is_set():
-                    for notify in listener.notifies(timeout=self._poll):
-                        try:
-                            callback(json.loads(notify.payload))
-                        except Exception as error:  # One bad message must not stop the listener.
-                            if self._on_error:
-                                self._on_error(error)
-            finally:
-                listener.close()
+                listener = listener or self._listener()
+                for notify in listener.notifies(timeout=self._poll):
+                    self._receive(notify, callback)
+            except Exception as error:
+                self._report(error)
+                self._drop(listener)
+                listener = None
+                self._stop.wait(self._poll)
+        self._drop(listener)
 
-        thread = threading.Thread(target=listen, daemon=True)
+    def _receive(self, notify, callback):
+        try:
+            callback(json.loads(notify.payload))
+        except Exception as error:  # One bad message must not stop the listener.
+            self._report(error)
+
+    def _drop(self, connection):
+        try:
+            if connection is not None:
+                connection.close()
+        except Exception as error:
+            self._report(error)
+
+    def subscribe(self, callback):
+        listener = self._listener()
+
+        thread = threading.Thread(target=self._listen, args=(listener, callback), daemon=True)
         self._threads.append(thread)
         thread.start()
 
     def publish(self, payload):
+        text = json.dumps(payload, separators=(",", ":"))
         with self._lock:
-            if self._sender is None:
-                self._sender = self._connect()
-            self._sender.execute("SELECT pg_notify(%s, %s)", (self._channel, json.dumps(payload, separators=(",", ":"))))
+            try:
+                if self._sender is None:
+                    self._sender = self._connect()
+                self._sender.execute("SELECT pg_notify(%s, %s)", (self._channel, text))
+            except Exception as error:  # Postgres must not stop the turn that made the message.
+                sender, self._sender = self._sender, None
+                self._drop(sender)
+                self._report(error)
 
     def close(self):
         self._stop.set()
