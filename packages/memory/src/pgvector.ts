@@ -196,8 +196,13 @@ export class PgvectorMemoryStore implements MemoryStore {
     if (query.trim() === '') return []
     const [vector] = await embedAll(this.#embedder, [query], options.signal)
     const where = scopeWhere(scope, 2)
+    // The vector index gives only its nearest rows, and a filter runs after it. A small scope could
+    // then lose each hit, so a search with a scope reads the rows of the scope first.
+    const [first, from] = where.sql
+      ? [`WITH scoped AS MATERIALIZED (SELECT * FROM ${this.table} ${where.sql}) `, 'scoped']
+      : ['', this.table]
     const { rows } = await this.#client.query(
-      `SELECT id, text, session_id, user_id, agent_id, metadata, created_at, 1 - (embedding <=> $1::vector) AS score FROM ${this.table} ${where.sql} ORDER BY embedding <=> $1::vector, id LIMIT ${limit}`,
+      `${first}SELECT id, text, session_id, user_id, agent_id, metadata, created_at, 1 - (embedding <=> $1::vector) AS score FROM ${from} ORDER BY embedding <=> $1::vector, id LIMIT ${limit}`,
       [vectorText(vector), ...where.params],
     )
     const hits = (rows as Row[]).map(row => {

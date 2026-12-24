@@ -68,6 +68,24 @@ describe('pgvectorMemoryStore on PGlite', () => {
     expect(index.rows[0]?.indexdef).toContain('USING hnsw (embedding vector_cosine_ops)')
   })
 
+  it('finds the memories of a small scope when Postgres reads the vector index', async () => {
+    const store = await pgvectorMemoryStore(options())
+    const other = { user: 'u2' }
+    await store.add([
+      ...Array.from({ length: 100 }, (_, i) => ({ text: `green tea ${i}`, scope: other })),
+      { id: 'mine', text: 'The dog Rex likes tea', scope: { user: 'u1' } },
+    ])
+    // A large table: a sort of each row costs more than the index.
+    await db.exec('SET enable_sort = off; SET enable_seqscan = off')
+    try {
+      const hits = await store.search('green tea', { scope: { user: 'u1' } })
+      expect(hits.map(hit => hit.memory.id)).toEqual(['mine'])
+      expect(await store.search('green tea', { limit: 3 })).toHaveLength(3)
+    } finally {
+      await db.exec('RESET enable_sort; RESET enable_seqscan')
+    }
+  })
+
   it('writes nothing for an empty list, and the scope and the metadata of each memory', async () => {
     const seen: unknown[][] = []
     const client: PgQueryable = {
