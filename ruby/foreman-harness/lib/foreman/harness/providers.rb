@@ -96,10 +96,12 @@ module Foreman
       private
 
       # Posts the body and gives each server-sent event (the JSON of its `data` line) to the
-      # block. An answer that is not 2xx raises a ProviderError with the text of the body.
+      # block. An answer that is not 2xx raises a ProviderError with the text of the body. Gives
+      # true when the stream had the line `[DONE]`.
       def stream(path, headers, body, cancel)
         buffer = +""
         text = +""
+        done = false
         status = @transport.call("#{@base_url}#{path}", headers.merge("content-type" => "application/json"),
                                  JSON.generate(body)) do |chunk|
           cancel.check!
@@ -110,11 +112,18 @@ module Foreman
             next unless line.start_with?("data:")
 
             data = line.delete_prefix("data:").strip
-            yield JSON.parse(data) unless data == "[DONE]"
+            next done = true if data == "[DONE]"
+
+            yield JSON.parse(data)
           end
         end
         raise ProviderError.new(error_message(text), status) unless (200..299).cover?(status)
+
+        done
       end
+
+      # A stream with no end is an answer that was cut: no tool of it must run.
+      def check_ended(ended) = ended || raise(ProviderError, "The provider ended the answer too early.")
 
       def error_message(text)
         document = JSON.parse(text)
@@ -126,11 +135,14 @@ module Foreman
 
       def result_text(part) = part["error"] ? "Error: #{part['error']}" : JSON.generate(part["result"])
 
-      def parse_arguments(text)
+      # The arguments of a tool call. A cut answer has a part of the JSON.
+      def parse_arguments(name, text)
         value = text.to_s.strip.empty? ? {} : JSON.parse(text)
-        value.is_a?(Hash) ? value : {}
+        return value if value.is_a?(Hash)
+
+        raise ProviderError, "The arguments of the tool #{name} are not a JSON object."
       rescue JSON::ParserError
-        {}
+        raise ProviderError, "The arguments of the tool #{name} are not a JSON object."
       end
     end
 
@@ -157,6 +169,7 @@ module Foreman
       def read(body, headers, cancel, &on_text)
         blocks = []
         usage = Hash.new(0)
+        ended = false
         stop_reason = nil
         stream("/v1/messages", headers, body, cancel) do |event|
           case event["type"]
@@ -166,9 +179,11 @@ module Foreman
           when "message_delta"
             stop_reason = event["delta"]["stop_reason"]
             add_usage(usage, event["usage"] || {})
+          when "message_stop" then ended = true
           when "error" then raise ProviderError, event["error"]["message"]
           end
         end
+        check_ended(ended || stop_reason)
         { "parts" => blocks.compact.filter_map { |block| part_of(block) }, "stopReason" => stop_reason,
           "usage" => { "inputTokens" => usage["input"] + usage["cacheRead"] + usage["cacheWrite"],
                        "outputTokens" => usage["output"], "cacheReadTokens" => usage["cacheRead"],
@@ -200,7 +215,7 @@ module Foreman
         when "thinking" then { "type" => "thinking", "text" => block["thinking"], "signature" => block["signature"] }
         when "tool_use"
           { "type" => "tool-use", "id" => block["id"], "name" => block["name"],
-            "arguments" => block["json"].empty? ? block["input"] : parse_arguments(block["json"]) }
+            "arguments" => block["json"].empty? ? block["input"] : parse_arguments(block["name"], block["json"]) }
         end
       end
 
@@ -246,7 +261,7 @@ module Foreman
         calls = []
         usage = {}
         stop_reason = nil
-        stream("/chat/completions", headers, body, cancel) do |chunk|
+        done = stream("/chat/completions", headers, body, cancel) do |chunk|
           raise ProviderError, chunk["error"]["message"].to_s if chunk["error"]
 
           usage = chunk["usage"] if chunk["usage"]
@@ -255,6 +270,7 @@ module Foreman
             stop_reason = choice["finish_reason"] if choice["finish_reason"]
           end
         end
+        check_ended(done || stop_reason)
         answer(text, calls, usage, stop_reason)
       end
 
@@ -272,7 +288,7 @@ module Foreman
         parts = text.empty? ? [] : [{ "type" => "text", "text" => text }]
         calls.compact.each do |call|
           parts << { "type" => "tool-use", "id" => call["id"], "name" => call["name"],
-                     "arguments" => parse_arguments(call["arguments"]) }
+                     "arguments" => parse_arguments(call["name"], call["arguments"]) }
         end
         cached = usage.dig("prompt_tokens_details", "cached_tokens").to_i
         { "parts" => parts, "stopReason" => stop_reason,

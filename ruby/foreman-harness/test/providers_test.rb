@@ -127,4 +127,36 @@ class ProvidersTest < Minitest::Test
     assert_raises(H::ProviderError) { provider_for.call({}, nil) }
     assert_raises(H::ProviderError) { provider_for.call({}, { "attributes" => { "kind" => "webllm" } }) }
   end
+
+  # A transport that sends the first part of a recording: the text before `mark`.
+  def cut(file, mark)
+    text = File.read(File.join(RECORDINGS, file))
+    lambda do |*_, &block|
+      block.call(text[0...text.index(mark)])
+      200
+    end
+  end
+
+  def test_a_stream_that_ends_early_is_an_error
+    [[H::AnthropicProvider, cut("provider-anthropic/recordings/tool-use.sse", "event: message_delta")],
+     [H::OpenAIProvider, cut("provider-openai/recordings/tool-calls.sse", /^.*finish_reason":"tool_calls/)]].each do |type, transport|
+      error = assert_raises(H::ProviderError) { type.new(api_key: "k", transport: transport).chat(REQUEST, H::CancelSignal.new) }
+      assert_equal "The provider ended the answer too early.", error.message
+    end
+  end
+
+  def events(*bodies) = ->(*_, &block) { bodies.each { |body| block.call("data: #{body}\n\n") } && 200 }
+
+  def test_tool_arguments_that_are_not_an_object_are_an_error
+    ['{\"city\":', "[1]", "4"].each do |arguments|
+      openai = events(%({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"time","arguments":"#{arguments}"}}]},"finish_reason":"length"}]}))
+      anthropic = events('{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c","name":"time","input":{}}}',
+                         %({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"#{arguments}"}}),
+                         '{"type":"message_stop"}')
+      [[H::OpenAIProvider, openai], [H::AnthropicProvider, anthropic]].each do |type, transport|
+        error = assert_raises(H::ProviderError) { type.new(api_key: "k", transport: transport).chat(REQUEST, H::CancelSignal.new) }
+        assert_equal "The arguments of the tool time are not a JSON object.", error.message
+      end
+    end
+  end
 end
