@@ -385,6 +385,35 @@ describe('AgUiAgent', () => {
   })
 })
 
+describe('two turns at the same time', () => {
+  it('stops only the run of the turn that stops', async () => {
+    const signals: (AbortSignal | null | undefined)[] = []
+    const agent = new AgUiAgent({
+      name: 'remote',
+      url: 'https://agent.test',
+      fetch: async (_url, init) => {
+        signals.push(init.signal)
+        return heldResponse(recording('cancel.sse'), init.signal, { headers: SSE })
+      },
+    })
+    const stops = [new AbortController(), new AbortController()]
+    const turns = stops.map((stop, index) =>
+      agent.run({ turnId: `t${index}`, history: [user('Hi')] }, { signal: stop.signal }),
+    )
+    for (const turn of turns)
+      for (;;) {
+        const { value } = await turn.next()
+        if (value !== undefined && 'type' in value && value.type === 'text-delta') break
+      }
+    stops[0].abort()
+    expect((await collect(turns[0])).result.state).toBe('cancelled')
+    expect(signals.map(signal => signal?.aborted)).toEqual([true, false])
+    stops[1].abort()
+    expect((await collect(turns[1])).result.state).toBe('cancelled')
+    expect(signals.map(signal => signal?.aborted)).toEqual([true, true])
+  })
+})
+
 /** The body of an SSE answer with these events. */
 const sse = (...events: object[]) =>
   events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('')

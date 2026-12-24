@@ -169,6 +169,22 @@ function runInputOf(
   }
 }
 
+/** Starts a run. `abort` stops this run only, also when another turn uses the same agent. */
+function startRun(remote: AbstractAgent, input: RunAgentInput, signal: AbortSignal) {
+  if (!(remote instanceof HttpAgent))
+    return { events: eventsOf(remote.run(input), signal), abort: () => remote.abortRun() }
+  // `abortRun` of an HttpAgent aborts the controller of the last run.
+  const controller = new AbortController()
+  remote.abortController = controller
+  return {
+    events: eventsOf(remote.run(input), signal),
+    abort: () => {
+      if (remote.abortController === controller) remote.abortRun()
+      else controller.abort()
+    },
+  }
+}
+
 /** The message of the assistant of a run; none when it said and called nothing. */
 function assistantMessages(
   id: string,
@@ -232,12 +248,14 @@ export class AgUiAgent implements Agent {
     turn: AgentTurn,
     context: InterruptContext,
   ): AsyncGenerator<AgentEvent, { state: RunState; entries: ResumeEntry[] } | null> {
-    const remote = this.#agent
-    // A new controller for each run: `abortRun` of an HttpAgent aborts it.
-    if (remote instanceof HttpAgent) remote.abortController = new AbortController()
+    const { events, abort } = startRun(this.#agent, runInput, turn.signal)
     const state = new RunState(turn)
-    for await (const event of eventsOf(remote.run(runInput), turn.signal))
-      yield* state.handle(event)
+    turn.signal.addEventListener('abort', abort, { once: true })
+    try {
+      for await (const event of events) yield* state.handle(event)
+    } finally {
+      turn.signal.removeEventListener('abort', abort)
+    }
     yield* state.closeChunk()
     if (turn.signal.aborted) return null
     const entries = state.interrupts.length > 0 ? yield* answerAll(context, state.interrupts) : []
@@ -257,7 +275,6 @@ export class AgUiAgent implements Agent {
       parameters: tool.inputSchema,
     }))
     const maxRuns = config.maxRuns ?? 8
-    turn.signal.addEventListener('abort', () => this.#agent.abortRun(), { once: true })
     /** The answers to the interrupts of the run before, for the next run. */
     let resume: ResumeEntry[] = []
     for (let run = 1; ; run++) {
