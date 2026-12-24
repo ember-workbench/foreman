@@ -62,7 +62,10 @@ def _no_constant(name):
 
 def loads(text):
     """JSON.parse of JavaScript: NaN and Infinity are not JSON."""
-    return json.loads(text, parse_constant=_no_constant)
+    try:
+        return json.loads(text, parse_constant=_no_constant)
+    except RecursionError as error:
+        raise ValueError("The JSON is nested too deep") from error
 
 
 class _Failure(Exception):

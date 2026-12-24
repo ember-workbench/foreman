@@ -342,6 +342,14 @@ class BadInputTest(ServerCase):
             self.assertEqual(200, self.request("GET", f"/dovetail/notifications?limit={limit}")[0], limit[:5])
         self.assertEqual([], self.errors)
 
+    def test_a_body_that_is_nested_too_deep_is_a_bad_request(self):
+        self.serve()
+        self.assertEqual(400, self.request("POST", "/sessions", b"[" * 200_000)[0])
+        self.assertEqual([], self.errors)
+        with self.assertRaises(ValueError):
+            loads("[" * 200_000)
+        self.assertEqual("is not JSON", parse_event("[" * 200_000)["error"]["message"])
+
 
 class Upload:
     """The part of a request that `read_body` reads."""

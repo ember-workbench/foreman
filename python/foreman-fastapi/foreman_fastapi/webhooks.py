@@ -19,6 +19,8 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+from .events import loads
+
 SIGNATURE_HEADER = "foreman-signature"
 MAX_RESPONSE_BYTES = 1024 * 1024
 _SIGNATURE = re.compile(r"\At=(\d+),v1=([0-9a-f]{64})\Z")
@@ -174,6 +176,6 @@ class Webhooks:
         if len(answer) > MAX_RESPONSE_BYTES:
             raise WebhookError(f"The webhook answer is too large: more than {MAX_RESPONSE_BYTES} bytes.")
         try:
-            return json.loads(answer)
+            return loads(answer)
         except ValueError as error:
             raise WebhookError("The webhook answer is not JSON.") from error

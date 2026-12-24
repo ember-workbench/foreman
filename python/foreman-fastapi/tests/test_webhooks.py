@@ -145,6 +145,18 @@ class HooksTest(unittest.TestCase):
         self.assertEqual(1, len(calls))
 
 
+class AnswerTest(unittest.TestCase):
+    def test_an_answer_with_nan_is_not_json(self):
+        def call(answer):
+            client = Webhooks(["a.test"], "s", transport=lambda *_: (200, answer), resolver=lambda _: ["93.184.216.34"])
+            return client.call("https://a.test/x", {})
+
+        self.assertEqual({"a": 1}, call(b'{"a": 1}'))
+        for answer in (b"NaN", b'{"a": Infinity}', b"\xff", b""):
+            with self.assertRaisesRegex(WebhookError, "not JSON"):
+                call(answer)
+
+
 class ForemanHooksTest(unittest.TestCase):
     def test_the_server_sends_its_events_to_the_hooks(self):
         from foreman_fastapi import Foreman
