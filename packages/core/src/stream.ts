@@ -9,6 +9,7 @@ export async function* readLines(body: ReadableStream<Uint8Array>): AsyncGenerat
   const decoder = new TextDecoder()
   const reader = body.getReader()
   let buffer = ''
+  let ended = false
   try {
     for (;;) {
       const { done, value } = await reader.read()
@@ -20,10 +21,15 @@ export async function* readLines(body: ReadableStream<Uint8Array>): AsyncGenerat
         buffer = buffer.slice(end + 1)
         end = buffer.indexOf('\n')
       }
-      if (done) break
+      if (done) {
+        ended = true
+        break
+      }
     }
     if (buffer.length > 0) yield buffer.endsWith('\r') ? buffer.slice(0, -1) : buffer
   } finally {
+    // The consumer stopped early: close the connection, so the server stops its work.
+    if (!ended) void reader.cancel().catch(() => undefined)
     reader.releaseLock()
   }
 }

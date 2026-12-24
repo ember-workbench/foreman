@@ -33,6 +33,21 @@ describe('readLines', () => {
     expect(await collect(readLines(body('a\r\nbé\nc', 1)))).toEqual(['a', 'bé', 'c'])
   })
 
+  it('cancels the stream when the reader stops early or a line is not valid', async () => {
+    const cancelled: string[] = []
+    const open = (name: string) =>
+      new ReadableStream<Uint8Array>({
+        start: controller => controller.enqueue(new TextEncoder().encode('one\ntwo\n')),
+        cancel: () => void cancelled.push(name),
+      })
+    for await (const line of readLines(open('break'))) {
+      expect(line).toBe('one')
+      break
+    }
+    await expect(collect(readNdjson(open('no JSON')))).rejects.toThrow(SyntaxError)
+    expect(cancelled).toEqual(['break', 'no JSON'])
+  })
+
   it('does not cancel a stream that ended, and gives the error of a stream that failed', async () => {
     let cancelled = false
     const ended = new ReadableStream<Uint8Array>({
