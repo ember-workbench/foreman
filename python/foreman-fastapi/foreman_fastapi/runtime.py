@@ -416,7 +416,9 @@ class Runtime:
             finally:
                 if timer:
                     timer.cancel()
-            current.set_attribute(names["turn_state"], self.resources.find("turn", turn_id)["attributes"]["state"])
+            ended = self.resources.get("turn", turn_id)  # None when the session was deleted.
+            if ended is not None:
+                current.set_attribute(names["turn_state"], ended["attributes"]["state"])
             return done
 
     def _start_timer(self, run, session_id):

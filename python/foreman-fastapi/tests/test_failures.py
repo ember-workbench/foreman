@@ -297,6 +297,41 @@ class DeleteTest(ServerCase):
         self.assertEqual(200, status)
         return attachment
 
+    def test_the_delete_of_a_session_stops_its_run_and_removes_its_attachments(self):
+        self.serve(lambda cancel, on_text: self.stops.append(cancel.wait(5)) or [])
+        self.stops = []
+        session_id, _ = self.turn()
+        attachment = self.upload(session_id)
+        self.assertEqual(204, self.request("DELETE", f"/sessions/{session_id}")[0])
+        self.foreman.runtime.wait(5)
+        self.assertEqual([True], self.stops)
+        self.assertIsNone(self.resources.get("attachment", attachment))
+        self.assertIsNone(self.foreman.api._contents.get(attachment))
+        self.assertEqual([], self.resources.list("turn"))
+        self.assertEqual([], self.errors)
+
+    def test_the_delete_of_an_attachment_removes_its_bytes(self):
+        self.serve()
+        attachment = self.upload()
+        self.assertEqual(204, self.request("DELETE", f"/attachments/{attachment}")[0])
+        self.assertIsNone(self.foreman.api._contents.get(attachment))
+
+    def test_a_content_store_with_no_delete_works(self):
+        class Contents:
+            def __init__(self):
+                self.items = {}
+
+            def put(self, id, media_type, data):
+                self.items[id] = (media_type, data)
+
+            def get(self, id):
+                return self.items.get(id)
+
+        self.serve(content_store=Contents())
+        attachment = self.upload()
+        self.assertEqual(204, self.request("DELETE", f"/attachments/{attachment}")[0])
+        self.assertEqual(404, self.request("DELETE", f"/attachments/{attachment}")[0])
+
 
 class Upload:
     """The part of a request that `read_body` reads."""

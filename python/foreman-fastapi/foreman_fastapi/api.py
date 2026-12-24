@@ -31,7 +31,8 @@ MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
 class MemoryContentStore:
     """The bytes of the attachments, in memory. A host can give a store on disk or S3 with the
-    same `put(id, media_type, data)` and `get(id)` (gives (media_type, data) or None)."""
+    same `put(id, media_type, data)` and `get(id)` (gives (media_type, data) or None), and
+    `delete(id)` to remove the bytes with the attachment."""
 
     def __init__(self):
         self._items = {}
@@ -41,6 +42,9 @@ class MemoryContentStore:
 
     def get(self, id):
         return self._items.get(id)
+
+    def delete(self, id):
+        self._items.pop(id, None)
 
 
 class Response:
@@ -391,8 +395,7 @@ class Api:
     def _destroy(self, type_, id, principal):
         if not self._allowed(principal, "delete", type_, id):
             return self._forbidden()
-        deleted = self._delete_session(id) if type_ == "session" else self.resources.delete(type_, id)
-        if not deleted:
+        if not self._delete_record(type_, id):
             return _problem("not-found", f"No {type_} has the id {id}.")
         return Response(204)
 
@@ -590,11 +593,30 @@ class Api:
         if self.runtime is not None:
             self.runtime.resume(approval["id"], approved, reason)
 
+    def _delete_record(self, type_, id):
+        if type_ == "session":
+            return self._delete_session(id)
+        if type_ == "attachment":
+            return self._delete_attachment(id)
+        return self.resources.delete(type_, id)
+
+    def _delete_attachment(self, id):
+        """Deletes an attachment and its bytes. A content store of a host can have no `delete`."""
+        delete = getattr(self._contents, "delete", None)
+        if delete is not None:
+            delete(id)
+        return self.resources.delete("attachment", id)
+
     def _delete_session(self, id):
-        """Deletes a session with its turns, messages, tool calls and approvals."""
+        """Stops the turn of a session, and deletes the session with its turns, messages, tool
+        calls, approvals and attachments."""
         if self.resources.get("session", id) is None:
             return False
+        for attachment in self.resources.list("attachment", {"session": id}):
+            self._delete_attachment(attachment["id"])
         for turn in self.resources.list("turn", {"session": id}):
+            if self.runtime is not None:
+                self.runtime.stop(turn["id"])
             for type_ in ("message", "tool-call", "approval"):
                 for record in self.resources.list(type_, {"turn": turn["id"]}):
                     self.resources.delete(type_, record["id"])
