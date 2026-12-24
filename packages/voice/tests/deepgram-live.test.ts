@@ -225,6 +225,25 @@ describe('deepgramLive', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('sends nothing while the socket closes', async () => {
+    const { socket, microphone, session } = await open({ keepAliveMs: 1000, closeTimeoutMs: 50 })
+    socket.readyState = 2
+    microphone.say(Int16Array.from([1]))
+    vi.advanceTimersByTime(1000)
+    const stopped = session.stop()
+    vi.advanceTimersByTime(50)
+    await stopped
+    expect(socket.binary).toEqual([])
+    expect(socket.sent).toEqual([])
+  })
+
+  it('uses the URL of a proxy, and gives no language when it has none', async () => {
+    const { sockets, stt } = setup({ url: 'wss://proxy.test/listen' })
+    void stt.listen()
+    expect(sockets.last?.url).toMatch(/^wss:\/\/proxy\.test\/listen\?model=nova-3/)
+    expect(sockets.last?.url).not.toContain('language')
+  })
+
   it('reads no result in other messages', async () => {
     const { socket, heard } = await open()
     for (const message of ['no JSON', 'null', '7', { type: 'Metadata' }]) socket.receive(message)

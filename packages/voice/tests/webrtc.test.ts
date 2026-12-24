@@ -197,6 +197,33 @@ describe('openAIRealtimeWebRTC', () => {
     expect(pc.channel?.sent.length).toBe(sent)
   })
 
+  it('plays only the first remote track', async () => {
+    const { pc, remote, played, stopPlays, session } = await connect()
+    pc.remoteTrack(remote)
+    pc.remoteTrack(new FakeMediaStream())
+    expect(played).toEqual([remote])
+    session.close()
+    session.close()
+    expect(stopPlays).toEqual([remote])
+  })
+
+  it('sends nothing on a channel that closed, and gives one close', async () => {
+    const { pc, session, events } = await connect()
+    pc.channel?.close()
+    const sent = pc.channel?.sent.length
+    session.sendText('Hi')
+    session.close()
+    expect(pc.channel?.sent).toHaveLength(sent ?? -1)
+    expect(types(events)).toEqual(['close'])
+  })
+
+  it('cancels no answer before the server makes one', async () => {
+    const { pc, session } = await connect()
+    pc.channel?.receive({ type: 'session.created' })
+    session.interrupt()
+    expect(pc.channel?.sentJson().slice(1)).toEqual([{ type: 'output_audio_buffer.clear' }])
+  })
+
   it('stops the microphone when the browser has no WebRTC', async () => {
     const microphone = new FakeMediaStream()
     const voice = openAIRealtimeWebRTC({

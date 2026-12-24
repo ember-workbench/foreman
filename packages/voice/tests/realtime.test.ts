@@ -189,6 +189,45 @@ describe('openAIRealtime', () => {
     expect(sockets.last?.readyState).toBe(3)
   })
 
+  it('keeps the audio with no item id after an interrupt', async () => {
+    const { session, socket, events } = await connect()
+    const audio = { type: 'response.output_audio.delta', delta: tenthOfASecond }
+    socket.receive(audio)
+    session.interrupt()
+    socket.receive(audio)
+    expect(types(events)).toEqual(['audio', 'interrupted', 'audio'])
+  })
+
+  it('gives the partial transcript of the user, and ignores other messages', async () => {
+    const { socket, events } = await connect()
+    for (const message of ['null', '[1]', { type: 'rate_limits.updated' }]) socket.receive(message)
+    socket.receive({ type: 'conversation.item.input_audio_transcription.delta', delta: 'Boo' })
+    expect(events).toEqual([{ type: 'transcript', role: 'user', text: 'Boo', final: false }])
+  })
+
+  it('gives an error for text that is not JSON, an error with no details, and a failed socket', async () => {
+    const { session, socket, events } = await connect()
+    socket.receive('no JSON')
+    socket.receive({ type: 'error' })
+    socket.fail()
+    expect(events).toEqual([
+      { type: 'error', message: 'The server sent a message that is not JSON' },
+      { type: 'error', message: 'The server sent an error' },
+      { type: 'error', message: 'The realtime connection failed' },
+      { type: 'close' },
+    ])
+    const sent = socket.sent.length
+    session.sendText('Hi')
+    expect(socket.sent).toHaveLength(sent)
+  })
+
+  it('names the URL without its query when the socket closes before it opens', async () => {
+    const sockets = FakeWebSocket.sockets()
+    const pending = geminiLive({ apiKey: 'secret', socket: sockets.factory }).connect()
+    sockets.last?.close()
+    await expect(pending).rejects.toThrow(/could not connect to wss:[^?]*BidiGenerateContent$/)
+  })
+
   it('does not interrupt when no answer plays', async () => {
     const { socket, events } = await connect()
     socket.receive({ type: 'input_audio_buffer.speech_started', item_id: 'u1' })
@@ -300,6 +339,31 @@ describe('geminiLive', () => {
     session.interrupt()
     expect(types(events)).toEqual(['interrupted'])
     expect(socket.sent).toHaveLength(1)
+  })
+
+  it('sends a setup with no voice and no instructions, and reads only audio parts', async () => {
+    const sockets = FakeWebSocket.sockets()
+    const pending = geminiLive({ apiKey: 'k', socket: sockets.factory }).connect()
+    sockets.last?.open()
+    expect(sockets.last?.sentJson()).toEqual([
+      {
+        setup: {
+          model: 'models/gemini-live-2.5-flash-preview',
+          generationConfig: { responseModalities: ['AUDIO'] },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+        },
+      },
+    ])
+    sockets.last?.receive({ setupComplete: {} })
+    const events = record(await pending)
+    const turn = (parts: unknown) => ({ serverContent: { modelTurn: { parts } } })
+    sockets.last?.receive(turn('text'))
+    sockets.last?.receive(
+      turn([null, { text: 'Hi' }, { inlineData: { mimeType: 'image/png', data: 'AA==' } }]),
+    )
+    sockets.last?.receive({ toolCall: {} })
+    expect(events).toEqual([])
   })
 
   it('interrupt drops the rest of the turn, and the next turn plays', async () => {
