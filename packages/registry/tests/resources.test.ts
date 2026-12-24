@@ -233,6 +233,38 @@ describe('Resources', () => {
     expect(second.attributes.skills).toEqual({ enabled: [], disabled: [] })
   })
 
+  it('keeps each of two changes that come at the same time', async () => {
+    const r = resources()
+    const { id } = await r.create('session', sessionBody)
+    await Promise.all([
+      r.patch('session', id, { title: 'Plan' }),
+      r.patch('session', id, { costUsd: 2 }),
+      r.patch('session', id, { state: 'agentTurn' }),
+    ])
+    expect((await r.find('session', id)).attributes).toMatchObject({
+      title: 'Plan',
+      costUsd: 2,
+      state: 'agentTurn',
+    })
+  })
+
+  it('does not bring back a resource that is deleted during a change', async () => {
+    const r = resources()
+    const { id } = await r.create('session', sessionBody)
+    const change = r.patch('session', id, { title: 'Plan' })
+    expect(await r.delete('session', id)).toBe(true)
+    await change
+    expect(await r.get('session', id)).toBeNull()
+    expect((await failure(r.patch('session', id, {}))).code).toBe('not-found')
+  })
+
+  it('creates one of two resources with the same id at the same time', async () => {
+    const r = resources()
+    const body = { data: { ...sessionBody.data, id: 's1' } }
+    const results = await Promise.allSettled([r.create('session', body), r.create('session', body)])
+    expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected'])
+  })
+
   it('goes on after a change that fails', async () => {
     const r = resources()
     const { id } = await r.create('session', sessionBody)
