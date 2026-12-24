@@ -241,6 +241,25 @@ describe('runEvals', () => {
     expect(report.cases.map(result => result.pass)).toEqual([true, true, true])
   })
 
+  it('reports a check that throws, and runs the next checks and cases', async () => {
+    const throws = check('broken', () => {
+      throw new Error('No network.')
+    })
+    const report = await runEvals({
+      provider: new FakeProvider([FakeProvider.text('A'), FakeProvider.text('B')]),
+      model: 'm',
+      cases: [
+        { name: 'one', input: 'x', checks: [throws, textContains('A')] },
+        { name: 'two', input: 'x', checks: [textContains('B')] },
+      ],
+    })
+    expect(report.cases[0].checks).toEqual([
+      { name: 'broken', pass: false, message: 'The check threw an error: No network.' },
+      { name: 'text contains "A"', pass: true, message: '' },
+    ])
+    expect(report.cases[1].pass).toBe(true)
+  })
+
   it('compares each kind of argument', async () => {
     const args = { list: [1, { a: 1, b: 2 }], none: null, text: 'x' }
     const same: JsonObject[] = [{}, { none: null }, { list: [1, { a: 1 }] }, { text: 'x' }]

@@ -11,7 +11,7 @@ import type {
   TurnResult,
 } from '@foreman-ts/core'
 import type { JsonObject, ProviderMessage, TurnState, Usage } from '@foreman-ts/protocol'
-import type { Check, CheckResult } from './checks'
+import type { Check, CheckOutcome, CheckResult } from './checks'
 
 /** One case: an input and the checks of its result. */
 export interface EvalCase {
@@ -192,6 +192,15 @@ function addUsage(total: Required<Usage>, usage: Usage): void {
   total.cacheWriteTokens += usage.cacheWriteTokens ?? 0
 }
 
+/** The outcome of a check. A check that throws fails, so the report keeps the other results. */
+async function outcomeOf(check: Check, run: CaseRun): Promise<CheckOutcome> {
+  try {
+    return await check.test(run)
+  } catch (error) {
+    return `The check threw an error: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
 async function runChecks(
   evalCase: EvalCase,
   run: CaseRun,
@@ -199,7 +208,7 @@ async function runChecks(
   const checks: CheckResult[] = []
   let judgeCostUsd = 0
   for (const check of evalCase.checks) {
-    const outcome = await check.test(run)
+    const outcome = await outcomeOf(check, run)
     if (outcome === true) checks.push({ name: check.name, pass: true, message: '' })
     else if (typeof outcome === 'string')
       checks.push({ name: check.name, pass: false, message: outcome })
