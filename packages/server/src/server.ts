@@ -15,6 +15,7 @@ import type { Authenticate, Authorize, Principal } from './auth'
 import { DovetailBridge } from './bridge'
 import type { BridgeOptions } from './bridge'
 import { foremanRoutes, notFound } from './http'
+import { pick } from './pick'
 import { RateLimiter } from './rate-limit'
 import type { RateLimiterOptions } from './rate-limit'
 import { SessionRuntime } from './runtime'
@@ -109,15 +110,6 @@ export interface ForemanServer {
 
 const allowAll: Authorize = () => true
 
-/** Copies the listed keys of `source` that have a value. */
-function pick<T extends object, K extends keyof T>(source: T, keys: readonly K[]): Pick<T, K> {
-  const out: Partial<Pick<T, K>> = {}
-  for (const key of keys) {
-    if (source[key] !== undefined) out[key] = source[key]
-  }
-  return out as Pick<T, K>
-}
-
 const BRIDGE_KEYS = ['presenceTimeoutMs', 'clock', 'dovetail'] as const
 const RUNTIME_KEYS = [
   'prices',
@@ -157,10 +149,40 @@ function makeLimiter(options: ForemanServerOptions): RateLimiter {
     : new RateLimiter(options.rateLimits ?? {})
 }
 
+/** The Hono app: the Dovetail routes, and the HTTP API. */
+function makeApp(
+  options: ForemanServerOptions,
+  parts: {
+    bridge: DovetailBridge
+    resources: Resources
+    runtime: SessionRuntime
+    tracer: Tracer
+  },
+): Hono {
+  const { bridge, resources, runtime, tracer } = parts
+  const app = new Hono()
+  app.route(DOVETAIL_PATH, dovetailRoutes(bridge.dovetail))
+  app.route(
+    '/',
+    foremanRoutes({
+      resources,
+      runtime,
+      authenticate: options.authenticate,
+      authorize: options.authorize ?? allowAll,
+      limiter: makeLimiter(options),
+      tracer,
+      attachments: options.attachments ?? new MemoryAttachmentStore(),
+      maxAttachmentBytes: options.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES,
+      ...pick(options, ['onError'] as const),
+    }),
+  )
+  app.notFound(notFound)
+  return app
+}
+
 export function createForemanServer(options: ForemanServerOptions): ForemanServer {
   const registry = makeRegistry(options)
   const resources = registry.resources
-  const authorize = options.authorize ?? allowAll
   const bridge = makeBridge(
     options,
     resources,
@@ -179,25 +201,7 @@ export function createForemanServer(options: ForemanServerOptions): ForemanServe
     void dispatchHooks({ registry, ...pick(options, HOOK_KEYS) }, event)
   })
 
-  const app = new Hono()
-  app.route(DOVETAIL_PATH, dovetailRoutes(bridge.dovetail))
-  app.route(
-    '/',
-    foremanRoutes({
-      resources,
-      runtime,
-      authenticate: options.authenticate,
-      authorize,
-      limiter: makeLimiter(options),
-      tracer,
-      attachments: options.attachments ?? new MemoryAttachmentStore(),
-      maxAttachmentBytes: options.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES,
-      ...pick(options, ['onError'] as const),
-    }),
-  )
-
-  app.notFound(notFound)
-
+  const app = makeApp(options, { bridge, resources, runtime, tracer })
   return {
     app,
     fetch: async request => app.fetch(request),

@@ -7,6 +7,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { BlockList, isIP } from 'node:net'
 import type { JsonValue } from '@foreman-ts/protocol'
+import { pick } from './pick'
 
 export class WebhookError extends Error {
   override readonly name = 'WebhookError'
@@ -237,6 +238,9 @@ interface SecretSource {
   resolve(ref: string): Promise<string | null>
 }
 
+/** The settings that go to each call. */
+const CALL_KEYS = ['allow', 'allowHttp', 'allowPrivate', 'fetch', 'lookup', 'timeoutMs'] as const
+
 /** Sends a signed POST with the settings of the server and the secret of the vault. */
 export async function callConfiguredWebhook(
   settings: WebhookSettings | undefined,
@@ -248,15 +252,5 @@ export async function callConfiguredWebhook(
   const secret = await vault?.resolve(settings.secretRef)
   if (secret === undefined || secret === null)
     throw new WebhookError('The server has no secret for webhook signatures.')
-  return callWebhook({
-    url,
-    body,
-    secret,
-    allow: settings.allow,
-    ...(settings.allowHttp === undefined ? {} : { allowHttp: settings.allowHttp }),
-    ...(settings.allowPrivate === undefined ? {} : { allowPrivate: settings.allowPrivate }),
-    ...(settings.fetch === undefined ? {} : { fetch: settings.fetch }),
-    ...(settings.lookup === undefined ? {} : { lookup: settings.lookup }),
-    ...(settings.timeoutMs === undefined ? {} : { timeoutMs: settings.timeoutMs }),
-  })
+  return callWebhook({ url, body, secret, ...pick(settings, CALL_KEYS) })
 }

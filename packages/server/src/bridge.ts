@@ -226,6 +226,12 @@ export class DovetailBridge {
   }
 }
 
+/** The attributes of an event resource, or null for other data. */
+function eventAttributes(data: unknown): Record<string, unknown> | null {
+  if (!isRecord(data) || data['type'] !== EVENT_TYPE) return null
+  return isRecord(data['attributes']) ? data['attributes'] : null
+}
+
 /** The `tool.result` event of a write to a session room, or the refusal of the write. */
 function toolResultOf(
   op: WriteContext<Principal>['op'],
@@ -233,10 +239,10 @@ function toolResultOf(
 ): { event: ToolResultEvent } | { refusal: WriteResult } {
   if (sessionId === null || op.op !== 'upsert')
     return { refusal: reject(422, 'A session room takes only events.') }
-  const data = op.document.data
-  if (!isRecord(data) || data['type'] !== EVENT_TYPE || !isRecord(data['attributes']))
+  const attributes = eventAttributes(op.document.data)
+  if (attributes === null)
     return { refusal: reject(422, `A write must be one ${EVENT_TYPE} resource.`) }
-  const parsed = parseEvent(data['attributes']['event'], { from: 'client' })
+  const parsed = parseEvent(attributes['event'], { from: 'client' })
   if (!parsed.ok)
     return {
       refusal: reject(422, `The event is not valid: ${parsed.error.path} ${parsed.error.message}`),
