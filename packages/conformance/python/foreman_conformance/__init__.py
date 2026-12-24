@@ -64,8 +64,6 @@ def _is_number(value):
 
 
 def _check_strings(value, path, problems):
-    if value is None:
-        return
     if not isinstance(value, dict):
         problems.append(f"{path} must be an object")
         return
@@ -84,7 +82,7 @@ def _check_request(request, path, problems):
         problems.append(f"{path}.request.path must start with /")
     if "auth" in request and request["auth"] not in AUTHS:
         problems.append(f"{path}.request.auth must be one of {', '.join(AUTHS)}")
-    _check_strings(request.get("headers"), f"{path}.request.headers", problems)
+    _check_strings(request.get("headers", {}), f"{path}.request.headers", problems)
 
 
 def _is_http_status(status):
@@ -97,7 +95,7 @@ def _check_expect(expect, path, problems):
         return
     if not _is_http_status(expect.get("status")):
         problems.append(f"{path}.expect.status must be an HTTP status")
-    _check_strings(expect.get("headers"), f"{path}.expect.headers", problems)
+    _check_strings(expect.get("headers", {}), f"{path}.expect.headers", problems)
 
 
 def _check_step(step, path, problems):
@@ -132,7 +130,7 @@ def check_case(value):
     if not isinstance(value, dict):
         return ["the case must be an object"]
     problems = []
-    if not (isinstance(value.get("id"), str) and ID.match(value["id"])):
+    if not (isinstance(value.get("id"), str) and ID.fullmatch(value["id"])):
         problems.append("id must be a lower-case name")
     if not isinstance(value.get("title"), str):
         problems.append("title must be a string")
