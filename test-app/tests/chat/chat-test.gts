@@ -1,11 +1,21 @@
 import { module, test } from 'qunit'
 import { setupRenderingTest } from 'ember-qunit'
-import { render } from '@ember/test-helpers'
+import { render, settled } from '@ember/test-helpers'
+import { tracked } from '@glimmer/tracking'
 import { ember } from '@harnessed-ts/ember'
 import { Chat } from '@foreman-ts/ember'
 import { ChatHarness, FakeToasts, ThreadHarness, ToastsHarness } from '@foreman-ts/test-support'
 import { setupSession } from './setup.ts'
 import type { Setup } from './setup.ts'
+
+/** The session that a chat shows, which can change. */
+class Shown {
+  @tracked session: Setup['session']
+
+  constructor(session: Setup['session']) {
+    this.session = session
+  }
+}
 
 module('Chat | Chat', function (hooks) {
   setupRenderingTest(hooks)
@@ -136,5 +146,18 @@ module('Chat | Chat', function (hooks) {
     s.fake.refuseNext('The server cannot stop the turn.')
     await chat.turnBar.stop()
     await chat.commandError.should.equal('The server cannot stop the turn.')
+  })
+
+  test('shows the notifications of the session that it has now', async function () {
+    const state = new Shown(s.session)
+    const other = setupSession()
+    const toasts = new FakeToasts()
+    await render(<template><Chat @session={{state.session}} @toasts={{toasts}} /></template>)
+    state.session = other.session
+    await settled()
+    await s.fake.emit({ type: 'notification', kind: 'run-done', title: 'Old' })
+    await other.fake.emit({ type: 'notification', kind: 'run-done', title: 'New' })
+    await new ToastsHarness(ember(), toasts).shown.should.eql([{ kind: 'success', title: 'New' }])
+    other.session.stop()
   })
 })
