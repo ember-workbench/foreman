@@ -319,3 +319,23 @@ describe('geminiLive', () => {
     ])
   })
 })
+
+describe('the socket of the browser', () => {
+  afterEach(() => void vi.unstubAllGlobals())
+
+  it('reads binary messages as an ArrayBuffer, so they stay in order', () => {
+    const made: { binaryType?: string }[] = []
+    vi.stubGlobal(
+      'WebSocket',
+      class {
+        binaryType = 'blob'
+        constructor() {
+          made.push(this)
+        }
+        addEventListener() {}
+      },
+    )
+    void openAIRealtime({ apiKey: 'ek' }).connect()
+    expect(made[0]?.binaryType).toBe('arraybuffer')
+  })
+})

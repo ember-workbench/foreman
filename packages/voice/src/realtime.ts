@@ -20,7 +20,12 @@ export interface WebSocketLike {
 /** Makes a WebSocket. The default is `new WebSocket(url, protocols)`. Tests give a fake. */
 export type WebSocketFactory = (url: string, protocols?: string[]) => WebSocketLike
 
-export const browserSocket: WebSocketFactory = (url, protocols) => new WebSocket(url, protocols)
+export const browserSocket: WebSocketFactory = (url, protocols) => {
+  const socket = new WebSocket(url, protocols)
+  // Gemini Live sends binary messages. A Blob gives its text later, and not always in order.
+  socket.binaryType = 'arraybuffer'
+  return socket
+}
 
 /** An event of a realtime session. */
 export type RealtimeEvent =
