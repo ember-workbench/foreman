@@ -114,6 +114,8 @@ async function openLive(config: AcpAgentConfig, signal: AbortSignal): Promise<Li
       ),
     })
   })
+  const onAbort = () => closeLive(live)
+  signal.addEventListener('abort', onAbort, { once: true })
   try {
     await started
     await live.connection.agent.request(methods.agent.initialize, {
@@ -126,11 +128,13 @@ async function openLive(config: AcpAgentConfig, signal: AbortSignal): Promise<Li
       mcpServers: config.mcpServers ?? [],
     })
     live.sessionId = session.sessionId
+    signal.throwIfAborted()
   } catch (error) {
     closeLive(live)
     throw error
+  } finally {
+    signal.removeEventListener('abort', onAbort)
   }
-  if (signal.aborted) closeLive(live)
   return live
 }
 

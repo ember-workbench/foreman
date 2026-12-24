@@ -197,6 +197,21 @@ describe('AcpAgent', () => {
       await expect.poll(() => running(stderr), { timeout: 5000 }).toBe(0)
     })
 
+  it('stops the process when the turn stops before the agent answers', async () => {
+    let stderr = ''
+    const controller = new AbortController()
+    const agent = acpAgent('silent', text => {
+      stderr += text
+      if (stderr.includes('initialize')) controller.abort()
+    })
+    const { result } = await collect(
+      agent.run({ turnId: 't1', history: [user('Hi')] }, { signal: controller.signal }),
+    )
+    expect(result.state).toBe('cancelled')
+    expect(stderr).toContain('pid=')
+    await expect.poll(() => running(stderr), { timeout: 3000 }).toBe(0)
+  })
+
   it('fails the turn when the command does not start', async () => {
     const agent = new AcpAgent({ name: 'missing', command: '/no/such/command' })
     const { result } = await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
