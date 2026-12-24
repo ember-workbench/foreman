@@ -260,11 +260,16 @@ export class WebLLMProvider implements Provider {
     this.#config = config
   }
 
-  /** The engine. A loader runs on the first request only. */
+  /** The engine. A loader runs on the first request only, or again after a load that failed. */
   engine(): Promise<WebLLMEngine> {
+    if (this.#engine) return this.#engine
     const engine = this.#config.engine
-    this.#engine ??= typeof engine === 'function' ? engine() : Promise.resolve(engine)
-    return this.#engine
+    const loaded = typeof engine === 'function' ? engine() : Promise.resolve(engine)
+    this.#engine = loaded
+    loaded.catch(() => {
+      if (this.#engine === loaded) this.#engine = null
+    })
+    return loaded
   }
 
   async *stream(

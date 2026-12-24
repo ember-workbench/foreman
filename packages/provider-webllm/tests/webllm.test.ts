@@ -300,6 +300,25 @@ describe('WebLLMProvider', () => {
     expect(loads).toBe(1)
   })
 
+  it('runs the loader again after a load that failed', async () => {
+    let loads = 0
+    const provider = new WebLLMProvider({
+      engine: async () => {
+        loads += 1
+        if (loads === 1) throw new Error('The download failed.')
+        return new FakeEngine(['text'])
+      },
+    })
+    expect(await collect(provider.stream(request))).toEqual([
+      { type: 'error', message: 'The download failed.' },
+      { type: 'finish', reason: 'error' },
+    ])
+    expect((await collect(provider.stream(request))).at(-1)).toEqual({
+      type: 'finish',
+      reason: 'stop',
+    })
+  })
+
   const choice = (delta: object, finish_reason: string | null = null) => ({
     choices: [{ index: 0, delta, finish_reason }],
   })
