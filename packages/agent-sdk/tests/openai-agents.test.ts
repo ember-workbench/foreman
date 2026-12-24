@@ -219,6 +219,56 @@ describe('OpenAIAgentsAgent', () => {
   })
 })
 
+describe('the events of a run', () => {
+  /** Runs one turn on a runner that streams these run items, with the Foreman tool `lookup`. */
+  async function play(...items: [name: string, item: object][]) {
+    const events = items.map(([name, item]) => ({ type: 'run_item_stream_event', name, item }))
+    const run = async () => ({
+      async *[Symbol.asyncIterator]() {
+        yield* events
+      },
+      completed: Promise.resolve(),
+      error: null,
+    })
+    const agent = new OpenAIAgentsAgent({
+      name: 'openai-agents',
+      agent: new Agent({ name: 'helper' }),
+      runner: { run } as unknown as Runner,
+      tools: [contractTool()],
+    })
+    return (await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))).events
+  }
+  const called = (rawItem: object) => ({ type: 'tool_call_item', rawItem })
+  const output = (rawItem: object, value: unknown) => ({
+    type: 'tool_call_output_item',
+    rawItem,
+    output: value,
+  })
+
+  it('gives a function call of the SDK agent and its output, and no other item', async () => {
+    const call = { type: 'function_call', callId: 'c1', name: 'search', arguments: '{"q":1}' }
+    const local = { ...call, callId: 'c2', name: CONTRACT.toolName }
+    const result = { type: 'function_call_result', callId: 'c1' }
+    const events = await play(
+      ['message_output_created', called({ ...call, callId: 'c7' })],
+      ['tool_called', { type: 'message_output_item', rawItem: { ...call, callId: 'c8' } }],
+      ['tool_called', called({ type: 'hosted_tool_call', callId: 'c9', name: 'web' })],
+      ['tool_called', called(local)],
+      ['tool_called', called(call)],
+      ['message_output_created', output(result, 'early')],
+      ['tool_output', { type: 'message_output_item', rawItem: result, output: 'other' }],
+      ['tool_output', output({ ...result, type: 'computer_call_result' }, 'screen')],
+      ['tool_output', output(result, { found: 2 })],
+    )
+    expect(
+      events.flatMap(e => (e.type === 'tool-call' ? [[e.toolCall, e.arguments]] : [])),
+    ).toEqual([['c1', { q: 1 }]])
+    expect(
+      events.flatMap(e => (e.type === 'tool-result' && e.outcome.ok ? [e.outcome.value] : [])),
+    ).toEqual([{ found: 2 }])
+  })
+})
+
 describe('toAgentInputItems', () => {
   it('maps text, tool calls and tool results', () => {
     const items: AgentInputItem[] = toAgentInputItems([
