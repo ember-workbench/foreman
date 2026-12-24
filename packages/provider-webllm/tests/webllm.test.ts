@@ -371,6 +371,16 @@ describe('WebLLMProvider', () => {
     ])
   })
 
+  it('does not repair arguments that the token limit cut', async () => {
+    const call = { index: 0, id: 'c1', function: { name: 'lookup', arguments: '{"query":"for' } }
+    const chunks = [choice({ tool_calls: [call] }), choice({}, 'length')]
+    const provider = new WebLLMProvider({ engine: scripted(chunks) })
+    expect(await collect(provider.stream(toolRequest))).toEqual([
+      { type: 'error', message: 'The model gave arguments for lookup that are not a JSON object.' },
+      { type: 'finish', reason: 'error' },
+    ])
+  })
+
   it('gives the text that the scanner held when the stream ends', async () => {
     const provider = new WebLLMProvider({
       engine: scripted([choice({ content: 'See <tool' }), choice({}, 'stop')]),

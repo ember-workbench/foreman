@@ -258,8 +258,11 @@ const failure = (message: string): ProviderChunk[] => [
 
 /** The chunks of the open calls. It gives false when it ended the stream with an error. */
 function* openCallChunks(state: StreamState): Generator<ProviderChunk, boolean> {
+  // The token limit can cut the arguments. A repair would close them, and the tool would run with
+  // a part of its input.
+  const repair = state.repair && state.finish !== 'max-tokens'
   for (const call of state.calls.values()) {
-    const chunk = callChunk(call, state.repair)
+    const chunk = callChunk(call, repair)
     if (!chunk) {
       yield* failure(`The model gave arguments for ${call.name} that are not a JSON object.`)
       return false
