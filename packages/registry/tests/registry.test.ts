@@ -244,6 +244,7 @@ describe('Registry', () => {
     const created = await r.create('tool', tool({ name: 'search' }))
     await r.update('tool', created.id, { data: { type: 'tool', attributes: { approval: 'auto' } } })
     await r.delete('tool', created.id)
+    expect(await r.delete('tool', created.id)).toBe(false)
     stop()
     await r.create('tool', tool({ name: 'other' }))
     expect(changes).toEqual(['create tool r1', 'update tool r1', 'delete tool r1'])

@@ -88,9 +88,13 @@ export function checkWrite<T extends ResourceType>(type: T, body: unknown): Writ
     throw new ResourceError('conflict', `The type must be ${type}.`, '/data/type')
   const validate = schema<WriteBody<T>>(`${pascal(type)}Write`)
   if (!validate(body)) throw invalid(validate.errors)
-  const data = body.data
+  checkRelationships(type, Object.keys(body.data.relationships ?? {}))
+  return body.data
+}
+
+function checkRelationships(type: ResourceType, names: string[]): void {
   const definitions: Record<string, { readOnly?: boolean }> = RESOURCES[type].relationships
-  for (const name of Object.keys(data.relationships ?? {})) {
+  for (const name of names) {
     if (definitions[name] === undefined)
       throw new ResourceError(
         'invalid',
@@ -100,7 +104,6 @@ export function checkWrite<T extends ResourceType>(type: T, body: unknown): Writ
     if (definitions[name].readOnly === true)
       throw new ResourceError('invalid', `${name} is read-only`, `/data/relationships/${name}`)
   }
-  return data
 }
 
 /** Checks a full set of attributes of `type`: each attribute is there and valid. */
