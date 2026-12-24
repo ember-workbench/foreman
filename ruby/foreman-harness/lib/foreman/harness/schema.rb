@@ -39,17 +39,6 @@ module Foreman
         def initialize(keyword, pointer, message, instance = pointer) = super
       end
 
-      # The check of each JSON Schema type.
-      JSON_TYPES = {
-        "null" => ->(value) { value.nil? },
-        "boolean" => ->(value) { [true, false].include?(value) },
-        "string" => ->(value) { value.is_a?(String) },
-        "integer" => ->(value) { value.is_a?(Integer) || (value.is_a?(Float) && value.finite? && value == value.floor) },
-        "number" => ->(value) { value.is_a?(Numeric) },
-        "array" => ->(value) { value.is_a?(Array) },
-        "object" => ->(value) { value.is_a?(Hash) }
-      }.freeze
-
       module_function
 
       def document = @document ||= JSON.parse(File.read(FILE)).freeze
@@ -148,9 +137,19 @@ module Foreman
       end
 
       def json_type?(type, value)
-        check = JSON_TYPES[type]
-        check ? check.call(value) : false
+        case type
+        when "null" then value.nil?
+        when "boolean" then [true, false].include?(value)
+        when "string" then value.is_a?(String)
+        when "integer" then whole?(value)
+        when "number" then value.is_a?(Numeric)
+        when "array" then value.is_a?(Array)
+        when "object" then value.is_a?(Hash)
+        else false
+        end
       end
+
+      def whole?(value) = value.is_a?(Integer) || (value.is_a?(Float) && value.finite? && value == value.floor)
 
       # JSON equality: true is not 1.
       def same?(left, right)
