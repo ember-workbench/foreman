@@ -163,4 +163,16 @@ class ResourcesTest < Minitest::Test
       assert_equal %w[conflict created], results.sort
     end
   end
+
+  def test_a_resource_changes_when_its_related_resource_is_gone
+    provider = @resources.insert("provider", { "attributes" => { "name" => "local", "kind" => "ollama" } })
+    reference = { "data" => { "type" => "provider", "id" => provider["id"] } }
+    agent = @resources.insert("agent", { "attributes" => { "name" => "helper", "kind" => "loop" },
+                                         "relationships" => { "provider" => reference } })
+    @resources.delete("provider", provider["id"])
+    assert_equal "m", @resources.patch("agent", agent["id"], { "model" => "m" })["attributes"]["model"]
+    gone = { "data" => { "type" => "provider", "id" => "gone" } }
+    error = assert_raises(H::ResourceError) { @resources.patch("agent", agent["id"], {}, { "provider" => gone }) }
+    assert_equal "/data/relationships/provider", error.pointer
+  end
 end

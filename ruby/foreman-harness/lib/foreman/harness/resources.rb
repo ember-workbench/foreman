@@ -191,15 +191,21 @@ module Foreman
         end
       end
 
+      # Each identifier must name a resource that exists.
+      def check_identifiers(name, items)
+        items.each do |identifier|
+          next if TYPES.key?(identifier["type"]) && @store.get(identifier["type"], identifier["id"])
+
+          raise ResourceError.new("invalid", "No #{identifier['type']} has the id #{identifier['id']}.",
+                                  "/data/relationships/#{name}")
+        end
+      end
+
       # Checks and keeps a record. The caller holds the lock.
       def keep(record, before)
         record["relationships"].each do |name, value|
-          identifiers(value).each do |identifier|
-            next if TYPES.key?(identifier["type"]) && @store.get(identifier["type"], identifier["id"])
-
-            raise ResourceError.new("invalid", "No #{identifier['type']} has the id #{identifier['id']}.",
-                                    "/data/relationships/#{name}")
-          end
+          kept = before ? identifiers(before["relationships"][name]).map { |item| item.values_at("type", "id") } : []
+          check_identifiers(name, identifiers(value).reject { |item| kept.include?(item.values_at("type", "id")) })
         end
         registry_rules(record, before) if self.class.registry_kind?(record["type"])
         @store.put(record)
