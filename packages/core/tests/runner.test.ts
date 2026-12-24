@@ -472,6 +472,25 @@ describe('runTurn', () => {
     expect(result.state).toBe('error')
   })
 
+  it('does not time out at once with a limit that is longer than a timer can wait', async () => {
+    const slow: Provider = {
+      name: 'slow',
+      async *stream(): AsyncGenerator<ProviderChunk> {
+        await new Promise(resolve => setTimeout(resolve, 20))
+        yield { type: 'text-delta', text: 'Hi' }
+        yield { type: 'finish', reason: 'stop' }
+      },
+    }
+    const month = 30 * 24 * 60 * 60 * 1000
+    const { result } = await collect(
+      runTurn(config(slow, { budgets: [new Budget({ timeoutMs: month })] }), {
+        turnId: 't1',
+        history: [user('x')],
+      }),
+    )
+    expect(result).toMatchObject({ state: 'done', error: null })
+  })
+
   it('uses the turn machine of the caller', async () => {
     const turn = new TurnMachine()
     const provider = new FakeProvider([FakeProvider.text('Hi')])

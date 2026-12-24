@@ -183,6 +183,9 @@ export interface Agent {
 
 const DEFAULT_RETRY: RetryOptions = { maxRetries: 2, baseDelayMs: 1000, maxDelayMs: 30_000 }
 
+/** The longest wait of a timer, about 24 days. A longer one ends at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1
+
 function abortError(): Error {
   const error = new Error('The operation was aborted')
   error.name = 'AbortError'
@@ -396,7 +399,7 @@ export class TurnRunner {
               this.#timedOut = true
               this.#controller.abort()
             },
-            Math.min(...timeouts),
+            Math.min(MAX_TIMER_MS, ...timeouts),
           )
         : undefined
     try {
