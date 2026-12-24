@@ -66,6 +66,26 @@ function abortError(): Error {
   return error
 }
 
+/**
+ * Makes the audio nodes of an open microphone. When a step fails, the caller gets no object to
+ * close, so this stops the microphone and closes the context.
+ */
+async function openNodes<C extends AudioContextLike, T>(
+  stream: MediaStream,
+  makeContext: () => C,
+  setup: (context: C) => T | Promise<T>,
+): Promise<T> {
+  let context: C | null = null
+  try {
+    context = makeContext()
+    return await setup(context)
+  } catch (error) {
+    stopTracks(stream)
+    void context?.close()
+    throw error
+  }
+}
+
 export interface BrowserMicrophoneOptions {
   getUserMedia?: GetUserMedia
   /** Makes the AudioContext of the level. The default is `new AudioContext()`. */
@@ -87,9 +107,11 @@ export function browserMicrophone(options: BrowserMicrophoneOptions = {}): Micro
         stopTracks(stream)
         throw abortError()
       }
-      const context = makeContext()
-      const level = mediaStreamAmplitude(context, stream)
-      const recorder = makeRecorder(stream)
+      const { context, level, recorder } = await openNodes(stream, makeContext, context => ({
+        context,
+        level: mediaStreamAmplitude(context, stream),
+        recorder: makeRecorder(stream),
+      }))
       const chunks: Blob[] = []
       const stopped = new Promise<void>(resolve =>
         recorder.addEventListener('stop', () => resolve()),
@@ -292,6 +314,16 @@ function browserWorklet(context: WorkletContextLike): WorkletNodeLike {
   }
 }
 
+/** Loads the worklet of the microphone into the context. */
+async function addProcessor(context: WorkletContextLike): Promise<void> {
+  const url = URL.createObjectURL(new Blob([PROCESSOR_SOURCE], { type: 'text/javascript' }))
+  try {
+    await context.audioWorklet.addModule(url)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
 export interface BrowserPcmMicrophoneOptions {
   getUserMedia?: GetUserMedia
   /** Makes the AudioContext at the sample rate of the model. The default is `new AudioContext`. */
@@ -309,16 +341,19 @@ export function browserPcmMicrophone(options: BrowserPcmMicrophoneOptions = {}):
   return {
     async start(sampleRate, onChunk): Promise<PcmCapture> {
       const stream = await getUserMedia(AUDIO)
-      const context = makeContext(sampleRate)
-      const url = URL.createObjectURL(new Blob([PROCESSOR_SOURCE], { type: 'text/javascript' }))
-      try {
-        await context.audioWorklet.addModule(url)
-      } finally {
-        URL.revokeObjectURL(url)
-      }
-      const level = mediaStreamAmplitude(context, stream)
-      const source = context.createMediaStreamSource(stream)
-      const node = makeWorklet(context)
+      const { context, level, source, node } = await openNodes(
+        stream,
+        () => makeContext(sampleRate),
+        async context => {
+          await addProcessor(context)
+          return {
+            context,
+            level: mediaStreamAmplitude(context, stream),
+            source: context.createMediaStreamSource(stream),
+            node: makeWorklet(context),
+          }
+        },
+      )
       node.port.onmessage = event => {
         if (event.data instanceof Float32Array) onChunk(floatToPcm16(event.data))
       }

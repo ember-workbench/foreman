@@ -101,6 +101,34 @@ describe('browserMicrophone', () => {
     expect(stopped).toEqual(['track'])
     expect(log).toContain('mic disconnect')
   })
+
+  it('stops the track when the browser cannot record', async () => {
+    const { context, log } = fakeContext()
+    const { stream, stopped } = fakeStream()
+    const microphone = browserMicrophone({
+      getUserMedia: async () => stream,
+      context: () => context,
+      recorder: () => {
+        throw new Error('No recorder')
+      },
+    })
+    await expect(microphone.record()).rejects.toThrow('No recorder')
+    expect(stopped).toEqual(['track'])
+    expect(log).toContain('close')
+  })
+
+  it('stops the track when the browser gives no audio context', async () => {
+    const { stream, stopped } = fakeStream()
+    const microphone = browserMicrophone({
+      getUserMedia: async () => stream,
+      context: () => {
+        throw new Error('No context')
+      },
+      recorder: () => new FakeRecorder(),
+    })
+    await expect(microphone.record()).rejects.toThrow('No context')
+    expect(stopped).toEqual(['track'])
+  })
 })
 
 describe('browserPlayer', () => {
@@ -191,6 +219,37 @@ describe('browserPcmMicrophone', () => {
     ports[0]?.onmessage?.({ data: Float32Array.from([0, 1, -1]) })
     expect(Array.from(chunks[0] ?? [])).toEqual([0, 32767, -32768])
     capture.stop()
+    expect(stopped).toEqual(['track'])
+  })
+
+  it('stops the track when the worklet does not load', async () => {
+    const { context, log } = fakeContext()
+    const { stream, stopped } = fakeStream()
+    const microphone = browserPcmMicrophone({
+      getUserMedia: async () => stream,
+      context: () => ({
+        ...context,
+        audioWorklet: {
+          addModule: async () => {
+            throw new Error('The policy blocks the module')
+          },
+        },
+      }),
+    })
+    await expect(microphone.start(16000, () => {})).rejects.toThrow('The policy blocks')
+    expect(stopped).toEqual(['track'])
+    expect(log).toContain('close')
+  })
+
+  it('stops the track when the browser gives no context at the rate', async () => {
+    const { stream, stopped } = fakeStream()
+    const microphone = browserPcmMicrophone({
+      getUserMedia: async () => stream,
+      context: () => {
+        throw new Error('No such rate')
+      },
+    })
+    await expect(microphone.start(16000, () => {})).rejects.toThrow('No such rate')
     expect(stopped).toEqual(['track'])
   })
 

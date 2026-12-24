@@ -196,4 +196,17 @@ describe('openAIRealtimeWebRTC', () => {
     session.sendAudio(Int16Array.from([1, 2]))
     expect(pc.channel?.sent.length).toBe(sent)
   })
+
+  it('stops the microphone when the browser has no WebRTC', async () => {
+    const microphone = new FakeMediaStream()
+    const voice = openAIRealtimeWebRTC({
+      apiKey: 'ek_123',
+      getUserMedia: async () => microphone,
+      peerConnection: () => {
+        throw new Error('WebRTC is off')
+      },
+    })
+    await expect(voice.connect()).rejects.toThrow('WebRTC is off')
+    expect(microphone.stopped).toBe(true)
+  })
 })

@@ -106,6 +106,19 @@ const browserPlay = (stream: MediaStreamLike): (() => void) => {
   }
 }
 
+/** Makes the peer connection. When the browser has no WebRTC, it stops the microphone. */
+function connectionFor(
+  microphone: MediaStreamLike,
+  make: () => PeerConnectionLike,
+): PeerConnectionLike {
+  try {
+    return make()
+  } catch (error) {
+    for (const track of microphone.getTracks()) track.stop()
+    throw error
+  }
+}
+
 /** OpenAI Realtime over WebRTC, with server voice detection and barge-in. */
 export function openAIRealtimeWebRTC(options: OpenAIRealtimeWebRTCOptions): RealtimeVoice {
   const fetch = options.fetch ?? globalThis.fetch
@@ -118,7 +131,7 @@ export function openAIRealtimeWebRTC(options: OpenAIRealtimeWebRTCOptions): Real
   return {
     async connect({ signal } = {}) {
       const microphone = await getUserMedia({ audio: true })
-      const pc = makeConnection()
+      const pc = connectionFor(microphone, makeConnection)
       const events = new Listeners<RealtimeEvent>()
       const input = analyse(microphone)
       let output: ClosableAmplitude | null = null
