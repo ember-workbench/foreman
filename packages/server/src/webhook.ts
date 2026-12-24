@@ -169,7 +169,7 @@ export async function callWebhook(call: WebhookCall): Promise<JsonValue> {
   const response = await postWebhook(call, url, JSON.stringify(call.body))
   if (response.status < 200 || response.status > 299)
     throw new WebhookError(`The webhook answered with the status ${response.status}.`)
-  return parseAnswer(await response.text(), call.maxResponseBytes ?? 1024 * 1024)
+  return parseAnswer(await readAnswer(response, call.maxResponseBytes ?? 1024 * 1024))
 }
 
 /** Sends the signed POST. A failure of the call is a `WebhookError`. */
@@ -195,10 +195,21 @@ async function postWebhook(call: WebhookCall, url: URL, body: string): Promise<R
   }
 }
 
-/** Reads the JSON answer of a webhook, with a limit on its size. */
-function parseAnswer(text: string, limit: number): JsonValue {
-  if (Buffer.byteLength(text, 'utf8') > limit)
-    throw new WebhookError(`The webhook answer is too large: more than ${limit} bytes.`)
+/** Reads the text of an answer. It stops at the limit, so a large answer fills no memory. */
+async function readAnswer(response: Response, limit: number): Promise<string> {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of response.body ?? []) {
+    size += chunk.byteLength
+    if (size > limit)
+      throw new WebhookError(`The webhook answer is too large: more than ${limit} bytes.`)
+    chunks.push(chunk)
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks))
+}
+
+/** The JSON of a webhook answer. */
+function parseAnswer(text: string): JsonValue {
   try {
     const value: JsonValue = JSON.parse(text)
     return value

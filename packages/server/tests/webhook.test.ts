@@ -147,6 +147,35 @@ describe('callWebhook', () => {
     await expect(callWebhook({ ...options, fetch: text.fetch })).rejects.toThrow(/JSON/)
   })
 
+  it('stops the read of an answer at the limit', async () => {
+    let chunks = 0
+    let cancelled = false
+    const endless = fakeFetch(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull: controller => {
+              chunks += 1
+              if (chunks > 50) controller.close()
+              else controller.enqueue(new Uint8Array(100))
+            },
+            cancel: () => void (cancelled = true),
+          }),
+        ),
+    )
+    const call = {
+      url: 'https://a.example.com/x',
+      body: {},
+      secret: 's',
+      allow: ['a.example.com'],
+      maxResponseBytes: 1000,
+      lookup,
+    }
+    await expect(callWebhook({ ...call, fetch: endless.fetch })).rejects.toThrow(/too large/)
+    expect(chunks).toBeLessThan(20)
+    expect(cancelled).toBe(true)
+  })
+
   it('takes an answer of the largest size, with a character of many bytes', async () => {
     const answer = 'é'.repeat(499)
     const exact = fakeFetch(() => Response.json(answer))
