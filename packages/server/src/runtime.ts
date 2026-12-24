@@ -238,14 +238,16 @@ export class SessionRuntime {
     if (live !== undefined) return Promise.resolve(live)
     let loading = this.#loading.get(sessionId)
     if (loading === undefined) {
-      loading = this.#snapshot('session', sessionId).then(snapshot => {
-        const session =
-          snapshot === null ? new SessionMachine() : restoreMachine('session', snapshot)
-        const restored: Live = { session, turns: new Map() }
-        this.#live.set(sessionId, restored)
-        this.#loading.delete(sessionId)
-        return restored
-      })
+      loading = this.#snapshot('session', sessionId)
+        .then(snapshot => {
+          const session =
+            snapshot === null ? new SessionMachine() : restoreMachine('session', snapshot)
+          const restored: Live = { session, turns: new Map() }
+          this.#live.set(sessionId, restored)
+          return restored
+        })
+        // Also after a failure, so the next request loads the machine again.
+        .finally(() => this.#loading.delete(sessionId))
       this.#loading.set(sessionId, loading)
     }
     return loading
