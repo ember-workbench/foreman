@@ -264,4 +264,20 @@ module('Chat | Thread', function (hooks) {
       result: 'noon',
     })
   })
+
+  test('puts the turns of the user and of the agents on their own side', async function (assert) {
+    const session = s.session
+    await render(<template><Thread @session={{session}} /></template>)
+    await s.fake.userTurn({ id: 'u1', by: 'ana', text: 'Hi' })
+    await s.fake.agentTurn({ id: 'a1', by: 'planner', parent: 'u1', text: 'Hello' })
+    const sides = [...document.querySelectorAll('.foreman-turn')].map(turn => [
+      turn.classList.contains('foreman-turn-user'),
+      turn.classList.contains('foreman-turn-agent'),
+      turn.querySelector('[data-align]')?.getAttribute('data-align'),
+    ])
+    assert.deepEqual(sides, [
+      [true, false, 'end'],
+      [false, true, 'start'],
+    ])
+  })
 })

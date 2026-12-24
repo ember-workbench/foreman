@@ -260,6 +260,11 @@ describe('LocalConnection: message parts', () => {
       'tool-result',
       'text',
     ])
+    const calls = got.resources.filter(resource => resource['type'] === 'tool-call')
+    expect(calls.map(call => [call['id'], attributes(call)])).toEqual([
+      ['turn-2-c1', { name: 'weather', arguments: {} }],
+      ['turn-2-c1', { result: 4, trimmed: false, outputHandle: null }],
+    ])
   })
 })
 
@@ -445,5 +450,52 @@ describe('LocalConnection: turn ends', () => {
     await connection.settled()
     const call = resourcesOf(got, 'tool-call').find(resource => 'error' in attributes(resource))
     expect(attributes(call)).toMatchObject({ result: null, error: 'No data.' })
+  })
+
+  it('gives the last user text of the path to the agent, or no text', async () => {
+    const asked: string[] = []
+    const connection = new LocalConnection({
+      session: 's1',
+      agent: 'helper',
+      user: 'ana',
+      agentFor: text => {
+        asked.push(text)
+        return new ScriptedAgent('helper', [[{ text: 'Ok.' }]])
+      },
+    })
+    await connection.send(message('First', null))
+    await connection.settled()
+    await connection.send(message('Second', 'turn-2'))
+    await connection.settled()
+    await connection.send({ type: 'regenerate', turn: 'turn-4', parent: null, agent: 'helper' })
+    await connection.settled()
+    expect(asked).toEqual(['First', 'Second', ''])
+    await connection.send({ type: 'stop' })
+  })
+
+  it('refuses the answer of a step that is not open', async () => {
+    const { connection } = scripted({ helper: [] })
+    await expect(
+      connection.send({ type: 'answer', approval: 'x', answer: 'approve' }),
+    ).rejects.toThrow('This step has no open question.')
+  })
+
+  it('cancels a turn whose agent throws after a stop', async () => {
+    const { got, sink } = recorder()
+    const connection = new LocalConnection({
+      session: 's1',
+      agent: 'helper',
+      user: 'ana',
+      agentFor: () => {
+        void connection.send({ type: 'stop' })
+        throw new Error('Stopped.')
+      },
+    })
+    connection.connect(sink)
+    await connection.send(message('Hi', null))
+    await connection.settled()
+    const turns = got.events.filter(event => event['machine'] === 'turn')
+    expect(turns).toEqual([expect.objectContaining({ event: 'cancel', args: [] })])
+    expect(got.events.at(-1)).toMatchObject({ machine: 'session', event: 'stop' })
   })
 })

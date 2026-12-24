@@ -170,4 +170,31 @@ module('Chat | TurnBar', function (hooks) {
     await bar.state.should.equal('idle')
     await bar.holder.should.equal('Nobody holds the turn.')
   })
+
+  test('shows a paused and a closed session, and the user that holds the turn', async function () {
+    const session = s.session
+    await render(<template><TurnBar @session={{session}} /></template>)
+    const bar = new TurnBarHarness(ember())
+    await s.fake.session$('claim', 'ana')
+    await bar.holder.should.equal('Ana holds the turn.')
+    await s.fake.session$('pause')
+    await bar.holder.should.equal('The session is paused.')
+    await s.fake.session$('close')
+    await bar.holder.should.equal('The session is closed.')
+  })
+
+  test('shows an agent turn and a handoff with no name', async function () {
+    const session = s.session
+    await render(<template><TurnBar @session={{session}} /></template>)
+    const bar = new TurnBarHarness(ember())
+    for (const [state, text] of [
+      ['agentTurn', 'An agent holds the turn.'],
+      ['handoff', 'An agent gives the turn to another agent.'],
+    ] as const) {
+      await s.fake.resource({ type: 'session', id: 's1', attributes: { state } })
+      await bar.holder.should.equal(text)
+    }
+    await s.fake.resource({ type: 'session', id: 'other', attributes: { state: 'closed' } })
+    await bar.state.should.equal('handoff')
+  })
 })

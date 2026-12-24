@@ -462,4 +462,21 @@ describe('ForemanFeed.connection', () => {
       await expect(connection.send({ type: 'mode', mode: 'strict' })).rejects.toThrow(message)
     }
   })
+
+  it('sends no token header when there is no token, and no content type with no body', async () => {
+    const { fetch, requests } = fakeFetch(200)
+    const connection = new ForemanFeed().connection({
+      session: 's1',
+      user: 'ana',
+      client: fakeClient(),
+      fetch,
+      getToken: () => undefined,
+    })
+    await connection.send({ type: 'stop', turn: 'a/1' })
+    expect(requests[0]).toMatchObject({ method: 'POST', url: '/foreman/turns/a%2F1/stop' })
+    expect(requests[0]?.headers.has('authorization')).toBe(false)
+    expect(requests[0]?.headers.has('content-type')).toBe(false)
+    expect(requests[0]?.headers.get('foreman-version')).toBe('1')
+    await expect(connection.send({ type: 'stop' })).rejects.toThrow('No agent turn runs')
+  })
 })
