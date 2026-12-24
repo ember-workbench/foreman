@@ -73,27 +73,39 @@ function verdictOf(text: string): Verdict | null {
   return null
 }
 
+interface JudgeAnswer {
+  text: string
+  error: string | null
+  costUsd: number
+}
+
+/** Sends the prompt to the judge model, and gives its text, its last error and its cost. */
+async function ask(
+  { provider, model }: LlmJudgeOptions,
+  price: ModelPrice | null | undefined,
+  prompt: string,
+): Promise<JudgeAnswer> {
+  const answer: JudgeAnswer = { text: '', error: null, costUsd: 0 }
+  for await (const chunk of provider.stream({
+    model,
+    system: [{ text: JUDGE_INSTRUCTIONS }],
+    messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+    temperature: 0,
+  })) {
+    if (chunk.type === 'text-delta') answer.text += chunk.text
+    else if (chunk.type === 'error') answer.error = chunk.message
+    else if (chunk.type === 'usage' && price) answer.costUsd += costOf(price, chunk)
+  }
+  return answer
+}
+
 /** A check that asks a judge model if the answer meets the rubric. */
 export function llmJudge(options: LlmJudgeOptions): Check {
   const price = options.price === undefined ? priceOf(options.model) : options.price
   return {
     name: options.name ?? `judge: ${options.rubric}`,
     async test(run): Promise<CheckOutcome> {
-      let text = ''
-      let error: string | null = null
-      let costUsd = 0
-      for await (const chunk of options.provider.stream({
-        model: options.model,
-        system: [{ text: JUDGE_INSTRUCTIONS }],
-        messages: [
-          { role: 'user', content: [{ type: 'text', text: judgePrompt(options.rubric, run) }] },
-        ],
-        temperature: 0,
-      })) {
-        if (chunk.type === 'text-delta') text += chunk.text
-        else if (chunk.type === 'error') error = chunk.message
-        else if (chunk.type === 'usage' && price) costUsd += costOf(price, chunk)
-      }
+      const { text, error, costUsd } = await ask(options, price, judgePrompt(options.rubric, run))
       if (error !== null) return { pass: false, message: `The judge failed: ${error}`, costUsd }
       const verdict = verdictOf(text)
       if (verdict === null)
