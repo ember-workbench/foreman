@@ -227,4 +227,26 @@ class RuntimeTest < Minitest::Test
     end
     flunk "The condition did not come true."
   end
+
+  def test_a_turn_whose_agent_is_gone_fails
+    runtime(ListProvider.new)
+    agent = create("agent", { "name" => "one", "kind" => "loop" })
+    session = create("session", { "mode" => "strict" })
+    turn = create("turn", { "author" => "agent", "authorId" => agent["id"] }, { "session" => ref("session", session["id"]) })
+    @resources.delete("agent", agent["id"])
+    @runtime.start(turn, session["id"], [agent["id"]])
+    ended = @resources.find("turn", turn["id"])["attributes"]
+    assert_equal "error", ended["state"]
+    refute_nil ended["endedAt"]
+    assert_equal "idle", @resources.find("session", session["id"])["attributes"]["state"]
+    failure = @events.find { |event| event["event"] == "fail" }
+    assert_equal ["No agent has the id #{agent['id']}."], failure["args"]
+  end
+
+  def test_a_failure_after_a_tool_ran_leaves_no_open_call
+    runtime(ListProvider.new([use("odd")]), tools: { "odd" => ->(_) { -> {} } }) # The store cannot keep a Proc.
+    turn, session = start(tools: [tool("odd", "auto")])
+    assert_equal %w[error idle], [turn["attributes"]["state"], session["attributes"]["state"]]
+    assert_equal "cancelled", @resources.list("tool-call", { "turn" => turn["id"] }).first["attributes"]["state"]
+  end
 end

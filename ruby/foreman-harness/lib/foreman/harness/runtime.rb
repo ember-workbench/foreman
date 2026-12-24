@@ -216,6 +216,8 @@ module Foreman
         end
       rescue Cancelled
         nil
+      rescue StandardError => e
+        fail_turn(session_id, current, Machines::Turn.new, e)
       ensure
         end_run(session_id, cancel)
       end
@@ -293,8 +295,10 @@ module Foreman
         fail_turn(session_id, turn, machine, e)
       end
 
-      # Fails the turn with the message of the error. Gives the final state of the turn.
+      # Fails the turn with the message of the error, and cancels its open tool calls. Gives the
+      # final state of the turn.
       def fail_turn(session_id, turn, machine, error)
+        cancel_tool_calls(session_id, turn["id"])
         fire(session_id, ["turn", turn["id"]], machine, "fail", error.message.empty? ? error.class.name : error.message,
              extra: { "humanKind" => nil, "endedAt" => @resources.now })
         "error"
