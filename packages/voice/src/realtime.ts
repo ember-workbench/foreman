@@ -229,6 +229,8 @@ export function openAIEvent(message: Json): RealtimeEvent | null {
       }
     case 'error': {
       const error = message['error']
+      // The server cancelled the answer itself before our `response.cancel` came.
+      if (isRecord(error) && error['code'] === 'response_cancel_not_active') return null
       return {
         type: 'error',
         message: isRecord(error) ? str(error['message']) : 'The server sent an error',

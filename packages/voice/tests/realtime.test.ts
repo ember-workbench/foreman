@@ -171,6 +171,15 @@ describe('openAIRealtime', () => {
     expect(types(events)).toEqual(['audio', 'interrupted', 'audio'])
   })
 
+  it('gives no error when the server cancelled the answer first', async () => {
+    const { socket, events } = await connect()
+    socket.receive({
+      type: 'error',
+      error: { code: 'response_cancel_not_active', message: 'Cancellation failed' },
+    })
+    expect(events).toEqual([])
+  })
+
   it('does not interrupt when no answer plays', async () => {
     const { socket, events } = await connect()
     socket.receive({ type: 'input_audio_buffer.speech_started', item_id: 'u1' })
