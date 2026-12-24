@@ -219,4 +219,31 @@ module('Chat | Thread', function (hooks) {
     await thread.turns.nth(1).state.should.equal('cancelled')
     await thread.turns.nth(1).status.should.equal('Stopped')
   })
+
+  test('keeps an open thinking part and the text elements while more text streams', async function (assert) {
+    const session = s.session
+    await render(<template><Thread @session={{session}} /></template>)
+    await s.fake.agentTurn({
+      id: 'a1',
+      by: 'coder',
+      state: 'streaming',
+      parts: [
+        { type: 'thinking', text: 'The keys are strings.' },
+        { type: 'text', text: '- one\n- two **bold**\n\n| a |\n| - |\n| b |\n\nThe answer' },
+      ],
+    })
+    const turn = new ThreadHarness(ember()).turns.nth(0)
+    await turn.toggleThinking()
+    const elements = () => [...document.querySelectorAll('.foreman-turn-body *')]
+    const before = elements()
+    await s.fake.emit({ type: 'token.delta', turn: 'a1', message: 'a1-m', text: ' is 4.' })
+    await turn.body.should.include('The answer is 4.')
+    await turn.thinkingOpen.should.equal(true)
+    assert.deepEqual(
+      elements()
+        .map((element, i) => element === before[i])
+        .filter(same => !same),
+      [],
+    )
+  })
 })

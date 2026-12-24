@@ -172,7 +172,7 @@ export default class Turn extends Component<TurnSignature> {
             <Badge @variant={{this.variant}} data-test-foreman-turn-status>{{this.label}}</Badge>
           </m.Header>
           <div class='foreman-turn-body' data-test-foreman-turn-body>
-            {{#each this.parts as |part|}}
+            {{#each this.parts key='@index' as |part|}}
               {{#if (is part.kind 'text')}}
                 <Markdown @text={{part.text}} />
               {{else if (is part.kind 'ui')}}

@@ -16,7 +16,7 @@ interface InlinesSignature {
 
 // The template refers to its own constant: the scope of a template reads it when it renders.
 const Inlines: TOC<InlinesSignature> = <template>
-  {{~#each @nodes as |node|~}}
+  {{~#each @nodes key='@index' as |node|~}}
     {{~#if (is node.kind 'text')}}{{node.text}}
     {{~else if (is node.kind 'strong')~}}
       <strong data-test-foreman-strong><Inlines @nodes={{node.children}} /></strong>
@@ -53,7 +53,7 @@ const alignStyle = (align: (string | null)[], index: number) =>
   htmlSafe(`text-align: ${alignOf(align, index)}`)
 
 const Blocks: TOC<BlocksSignature> = <template>
-  {{#each @blocks as |block|}}
+  {{#each @blocks key='@index' as |block|}}
     {{#if (is block.kind 'paragraph')}}
       <p class='foreman-p' data-test-foreman-block='paragraph'><Inlines
           @nodes={{block.inlines}}
@@ -72,11 +72,11 @@ const Blocks: TOC<BlocksSignature> = <template>
     {{else if (is block.kind 'list')}}
       {{#if block.ordered}}
         <ol class='foreman-list' start={{block.start}} data-test-foreman-block='list'>
-          {{#each block.items as |item|}}<li><Blocks @blocks={{item}} /></li>{{/each}}
+          {{#each block.items key='@index' as |item|}}<li><Blocks @blocks={{item}} /></li>{{/each}}
         </ol>
       {{else}}
         <ul class='foreman-list' data-test-foreman-block='list'>
-          {{#each block.items as |item|}}<li><Blocks @blocks={{item}} /></li>{{/each}}
+          {{#each block.items key='@index' as |item|}}<li><Blocks @blocks={{item}} /></li>{{/each}}
         </ul>
       {{/if}}
     {{else if (is block.kind 'blockquote')}}
@@ -89,15 +89,15 @@ const Blocks: TOC<BlocksSignature> = <template>
       <table class='foreman-table' data-test-foreman-block='table'>
         <thead>
           <tr>
-            {{#each block.head as |cell index|}}
+            {{#each block.head key='@index' as |cell index|}}
               <th style={{alignStyle block.align index}}><Inlines @nodes={{cell}} /></th>
             {{/each}}
           </tr>
         </thead>
         <tbody>
-          {{#each block.rows as |row|}}
+          {{#each block.rows key='@index' as |row|}}
             <tr>
-              {{#each row as |cell index|}}
+              {{#each row key='@index' as |cell index|}}
                 <td style={{alignStyle block.align index}}><Inlines @nodes={{cell}} /></td>
               {{/each}}
             </tr>
