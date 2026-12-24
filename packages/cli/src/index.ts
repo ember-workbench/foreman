@@ -33,5 +33,6 @@ export type {
   BridgeTool,
   BridgeToolContext,
 } from './bridge'
+export type { CopyIo } from './copy'
 export { WORKBENCH_PLUGIN_VERSION, workbenchPlugin } from './workbench'
 export type { WorkbenchCommand, WorkbenchPlugin } from './workbench'

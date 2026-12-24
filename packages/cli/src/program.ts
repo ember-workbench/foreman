@@ -5,6 +5,7 @@ import { ApiError } from './api'
 import { applyCommand } from './apply'
 import { bridgeCommand } from './bridge'
 import { chatCommand } from './chat'
+import { copyCommands } from './copy'
 import { devCommand } from './dev'
 import { evalCommand } from './eval'
 import { CliError, CliExit, Context } from './io'
@@ -19,7 +20,7 @@ export { VERSION }
 export function createProgram(context: Context): Command {
   const program = new Command('foreman')
     .description(
-      'Manage a Foreman registry, chat with an agent, and run a dev server or a tool bridge.',
+      'Manage a Foreman registry, chat with an agent, run a dev server or a tool bridge, and copy the source of the Ember components into your app.',
     )
     .version(VERSION)
     .option(
@@ -44,6 +45,7 @@ export function createProgram(context: Context): Command {
     .action(async (_options: unknown, cmd: Command) => {
       context.out(`${await context.api(cmd.optsWithGlobals()).whoami()}\n`)
     })
+  copyCommands(context, program)
   return program
 }
 

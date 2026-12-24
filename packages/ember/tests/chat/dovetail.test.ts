@@ -128,6 +128,34 @@ describe('ForemanFeed.sink', () => {
     ])
   })
 
+  it('ignores a resource that it cannot give to a session', () => {
+    const feed = new ForemanFeed()
+    const sink = feed.sink()
+    const a = recorder()
+    feed.attach('s1', a.sink)
+    const noSession = { type: 'foreman-event', id: 'x', attributes: { event: { session: 1 } } }
+    const noEvent = { type: 'foreman-event', id: 'y', attributes: null }
+    const unknown = { type: 'other', id: 'o1', attributes: {} }
+    const lonelyTurn = { type: 'turn', id: 't9', attributes: {} }
+    const noTurn = { type: 'message', id: 'm9', attributes: {} }
+    const noId = { type: 'session', attributes: {} }
+    sink.apply(upsert([noSession, noEvent, unknown, lonelyTurn, noTurn, noId, 'text']))
+    sink.apply({ op: 'delete' } as unknown as FeedOp)
+    expect(a.got.events).toEqual([])
+    expect(a.got.resources).toEqual([])
+  })
+
+  it('gives a turn with no session to the session that it had before', () => {
+    const feed = new ForemanFeed()
+    const sink = feed.sink()
+    const a = recorder()
+    feed.attach('s1', a.sink)
+    const relationships = { session: { data: { type: 'session', id: 's1' } } }
+    sink.apply(upsert({ type: 'turn', id: 't1', attributes: {}, relationships }))
+    sink.apply(upsert({ type: 'turn', id: 't1', attributes: { author: 'user' } }))
+    expect(a.got.resources).toHaveLength(2)
+  })
+
   it('keeps the properties of the inner sink', () => {
     const feed = new ForemanFeed()
     const inner = { apply: (_op: FeedOp) => undefined, peek: () => 'cached' }

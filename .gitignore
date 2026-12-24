@@ -24,3 +24,5 @@ docs/site/joinery/
 *.egg-info/
 # The release build copies the root LICENSE into each public package (scripts/legal-files.mjs).
 packages/*/LICENSE
+# The build and prepack scripts of @foreman-ts/cli write the registry of `foreman add` here.
+packages/cli/registry/

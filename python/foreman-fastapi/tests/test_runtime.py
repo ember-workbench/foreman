@@ -277,6 +277,66 @@ class RuntimeTest(unittest.TestCase):
         tool_messages = [m for m in self.listed("messages", turn=turn_id) if m["attributes"]["role"] == "tool"]
         self.assertEqual([call["id"]], [p["toolCall"] for m in tool_messages for p in m["attributes"]["parts"]])
 
+    def restart_and_answer(self, handler, answer):
+        """Starts a turn that waits for an approval, restarts the server and answers the approval."""
+        self.setup([use("ask")], tools={"ask": lambda _: "ok"})
+        tool = self.make("tool", {"name": "ask", "approval": "ask"})
+        _, _, _, _, body = self.agent_turn([tool["id"]])
+        turn_id = body["data"]["id"]
+        self.wait_for(lambda: self.get("turn", turn_id)["attributes"]["state"] == "awaitingHuman")
+        [approval] = self.listed("approvals", turn=turn_id)
+        restarted = Foreman(
+            authenticate={"t": {"id": "u1"}}.get,
+            resources=self.foreman.resources,
+            provider_for=lambda agent, provider: self.provider,
+            tools={"ask": handler},
+        )
+        self.addCleanup(restarted.runtime.shutdown)
+        self.client = TestClient(restarted.app())
+        body = {"data": {"type": "approval", "id": approval["id"], "attributes": {"answer": answer}}}
+        self.assertEqual(200, self.request("PATCH", f"/foreman/approvals/{approval['id']}", body)[0])
+        [call] = self.listed("tool-calls", turn=turn_id)
+        tool_messages = [m for m in self.listed("messages", turn=turn_id) if m["attributes"]["role"] == "tool"]
+        [result] = [p for m in tool_messages for p in m["attributes"]["parts"]]
+        return turn_id, call["attributes"], result
+
+    def test_an_answer_that_nothing_waits_for_changes_nothing(self):
+        self.setup([])
+        runtime = self.foreman.runtime
+        runtime.resume("missing", True)
+        session = self.make("session", {"mode": "strict"})
+        turn = self.foreman.resources.insert(
+            "turn", {"attributes": {"author": "agent", "authorId": "a"}, "relationships": {"session": _ref("session", session["id"])}}
+        )
+        on_turn = {"turn": _ref("turn", turn["id"])}
+        call = self.foreman.resources.insert("tool-call", {"attributes": {"name": "echo"}, "relationships": on_turn})
+        approval = self.foreman.resources.insert(
+            "approval",
+            {"attributes": {"kind": "approval", "prompt": "Run it?"}, "relationships": {**on_turn, "toolCall": _ref("tool-call", call["id"])}},
+        )
+        runtime.resume(approval["id"], True)
+        self.assertEqual("proposed", self.get("tool-call", call["id"])["attributes"]["state"])
+        self.assertEqual("pending", self.get("turn", turn["id"])["attributes"]["state"])
+        self.foreman.resources.patch("turn", turn["id"], {"state": "error"})
+        self.foreman.resources.patch("tool-call", call["id"], {"state": "awaitingApproval"})
+        runtime.resume(approval["id"], True)
+        self.assertEqual("awaitingApproval", self.get("tool-call", call["id"])["attributes"]["state"])
+
+    def test_a_denial_after_a_restart_denies_the_call_and_ends_the_turn(self):
+        turn_id, call, result = self.restart_and_answer(lambda _: "ok", "deny")
+        self.assertEqual("denied", call["state"])
+        self.assertEqual((None, "The user denied the tool call."), (result["result"], result["error"]))
+        self.assertEqual("error", self.get("turn", turn_id)["attributes"]["state"])
+
+    def test_a_tool_error_after_a_restart_goes_to_the_history(self):
+        def broken(_):
+            raise RuntimeError("it broke")
+
+        turn_id, call, result = self.restart_and_answer(broken, "approve")
+        self.assertEqual("failed", call["state"])
+        self.assertEqual((None, "it broke"), (result["result"], result["error"]))
+        self.assertEqual("error", self.get("turn", turn_id)["attributes"]["state"])
+
     def test_a_denial_denies_the_tool_call(self):
         self.setup([use("ask"), TEXT], tools={"ask": lambda _: "ok"})
         tool = self.make("tool", {"name": "ask", "approval": "ask"})

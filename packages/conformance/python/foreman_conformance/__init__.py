@@ -74,31 +74,57 @@ def _check_strings(value, path, problems):
             problems.append(f"{path}.{key} must be a string")
 
 
+def _check_request(request, path, problems):
+    if not isinstance(request, dict):
+        problems.append(f"{path}.request must be an object")
+        return
+    if request.get("method") not in METHODS:
+        problems.append(f"{path}.request.method must be one of {', '.join(METHODS)}")
+    if not (isinstance(request.get("path"), str) and request["path"].startswith("/")):
+        problems.append(f"{path}.request.path must start with /")
+    if "auth" in request and request["auth"] not in AUTHS:
+        problems.append(f"{path}.request.auth must be one of {', '.join(AUTHS)}")
+    _check_strings(request.get("headers"), f"{path}.request.headers", problems)
+
+
+def _is_http_status(status):
+    return isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599
+
+
+def _check_expect(expect, path, problems):
+    if not isinstance(expect, dict):
+        problems.append(f"{path}.expect must be an object")
+        return
+    if not _is_http_status(expect.get("status")):
+        problems.append(f"{path}.expect.status must be an HTTP status")
+    _check_strings(expect.get("headers"), f"{path}.expect.headers", problems)
+
+
 def _check_step(step, path, problems):
     if not isinstance(step, dict):
         problems.append(f"{path} must be an object")
         return
-    request = step.get("request")
-    if isinstance(request, dict):
-        if request.get("method") not in METHODS:
-            problems.append(f"{path}.request.method must be one of {', '.join(METHODS)}")
-        if not (isinstance(request.get("path"), str) and request["path"].startswith("/")):
-            problems.append(f"{path}.request.path must start with /")
-        if "auth" in request and request["auth"] not in AUTHS:
-            problems.append(f"{path}.request.auth must be one of {', '.join(AUTHS)}")
-        _check_strings(request.get("headers"), f"{path}.request.headers", problems)
-    else:
-        problems.append(f"{path}.request must be an object")
+    _check_request(step.get("request"), path, problems)
     if "poll" in step and not isinstance(step["poll"], bool):
         problems.append(f"{path}.poll must be a boolean")
-    expect = step.get("expect")
-    if isinstance(expect, dict):
-        status = expect.get("status")
-        if not (isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599):
-            problems.append(f"{path}.expect.status must be an HTTP status")
-        _check_strings(expect.get("headers"), f"{path}.expect.headers", problems)
-    else:
-        problems.append(f"{path}.expect must be an object")
+    _check_expect(step.get("expect"), path, problems)
+
+
+def _check_covers(covers, problems):
+    if not (isinstance(covers, list) and covers):
+        problems.append("covers must be a list of protocol parts")
+        return
+    for index, part in enumerate(covers):
+        if part not in PARTS:
+            problems.append(f"covers[{index}] must be one of {', '.join(PARTS)}")
+
+
+def _check_steps(steps, problems):
+    if not (isinstance(steps, list) and steps):
+        problems.append("steps must be a list of one or more steps")
+        return
+    for index, step in enumerate(steps):
+        _check_step(step, f"steps[{index}]", problems)
 
 
 def check_case(value):
@@ -110,19 +136,8 @@ def check_case(value):
         problems.append("id must be a lower-case name")
     if not isinstance(value.get("title"), str):
         problems.append("title must be a string")
-    covers = value.get("covers")
-    if isinstance(covers, list) and covers:
-        for index, part in enumerate(covers):
-            if part not in PARTS:
-                problems.append(f"covers[{index}] must be one of {', '.join(PARTS)}")
-    else:
-        problems.append("covers must be a list of protocol parts")
-    steps = value.get("steps")
-    if isinstance(steps, list) and steps:
-        for index, step in enumerate(steps):
-            _check_step(step, f"steps[{index}]", problems)
-    else:
-        problems.append("steps must be a list of one or more steps")
+    _check_covers(value.get("covers"), problems)
+    _check_steps(value.get("steps"), problems)
     return problems
 
 

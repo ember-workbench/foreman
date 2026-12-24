@@ -31,7 +31,7 @@ for (const manifest of packages) {
     for (const file of LEGAL_FILES) assert.ok(manifest.files.includes(file), `"files" has ${file}`)
     assert.equal(manifest.license, 'MIT')
     assert.equal(manifest.publishConfig?.access, 'public')
-    assert.equal(manifest.repository?.url, 'git+https://github.com/joegaudet/foreman.git')
+    assert.equal(manifest.repository?.url, 'git+https://github.com/ember-workbench/foreman.git')
   })
 }
 

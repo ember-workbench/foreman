@@ -25,6 +25,13 @@ describe('the Cursor rule codec (.mdc)', () => {
     expect(cursorRule.decode(text, { path: '.cursor/rules/api-routes.mdc' })).toEqual(skill)
   })
 
+  it('takes the name from the path when the name is null', () => {
+    const options = { name: null, path: '.cursor/rules/api-routes.mdc' } as unknown as Parameters<
+      typeof cursorRule.decode
+    >[1]
+    expect(cursorRule.decode(text, options)).toEqual(skill)
+  })
+
   it('writes what it reads (text round trip)', () => {
     const read = cursorRule.decode(text, { name: 'api-routes' })
     expect(cursorRule.encode(read).value).toBe(text)
@@ -71,6 +78,12 @@ describe('the Cursor rule codec (.mdc)', () => {
       },
     )
     expect(read.description).toBe('Title')
+  })
+
+  it('pins a rule with alwaysApply true as text, and gives a default description', () => {
+    const read = cursorRule.decode('---\nalwaysApply: true\n---\n', { name: 'a' })
+    expect(read.pinned).toBe(true)
+    expect(read.description).toBe('A Cursor rule.')
   })
 
   it('refuses a rule with no name, or a bad line', () => {

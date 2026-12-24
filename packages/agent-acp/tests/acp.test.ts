@@ -206,3 +206,67 @@ describe('StdioAgent', () => {
     expect(result.error).toBe('The command stopped with the code 2: The remote agent failed.')
   })
 })
+
+describe('AcpAgent session updates', () => {
+  const run = (scenario: string, approved = true) =>
+    collect(
+      acpAgent(scenario).run(
+        { turnId: 't1', history: [user('Hi')] },
+        { approve: async () => ({ approved }) },
+      ),
+    )
+
+  const outcomes = (events: AgentEvent[]) =>
+    events.flatMap(e =>
+      e.type === 'tool-result'
+        ? [[e.toolCall, e.outcome.ok, e.outcome.ok ? e.outcome.value : e.outcome.error]]
+        : [],
+    )
+
+  it('gives the result of each tool call from its content, raw output or status', async () => {
+    const { events, result } = await run('variety')
+    expect(result.state).toBe('done')
+    expect(outcomes(events)).toEqual([
+      ['c2', true, 'Done c2'],
+      ['c3', false, 'Raw c3'],
+      ['c4', true, '{"n":1}'],
+      ['c5', false, 'The tool failed.'],
+      ['c6', true, ''],
+    ])
+  })
+
+  it('names a tool call with its title when it has no name, and starts a running call', async () => {
+    const { events } = await run('variety')
+    expect(events).toContainEqual(expect.objectContaining({ type: 'tool-call', name: 'Title c1' }))
+    expect(events).toContainEqual(
+      expect.objectContaining({ machine: 'tool-call', id: 'c1', event: 'run' }),
+    )
+  })
+
+  it('ignores a message chunk that is not text', async () => {
+    const { events } = await run('variety')
+    expect(events.some(e => e.type === 'text-delta')).toBe(false)
+  })
+
+  it('names a permission request with its title, or with "tool"', async () => {
+    const { events } = await run('permissions', false)
+    const names = events.flatMap(e => (e.type === 'approval' ? [e.request.name] : []))
+    expect(names).toEqual(['Named by title', 'tool'])
+  })
+
+  it('selects the option that matches the answer, and cancels when none matches', async () => {
+    const denied = await run('permissions', false)
+    const allowed = await run('permissions', true)
+    const said = (events: AgentEvent[]) =>
+      events.flatMap(e => (e.type === 'text-delta' ? [e.text] : []))
+    expect(said(denied.events)).toEqual(['cancelled\n', 'cancelled\n'])
+    // The only option is allow_always for p1 (selected) and allow_once for p2 (selected).
+    expect(said(allowed.events)).toEqual(['selected only\n', 'selected only\n'])
+  })
+
+  it('fails the turn when the agent refuses the prompt', async () => {
+    const { result } = await run('refusal')
+    expect(result.state).toBe('error')
+    expect(result.error).toBe('The agent refused the prompt.')
+  })
+})

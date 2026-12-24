@@ -21,12 +21,17 @@ stores `@foreman-ts/store-fs`, `store-sql`, `store-http` and `store-browser`. Th
 package `foreman-fastapi`. The CLI is `@foreman-ts/cli` (the `foreman` binary). Tests use
 `@foreman-ts/test-support`, `@foreman-ts/evals` and `@foreman-ts/conformance`.
 
+To own the source of a component, copy it into the app: `npx @foreman-ts/cli add chat` (not
+`npx foreman`, which is a different npm package). `npx @foreman-ts/cli list` shows the
+components.
+
 Guide: https://joegaudet.com/foreman/guide/
 Stories: https://joegaudet.com/foreman/stories/
 Live demo: https://joegaudet.com/foreman/guide/demo
 Providers: https://joegaudet.com/foreman/guide/providers/anthropic.md (also openai, ollama, webllm)
 Agents: https://joegaudet.com/foreman/guide/agents/ag-ui.md (also a2a, mcp, agent-sdks, cli-agents)
-Source: https://github.com/joegaudet/foreman
+Copy the source: https://joegaudet.com/foreman/guide/getting-started/copy.md
+Source: https://github.com/ember-workbench/foreman
 
 ## Rules for writing code with Foreman
 

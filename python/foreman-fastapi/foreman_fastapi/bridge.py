@@ -68,6 +68,7 @@ class Bridge:
     `fallback_write(write)` get the rooms that are not session rooms, for a host that has its
     own Dovetail rooms. Set `server` to the DovetailServer."""
 
+    # skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
     def __init__(self, resources, authorize=None, server=None, clock=None, fallback_authorize=None, fallback_write=None):
         self.resources = resources
         self.server = server
@@ -174,18 +175,9 @@ class Bridge:
         session_id = session_of_room(write["room"])
         if session_id is None:
             return self._fallback_write(write) if self._fallback_write else _reject(422, "This room takes no writes.")
-        op = write["op"]
-        if op.get("op") != "upsert":
-            return _reject(422, "A session room takes only events.")
-        data = op["document"]["data"]
-        if not (isinstance(data, dict) and data.get("type") == EVENT_TYPE and isinstance(data.get("attributes"), dict)):
-            return _reject(422, f"A write must be one {EVENT_TYPE} resource.")
-        parsed = parse_event(data["attributes"].get("event"), sender="client")
-        if not parsed["ok"]:
-            return _reject(422, f"The event is not valid: {parsed['error']['path']} {parsed['error']['message']}")
-        event = parsed["event"]
-        if event["type"] != "tool.result" or event["session"] != session_id:
-            return _reject(422, "The event must be a tool.result of the session of the room.")
+        event, rejection = self._result_event(write["op"], session_id)
+        if rejection is not None:
+            return rejection
         with self._lock:
             pending = self._pending.get(event["toolCall"])
             if pending is not None and pending["session"] == session_id:
@@ -199,6 +191,22 @@ class Bridge:
         answer = {"ok": True, "result": event["result"]} if event["ok"] else {"ok": False, "error": event["error"]}
         pending["answers"].put(answer)
         return {"ok": True, "document": _event_document(event, f"{session_id}:result:{event['toolCall']}")}
+
+    @staticmethod
+    def _result_event(op, session_id):
+        """The tool.result event of a write to a session room, and None. Or None, and the rejection."""
+        if op.get("op") != "upsert":
+            return None, _reject(422, "A session room takes only events.")
+        data = op["document"]["data"]
+        if not (isinstance(data, dict) and data.get("type") == EVENT_TYPE and isinstance(data.get("attributes"), dict)):
+            return None, _reject(422, f"A write must be one {EVENT_TYPE} resource.")
+        parsed = parse_event(data["attributes"].get("event"), sender="client")
+        if not parsed["ok"]:
+            return None, _reject(422, f"The event is not valid: {parsed['error']['path']} {parsed['error']['message']}")
+        event = parsed["event"]
+        if event["type"] != "tool.result" or event["session"] != session_id:
+            return None, _reject(422, "The event must be a tool.result of the session of the room.")
+        return event, None
 
     def _session_of(self, record):
         """The session of a session, turn, message, tool-call or approval record."""

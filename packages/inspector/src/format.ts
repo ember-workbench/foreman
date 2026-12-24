@@ -90,28 +90,45 @@ export function sumUsage(
   return totals
 }
 
+type ToolEvent = Extract<SessionEvent, { type: 'tool.call' | 'tool.result' | 'tool.resume' }>
+type MachineEvent = Extract<SessionEvent, { type: 'machine' }>
+type PresenceEvent = Extract<SessionEvent, { type: 'presence' }>
+
+function machineSummary(event: MachineEvent): string {
+  const args = event.args.map(arg => JSON.stringify(arg)).join(', ')
+  return `${event.machine} ${event.id}: ${event.event}${args === '' ? '' : `(${args})`}`
+}
+
+function presenceSummary(event: PresenceEvent): string {
+  const count = event.members.length
+  return `${count} ${count === 1 ? 'member' : 'members'}, holder ${event.holder ?? 'none'}`
+}
+
+function toolEventSummary(event: ToolEvent): string {
+  switch (event.type) {
+    case 'tool.call':
+      return `${event.toolCall}: ${event.name}`
+    case 'tool.result':
+      return `${event.toolCall}: ${event.ok ? 'ok' : event.error.message}`
+    case 'tool.resume':
+      return `${event.toolCall}: ${event.approved ? 'approved' : 'denied'}`
+  }
+}
+
 /** A short text for an event of the events tab. */
 export function eventSummary(event: SessionEvent): string {
   switch (event.type) {
     case 'token.delta':
       return `${event.turn}: ${event.text.length} characters`
-    case 'machine': {
-      const args = event.args.map(arg => JSON.stringify(arg)).join(', ')
-      return `${event.machine} ${event.id}: ${event.event}${args === '' ? '' : `(${args})`}`
-    }
-    case 'tool.call':
-      return `${event.toolCall}: ${event.name}`
-    case 'tool.result':
-      return `${event.toolCall}: ${event.ok ? 'ok' : event.error.message}`
-    case 'presence': {
-      const count = event.members.length
-      return `${count} ${count === 1 ? 'member' : 'members'}, holder ${event.holder ?? 'none'}`
-    }
+    case 'machine':
+      return machineSummary(event)
+    case 'presence':
+      return presenceSummary(event)
     case 'notification':
       return `${event.kind}: ${event.title}`
     case 'error':
       return `${event.code}: ${event.message}`
-    case 'tool.resume':
-      return `${event.toolCall}: ${event.approved ? 'approved' : 'denied'}`
+    default:
+      return toolEventSummary(event)
   }
 }

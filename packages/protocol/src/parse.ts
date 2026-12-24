@@ -2,7 +2,18 @@
 // and each transport calls it on every event that arrives, before the event goes anywhere
 // else. It returns a new event with only the fields of the protocol.
 import { CLIENT_EVENT_TYPES, NOTIFICATION_KINDS, SERVER_EVENT_TYPES } from './events'
-import type { NotificationEvent, SessionEvent, ToolResumeEvent } from './events'
+import type {
+  ErrorEvent,
+  EventEnvelope,
+  NotificationEvent,
+  PresenceEvent,
+  PresenceMember,
+  SessionEvent,
+  TokenDeltaEvent,
+  ToolCallEvent,
+  ToolResultEvent,
+  ToolResumeEvent,
+} from './events'
 import type { JsonObject, JsonValue } from './json'
 import { MACHINE_NAMES, MAX_NAME_LENGTH, checkMachineEvent } from './machines'
 import type { MachineName } from './machines'
@@ -131,135 +142,193 @@ class Checker {
 const ALL_TYPES: readonly string[] = [...SERVER_EVENT_TYPES, ...CLIENT_EVENT_TYPES]
 const CLIENT_TYPES: readonly string[] = CLIENT_EVENT_TYPES
 
-function check(c: Checker, input: unknown, from: ParseOptions['from']): SessionEvent {
-  const source = c.object(input, '')
-  const get = (key: string) => c.field(source, key)
-  if (get('v') !== 1) c.fail('v', 'must be 1')
-  const type = get('type')
+/** What each builder reads: the checker, the fields of the event and its envelope. */
+interface Fields {
+  c: Checker
+  fields: Record<string, unknown>
+}
+
+interface Source extends Fields {
+  envelope: EventEnvelope
+}
+
+const get = (s: Fields, key: string) => s.c.field(s.fields, key)
+
+function tokenDelta(s: Source): TokenDeltaEvent {
+  const c: Checker = s.c
+  return {
+    ...s.envelope,
+    type: 'token.delta',
+    turn: c.name(get(s, 'turn'), 'turn'),
+    message: c.name(get(s, 'message'), 'message'),
+    text: c.string(get(s, 'text'), 'text'),
+  }
+}
+
+/** Fails with the path that goes with a problem of `checkMachineEvent`. */
+function failMachine(c: Checker, machine: string, problem: string): never {
+  if (problem.startsWith(`${machine} has no event`)) c.fail('event', problem)
+  const argument = /^(args\[\d+\]) (.*)$/.exec(problem)
+  if (argument) c.fail(argument[1], argument[2])
+  return c.fail('args', problem)
+}
+
+function machineEvent(s: Source): SessionEvent {
+  const c: Checker = s.c
+  const machine: MachineName = c.oneOf(get(s, 'machine'), MACHINE_NAMES, 'machine')
+  const id = c.name(get(s, 'id'), 'id')
+  const event = c.name(get(s, 'event'), 'event')
+  const rawArgs = get(s, 'args')
+  if (!Array.isArray(rawArgs)) c.fail('args', 'must be a list')
+  const args = rawArgs.map((arg, index) => c.json(arg, `args[${index}]`, 2))
+  const problem = checkMachineEvent(machine, event, args)
+  if (problem !== null) failMachine(c, machine, problem)
+  // checkMachineEvent checked the name of the event against the machine.
+  return { ...s.envelope, type: 'machine', machine, id, event, args } as SessionEvent
+}
+
+function toolCall(s: Source): ToolCallEvent {
+  const c: Checker = s.c
+  return {
+    ...s.envelope,
+    type: 'tool.call',
+    toolCall: c.name(get(s, 'toolCall'), 'toolCall'),
+    turn: c.name(get(s, 'turn'), 'turn'),
+    name: c.name(get(s, 'name'), 'name'),
+    arguments: c.jsonObject(get(s, 'arguments'), 'arguments', 2),
+  }
+}
+
+function toolResult(s: Source): ToolResultEvent {
+  const c: Checker = s.c
+  const call = c.name(get(s, 'toolCall'), 'toolCall')
+  const ok = get(s, 'ok')
+  if (ok === true) {
+    if (!Object.hasOwn(s.fields, 'result')) c.fail('result', 'must be JSON data')
+    return {
+      ...s.envelope,
+      type: 'tool.result',
+      toolCall: call,
+      ok,
+      result: c.json(get(s, 'result'), 'result', 2),
+    }
+  }
+  if (ok !== false) c.fail('ok', 'must be true or false')
+  const error = c.object(get(s, 'error'), 'error')
+  const message = c.string(c.field(error, 'message'), 'error.message')
+  const code = c.field(error, 'code')
+  return {
+    ...s.envelope,
+    type: 'tool.result',
+    toolCall: call,
+    ok,
+    error: code === undefined ? { message } : { message, code: c.name(code, 'error.code') },
+  }
+}
+
+function presenceMember(c: Checker, value: unknown, index: number): PresenceMember {
+  const path = `members[${index}]`
+  const member = c.object(value, path)
+  const id = c.name(c.field(member, 'id'), `${path}.id`)
+  const kind = c.oneOf(c.field(member, 'kind'), ['user', 'agent'] as const, `${path}.kind`)
+  const name = c.field(member, 'name')
+  return name === undefined ? { id, kind } : { id, kind, name: c.string(name, `${path}.name`) }
+}
+
+function presence(s: Source): PresenceEvent {
+  const c: Checker = s.c
+  const members = get(s, 'members')
+  if (!Array.isArray(members)) c.fail('members', 'must be a list')
+  const holder = get(s, 'holder')
+  return {
+    ...s.envelope,
+    type: 'presence',
+    members: members.map((value, index) => presenceMember(c, value, index)),
+    holder: holder === null ? null : c.name(holder, 'holder'),
+  }
+}
+
+function notification(s: Source): NotificationEvent {
+  const c: Checker = s.c
+  const event: NotificationEvent = {
+    ...s.envelope,
+    type: 'notification',
+    kind: c.oneOf(get(s, 'kind'), NOTIFICATION_KINDS, 'kind'),
+    title: c.string(get(s, 'title'), 'title'),
+  }
+  const turn = get(s, 'turn')
+  const call = get(s, 'toolCall')
+  if (turn !== undefined) event.turn = c.name(turn, 'turn')
+  if (call !== undefined) event.toolCall = c.name(call, 'toolCall')
+  return event
+}
+
+function toolResume(s: Source): ToolResumeEvent {
+  const c: Checker = s.c
+  const approved = get(s, 'approved')
+  if (typeof approved !== 'boolean') c.fail('approved', 'must be a boolean')
+  const event: ToolResumeEvent = {
+    ...s.envelope,
+    type: 'tool.resume',
+    toolCall: c.name(get(s, 'toolCall'), 'toolCall'),
+    turn: c.name(get(s, 'turn'), 'turn'),
+    approval: c.name(get(s, 'approval'), 'approval'),
+    approved,
+  }
+  const reason = get(s, 'reason')
+  if (reason !== undefined) event.reason = c.string(reason, 'reason')
+  return event
+}
+
+function errorEvent(s: Source): ErrorEvent {
+  const c: Checker = s.c
+  return {
+    ...s.envelope,
+    type: 'error',
+    code: c.name(get(s, 'code'), 'code'),
+    message: c.string(get(s, 'message'), 'message'),
+  }
+}
+
+const BUILDERS: Record<SessionEvent['type'], (s: Source) => SessionEvent> = {
+  'token.delta': tokenDelta,
+  machine: machineEvent,
+  'tool.call': toolCall,
+  'tool.result': toolResult,
+  presence,
+  notification,
+  'tool.resume': toolResume,
+  error: errorEvent,
+}
+
+/** Checks the type of the event against the event types and the side that sent it. */
+function checkType(c: Checker, type: unknown, from: ParseOptions['from']): SessionEvent['type'] {
   if (typeof type !== 'string' || !ALL_TYPES.includes(type)) c.fail('type', 'is not an event type')
   if (from === 'client' && !CLIENT_TYPES.includes(type))
     c.fail('type', `a client cannot send ${type}`)
   if (from === 'server' && CLIENT_TYPES.includes(type))
     c.fail('type', `the server cannot send ${type}`)
-  const session = c.name(get('session'), 'session')
-  const seq = get('seq')
+  return type as SessionEvent['type']
+}
+
+function checkEnvelope(s: Fields): EventEnvelope {
+  const c: Checker = s.c
+  const session = c.name(get(s, 'session'), 'session')
+  const seq = get(s, 'seq')
   if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0)
     c.fail('seq', 'must be a whole number, 0 or more')
-  const at = get('at')
+  const at = get(s, 'at')
   if (typeof at !== 'string' || !ISO_TIME.test(at) || Number.isNaN(Date.parse(at)))
     c.fail('at', 'must be an ISO 8601 time')
-  const envelope = { v: 1 as const, session, seq, at }
+  return { v: 1, session, seq, at }
+}
 
-  switch (type) {
-    case 'token.delta':
-      return {
-        ...envelope,
-        type,
-        turn: c.name(get('turn'), 'turn'),
-        message: c.name(get('message'), 'message'),
-        text: c.string(get('text'), 'text'),
-      }
-    case 'machine': {
-      const machine: MachineName = c.oneOf(get('machine'), MACHINE_NAMES, 'machine')
-      const id = c.name(get('id'), 'id')
-      const event = c.name(get('event'), 'event')
-      const rawArgs = get('args')
-      if (!Array.isArray(rawArgs)) c.fail('args', 'must be a list')
-      const args = rawArgs.map((arg, index) => c.json(arg, `args[${index}]`, 2))
-      const problem = checkMachineEvent(machine, event, args)
-      if (problem !== null) {
-        if (problem.startsWith(`${machine} has no event`)) c.fail('event', problem)
-        const argument = /^(args\[\d+\]) (.*)$/.exec(problem)
-        if (argument) c.fail(argument[1], argument[2])
-        c.fail('args', problem)
-      }
-      // checkMachineEvent checked the name of the event against the machine.
-      return { ...envelope, type, machine, id, event, args } as SessionEvent
-    }
-    case 'tool.call':
-      return {
-        ...envelope,
-        type,
-        toolCall: c.name(get('toolCall'), 'toolCall'),
-        turn: c.name(get('turn'), 'turn'),
-        name: c.name(get('name'), 'name'),
-        arguments: c.jsonObject(get('arguments'), 'arguments', 2),
-      }
-    case 'tool.result': {
-      const toolCall = c.name(get('toolCall'), 'toolCall')
-      const ok = get('ok')
-      if (ok === true) {
-        if (!Object.hasOwn(source, 'result')) c.fail('result', 'must be JSON data')
-        return { ...envelope, type, toolCall, ok, result: c.json(get('result'), 'result', 2) }
-      }
-      if (ok !== false) c.fail('ok', 'must be true or false')
-      const error = c.object(get('error'), 'error')
-      const message = c.string(c.field(error, 'message'), 'error.message')
-      const code = c.field(error, 'code')
-      return {
-        ...envelope,
-        type,
-        toolCall,
-        ok,
-        error: code === undefined ? { message } : { message, code: c.name(code, 'error.code') },
-      }
-    }
-    case 'presence': {
-      const members = get('members')
-      if (!Array.isArray(members)) c.fail('members', 'must be a list')
-      const holder = get('holder')
-      return {
-        ...envelope,
-        type,
-        members: members.map((value, index) => {
-          const path = `members[${index}]`
-          const member = c.object(value, path)
-          const id = c.name(c.field(member, 'id'), `${path}.id`)
-          const kind = c.oneOf(c.field(member, 'kind'), ['user', 'agent'] as const, `${path}.kind`)
-          const name = c.field(member, 'name')
-          return name === undefined
-            ? { id, kind }
-            : { id, kind, name: c.string(name, `${path}.name`) }
-        }),
-        holder: holder === null ? null : c.name(holder, 'holder'),
-      }
-    }
-    case 'notification': {
-      const event: NotificationEvent = {
-        ...envelope,
-        type,
-        kind: c.oneOf(get('kind'), NOTIFICATION_KINDS, 'kind'),
-        title: c.string(get('title'), 'title'),
-      }
-      const turn = get('turn')
-      const toolCall = get('toolCall')
-      if (turn !== undefined) event.turn = c.name(turn, 'turn')
-      if (toolCall !== undefined) event.toolCall = c.name(toolCall, 'toolCall')
-      return event
-    }
-    case 'tool.resume': {
-      const approved = get('approved')
-      if (typeof approved !== 'boolean') c.fail('approved', 'must be a boolean')
-      const event: ToolResumeEvent = {
-        ...envelope,
-        type,
-        toolCall: c.name(get('toolCall'), 'toolCall'),
-        turn: c.name(get('turn'), 'turn'),
-        approval: c.name(get('approval'), 'approval'),
-        approved,
-      }
-      const reason = get('reason')
-      if (reason !== undefined) event.reason = c.string(reason, 'reason')
-      return event
-    }
-    default:
-      return {
-        ...envelope,
-        type: 'error',
-        code: c.name(get('code'), 'code'),
-        message: c.string(get('message'), 'message'),
-      }
-  }
+function check(c: Checker, input: unknown, from: ParseOptions['from']): SessionEvent {
+  const fields = c.object(input, '')
+  const source = { c, fields }
+  if (get(source, 'v') !== 1) c.fail('v', 'must be 1')
+  const type = checkType(c, get(source, 'type'), from)
+  return BUILDERS[type]({ ...source, envelope: checkEnvelope(source) })
 }
 
 /**

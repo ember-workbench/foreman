@@ -52,58 +52,84 @@ const FORMATS: Record<string, { test: (value: string) => boolean; message: strin
   'uri-reference': { test: value => !/\s/.test(value), message: 'must be a URI reference' },
 }
 
-function check(schema: Node, value: unknown, path: string, issues: Issue[]): void {
+const article = (type: string) => (/^[aeiou]/.test(type) ? 'an' : 'a')
+
+/** The first problem that ends the check of a value: a wrong type, or a value not in the enum. */
+function blockingIssue(schema: Node, value: unknown, path: string): Issue | undefined {
   const type = schema['type']
   if (typeof type === 'string' && !hasType(value, type)) {
-    issues.push({
-      path,
-      message: `must be ${/^[aeiou]/.test(type) ? 'an' : 'a'} ${type}`,
-    })
-    return
+    return { path, message: `must be ${article(type)} ${type}` }
   }
   const allowed = schema['enum']
   if (Array.isArray(allowed) && !allowed.includes(value)) {
-    issues.push({ path, message: `must be one of: ${allowed.join(', ')}` })
-    return
+    return { path, message: `must be one of: ${allowed.join(', ')}` }
   }
-  if (typeof value === 'string') {
-    const min = schema['minLength']
-    if (typeof min === 'number' && value.length < min) {
-      issues.push({ path, message: `must have at least ${min} character${min === 1 ? '' : 's'}` })
-    }
-    const format = FORMATS[String(schema['format'])]
-    if (format !== undefined && !format.test(value)) issues.push({ path, message: format.message })
-  }
-  if (Array.isArray(value) && isRecord(schema['items'])) {
-    const items = schema['items']
-    value.forEach((item, index) => check(items, item, `${path}/${index}`, issues))
-  }
-  if (isRecord(value)) checkObject(schema, value, path, issues)
+  return undefined
 }
 
-function checkObject(schema: Node, value: Record<string, unknown>, path: string, issues: Issue[]) {
-  const properties = isRecord(schema['properties']) ? schema['properties'] : {}
+function stringIssues(schema: Node, value: unknown, path: string): Issue[] {
+  if (typeof value !== 'string') return []
+  const issues: Issue[] = []
+  const min = schema['minLength']
+  if (typeof min === 'number' && value.length < min) {
+    issues.push({ path, message: `must have at least ${min} character${min === 1 ? '' : 's'}` })
+  }
+  const format = FORMATS[String(schema['format'])]
+  if (format !== undefined && !format.test(value)) issues.push({ path, message: format.message })
+  return issues
+}
+
+function itemIssues(schema: Node, value: unknown, path: string): Issue[] {
+  const items = schema['items']
+  if (!Array.isArray(value) || !isRecord(items)) return []
+  return value.flatMap((item, index) => checkValue(items, item, `${path}/${index}`))
+}
+
+function checkValue(schema: Node, value: unknown, path: string): Issue[] {
+  const blocking = blockingIssue(schema, value, path)
+  if (blocking !== undefined) return [blocking]
+  return [
+    ...stringIssues(schema, value, path),
+    ...itemIssues(schema, value, path),
+    ...(isRecord(value) ? objectIssues(schema, value, path) : []),
+  ]
+}
+
+function requiredIssues(schema: Node, value: Record<string, unknown>, path: string): Issue[] {
   const required = Array.isArray(schema['required']) ? (schema['required'] as string[]) : []
-  for (const key of required) {
-    if (!(key in value)) issues.push({ path: `${path}/${escape(key)}`, message: 'is required' })
-  }
+  return required
+    .filter(key => !(key in value))
+    .map(key => ({ path: `${path}/${escape(key)}`, message: 'is required' }))
+}
+
+function unknownKeyIssues(schema: Node, value: Record<string, unknown>, path: string): Issue[] {
+  const properties = isRecord(schema['properties']) ? schema['properties'] : {}
   const extra = schema['additionalProperties']
-  for (const key of Object.keys(value)) {
-    if (key in properties) continue
-    if (extra === false) {
-      issues.push({ path: `${path}/${escape(key)}`, message: 'is not a known field' })
-    } else if (isRecord(extra)) {
-      check(extra, value[key], `${path}/${escape(key)}`, issues)
-    }
-  }
-  for (const [key, child] of Object.entries(properties)) {
-    if (key in value && isRecord(child)) check(child, value[key], `${path}/${escape(key)}`, issues)
-  }
+  return Object.keys(value)
+    .filter(key => !(key in properties))
+    .flatMap(key => {
+      const at = `${path}/${escape(key)}`
+      if (extra === false) return [{ path: at, message: 'is not a known field' }]
+      return isRecord(extra) ? checkValue(extra, value[key], at) : []
+    })
+}
+
+function propertyIssues(schema: Node, value: Record<string, unknown>, path: string): Issue[] {
+  const properties = isRecord(schema['properties']) ? schema['properties'] : {}
+  return Object.entries(properties).flatMap(([key, child]) =>
+    key in value && isRecord(child) ? checkValue(child, value[key], `${path}/${escape(key)}`) : [],
+  )
+}
+
+function objectIssues(schema: Node, value: Record<string, unknown>, path: string): Issue[] {
+  return [
+    ...requiredIssues(schema, value, path),
+    ...unknownKeyIssues(schema, value, path),
+    ...propertyIssues(schema, value, path),
+  ]
 }
 
 /** The problems of `value` against `schema`, in a stable order. An empty list: no problem. */
 export function checkSchema(schema: JsonSchema, value: unknown): Issue[] {
-  const issues: Issue[] = []
-  check(schema, value, '', issues)
-  return issues
+  return checkValue(schema, value, '')
 }

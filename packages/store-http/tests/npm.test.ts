@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SkillStoreError } from '@foreman-ts/skills'
+import { ReadOnlyStoreError, SkillStoreError } from '@foreman-ts/skills'
 import type { Skill } from '@foreman-ts/skills'
 import { skillStoreContract } from '@foreman-ts/skills/contract'
 import { writeSkillFolder } from '@foreman-ts/store-fs'
@@ -12,6 +12,10 @@ const dirs: string[] = []
 afterEach(async () => {
   await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
 })
+
+function skill(name: string): Skill {
+  return { name, description: `${name}.`, body: '' }
+}
 
 async function write(path: string, value: unknown) {
   await mkdir(dirname(path), { recursive: true })
@@ -115,5 +119,67 @@ describe('npmSkillStore', () => {
     await expect(npmSkillStore({ dir: bad, packages: ['../evil'] }).list()).rejects.toThrow(
       SkillStoreError,
     )
+  })
+  it('reads a list of skills folders, and skips an entry that is not a string', async () => {
+    const dir = await project({ a: { foreman: { skills: 'skills' }, skills: [skill('a')] } })
+    await write(join(dir, 'node_modules', 'a', 'package.json'), {
+      name: 'a',
+      foreman: { skills: ['skills', 7, null] },
+    })
+    expect((await npmSkillStore({ dir }).list()).map(item => item.name)).toEqual(['a'])
+  })
+
+  it('ignores a package with no foreman.skills field, or with a field of another type', async () => {
+    const dir = await project({
+      plain: {},
+      odd: { foreman: { skills: 5 } },
+      none: { foreman: 'text' },
+    })
+    expect(await npmSkillStore({ dir }).list()).toEqual([])
+  })
+
+  it('leaves out a dev dependency that is not installed, and reads a package once', async () => {
+    const dir = await project({ a: { foreman: { skills: 'skills' }, skills: [skill('a')] } })
+    await write(join(dir, 'package.json'), {
+      name: 'app',
+      dependencies: { a: '*' },
+      devDependencies: { a: '*', ghost: '*' },
+      optionalDependencies: { other: '*' },
+    })
+    expect((await npmSkillStore({ dir }).sources()).map(item => item.package)).toEqual(['a'])
+  })
+
+  it('gives an empty version when the package has none, and sorts the sources by skill', async () => {
+    const dir = await project({
+      b: { foreman: { skills: 'skills' }, skills: [skill('b')] },
+      a: { foreman: { skills: 'skills' }, skills: [skill('a')] },
+    })
+    await write(join(dir, 'node_modules', 'a', 'package.json'), {
+      name: 'a',
+      foreman: { skills: 'skills' },
+    })
+    const sources = await npmSkillStore({ dir }).sources()
+    expect(sources.map(item => [item.skill, item.version])).toEqual([
+      ['a', ''],
+      ['b', '1.0.0'],
+    ])
+  })
+
+  it('throws SkillStoreError for a project with no package.json, and for JSON that is not valid', async () => {
+    const empty = await mkdtemp(join(tmpdir(), 'foreman-npm-'))
+    dirs.push(empty)
+    await expect(npmSkillStore({ dir: empty }).list()).rejects.toThrow('has no package.json.')
+    const broken = await project({ a: {} })
+    await write(join(broken, 'node_modules', 'a', 'package.json'), '{ nope')
+    await expect(npmSkillStore({ dir: broken }).list()).rejects.toThrow('is not valid JSON.')
+  })
+
+  it('refuses to write, and answers only version 1', async () => {
+    const dir = await project({ a: { foreman: { skills: 'skills' }, skills: [skill('a')] } })
+    const store = npmSkillStore({ dir })
+    await expect(store.put(skill('a'))).rejects.toThrow(ReadOnlyStoreError)
+    await expect(store.delete('a')).rejects.toThrow(ReadOnlyStoreError)
+    expect(await store.get('a', { version: 2 })).toBeUndefined()
+    expect(await store.get('a', { version: 1 })).toMatchObject({ version: 1 })
   })
 })

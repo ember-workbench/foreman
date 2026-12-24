@@ -1,0 +1,47 @@
+{
+  "command": "foreman",
+  "config": "foreman.json",
+  "path": "app/foreman",
+  "noun": "component",
+  "sources": [
+    {
+      "package": "packages/ember",
+      "as": "",
+      "include": ["**/*.gts"],
+      "items": { "styles": "chat/chat.css" }
+    },
+    { "package": "packages/inspector", "items": { "inspector": "inspector.gts" } }
+  ],
+  "notes": [
+    {
+      "items": [
+        "agent-picker",
+        "approval",
+        "composer",
+        "markdown",
+        "presence",
+        "skills-panel",
+        "tool-call",
+        "turn-bar",
+        "voice-button"
+      ],
+      "text": "The copies use the CSS classes of chat/chat.css. Run `npx @foreman-ts/cli add styles`, then import that copy once, for example in app/app.ts."
+    },
+    {
+      "unless": "@ember-joinery/ember",
+      "items": [
+        "agent-picker",
+        "approval",
+        "composer",
+        "inspector",
+        "launcher",
+        "presence",
+        "skills-panel",
+        "tool-call",
+        "turn-bar",
+        "voice-button"
+      ],
+      "text": "The copies use Joinery. Import @ember-joinery/ember/tokens.css and @ember-joinery/ember/joinery.css once, for example in app/app.ts."
+    }
+  ]
+}

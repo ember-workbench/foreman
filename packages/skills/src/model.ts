@@ -92,37 +92,42 @@ function escapePointer(key: string): string {
   return key.replaceAll('~', '~0').replaceAll('/', '~1')
 }
 
+function metaIssues(meta: Record<string, unknown>): SkillIssue[] {
+  if (checkMeta(meta)) return []
+  return (checkMeta.errors ?? []).map(error => {
+    const extra = error.params['additionalProperty']
+    if (error.keyword === 'additionalProperties' && typeof extra === 'string') {
+      return { path: `/${escapePointer(extra)}`, message: 'is not a skill field' }
+    }
+    return { path: error.instancePath, message: error.message ?? 'is not valid' }
+  })
+}
+
+function fileIssues(path: string, text: unknown): SkillIssue[] {
+  const pointer = `/files/${escapePointer(path)}`
+  const issues: SkillIssue[] = []
+  if (!isSafeFilePath(path)) {
+    issues.push({ path: pointer, message: 'must be a relative path in the folder' })
+  }
+  if (typeof text !== 'string') issues.push({ path: pointer, message: 'must be a string' })
+  return issues
+}
+
+function filesIssues(files: unknown): SkillIssue[] {
+  if (files === undefined) return []
+  if (!isRecord(files)) return [{ path: '/files', message: 'must be an object' }]
+  return Object.entries(files).flatMap(([path, text]) => fileIssues(path, text))
+}
+
 /** Checks a value against the skill model. It does not change the value. */
 export function validateSkill(value: unknown): SkillValidation {
   if (!isRecord(value)) {
     return { ok: false, issues: [{ path: '', message: 'must be an object' }] }
   }
-  const issues: SkillIssue[] = []
   const { body, files, ...meta } = value
-  if (!checkMeta(meta)) {
-    for (const error of checkMeta.errors ?? []) {
-      const extra = error.params['additionalProperty']
-      if (error.keyword === 'additionalProperties' && typeof extra === 'string') {
-        issues.push({ path: `/${escapePointer(extra)}`, message: 'is not a skill field' })
-      } else {
-        issues.push({ path: error.instancePath, message: error.message ?? 'is not valid' })
-      }
-    }
-  }
+  const issues = metaIssues(meta)
   if (typeof body !== 'string') issues.push({ path: '/body', message: 'must be a string' })
-  if (files !== undefined) {
-    if (!isRecord(files)) {
-      issues.push({ path: '/files', message: 'must be an object' })
-    } else {
-      for (const [path, text] of Object.entries(files)) {
-        const pointer = `/files/${escapePointer(path)}`
-        if (!isSafeFilePath(path)) {
-          issues.push({ path: pointer, message: 'must be a relative path in the folder' })
-        }
-        if (typeof text !== 'string') issues.push({ path: pointer, message: 'must be a string' })
-      }
-    }
-  }
+  issues.push(...filesIssues(files))
   if (issues.length > 0) return { ok: false, issues }
   return { ok: true, skill: value as unknown as Skill }
 }

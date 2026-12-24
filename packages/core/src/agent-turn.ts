@@ -333,13 +333,8 @@ export class AgentTurn {
     if (this.#ended) return []
     const events = this.#stream()
     events.push(...this.#flush())
-    for (const call of this.#calls.values())
-      if (call.machine.can.cancel) events.push(this.#callEvent(call, 'cancel'))
-    if (this.turn.state.value === 'awaitingTool') {
-      for (const call of this.#calls.values())
-        if (this.turn.pendingTools.includes(call.request.id))
-          events.push(this.#turnEvent('receiveToolResult', call.request.id))
-    }
+    events.push(...this.#cancelCalls())
+    if (this.turn.state.value === 'awaitingTool') events.push(...this.#receivePending())
     events.push(this.#turnEvent('finish'))
     this.#end('stop', null)
     return events
@@ -373,6 +368,13 @@ export class AgentTurn {
     this.#ended = true
     this.#result.finishReason = reason
     this.#result.error = error
+  }
+
+  /** The `receiveToolResult` events of the calls that the turn still waits for. */
+  #receivePending(): AgentEvent[] {
+    return [...this.#calls.values()]
+      .filter(call => this.turn.pendingTools.includes(call.request.id))
+      .map(call => this.#turnEvent('receiveToolResult', call.request.id))
   }
 
   #cancelCalls(): AgentEvent[] {

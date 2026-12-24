@@ -19,6 +19,7 @@ import type {
 } from '@foreman-ts/core'
 import { HttpError, checkEmbeddings, readSse, streamHttp } from '@foreman-ts/core'
 import { TextToolCallScanner, repairArguments } from './repair'
+import type { TextToolCall } from './repair'
 
 /** The base URL of each known OpenAI-compatible endpoint. */
 export const OPENAI_COMPATIBLE_BASE_URLS = {
@@ -177,83 +178,92 @@ const FINISH: Record<string, FinishReason> = {
 
 const randomId = () => `call_${crypto.randomUUID().replaceAll('-', '').slice(0, 24)}`
 
-/** Maps the server-sent events of a chat completions stream to chunks. */
-export async function* parseOpenAIStream(
-  body: ReadableStream<Uint8Array>,
+interface StreamState {
+  calls: Map<string, PartialCall>
+  scanner: TextToolCallScanner | null
+  finish: string | null
+  usage: JsonObject | null
+}
+
+const streamError = (message: string, retryAfterMs?: number): ProviderChunk[] => [
+  retryAfterMs === undefined
+    ? { type: 'error', message }
+    : { type: 'error', message, retryAfterMs },
+  { type: 'finish', reason: 'error' },
+]
+
+/** The data of an event, or null when it is not a JSON object. */
+function parseEvent(text: string): JsonObject | null {
+  const data: JsonValue = JSON.parse(text)
+  return isObject(data) ? data : null
+}
+
+/** The message of the error of an event, or null when the event has no error. */
+function errorMessage(data: JsonObject): string | null {
+  if (!isObject(data.error)) return null
+  return str(data.error.message) || JSON.stringify(data.error)
+}
+
+/** The usage of an event. The usage of Groq is in `x_groq`. */
+function eventUsage(data: JsonObject, usage: JsonObject | null): JsonObject | null {
+  let found = usage
+  if (isObject(data.usage)) found = data.usage
+  if (isObject(data.x_groq) && isObject(data.x_groq.usage)) found = data.x_groq.usage
+  return found
+}
+
+/** The name of a call with a new piece. A piece that is the same as the name is not added. */
+const joinName = (name: string, piece: string): string =>
+  piece && piece !== name ? name + piece : name
+
+/** Adds the piece of one tool call to the partial calls. */
+function addToolCall(calls: Map<string, PartialCall>, item: JsonObject, position: number): void {
+  const key = typeof item.index === 'number' ? `${item.index}` : `${position}`
+  const call = calls.get(key) ?? { id: '', name: '', args: '' }
+  calls.set(key, call)
+  if (str(item.id)) call.id = str(item.id)
+  const fn = isObject(item.function) ? item.function : {}
+  call.name = joinName(call.name, str(fn.name))
+  if (isObject(fn.arguments)) call.args = fn.arguments
+  else if (typeof call.args === 'string') call.args += str(fn.arguments)
+}
+
+/** Adds the pieces of the tool calls of one delta to the partial calls. */
+function addToolCalls(calls: Map<string, PartialCall>, items: JsonValue[]): void {
+  for (const [position, item] of items.entries())
+    if (isObject(item)) addToolCall(calls, item, position)
+}
+
+/** Reads one event that is not an error. Gives the text that can go out now. */
+function readChoice(data: JsonObject, state: StreamState): string {
+  const choice = Array.isArray(data.choices) ? data.choices[0] : undefined
+  if (!isObject(choice)) return ''
+  const delta = isObject(choice.delta) ? choice.delta : {}
+  const text = str(delta.content)
+  const out = text && state.scanner ? state.scanner.push(text) : text
+  if (Array.isArray(delta.tool_calls)) addToolCalls(state.calls, delta.tool_calls)
+  if (typeof choice.finish_reason === 'string') state.finish = choice.finish_reason
+  return out
+}
+
+/** The arguments of a partial call, or undefined when they are not a JSON object. */
+function callArguments(call: PartialCall, repair: boolean): JsonObject | undefined {
+  if (typeof call.args !== 'string') return call.args
+  return repair ? repairArguments(call.args) : strictArguments(call.args)
+}
+
+/** The tool calls of the stream, and the number of them. Gives an error chunk for a bad call. */
+function* callChunks(
+  state: StreamState,
+  ended: { calls: TextToolCall[] },
   options: ParseOptions,
-): AsyncGenerator<ProviderChunk> {
-  const calls = new Map<string, PartialCall>()
-  const scanner = options.repairTools ? new TextToolCallScanner(options.repairTools) : null
-  let finish: string | null = null
-  let usage: JsonObject | null = null
-  let done = false
-
-  for await (const event of readSse(body)) {
-    if (event.data.trim() === '[DONE]') {
-      done = true
-      break
-    }
-    const data: JsonValue = JSON.parse(event.data)
-    if (!isObject(data)) continue
-    if (isObject(data.error)) {
-      const message = str(data.error.message) || JSON.stringify(data.error)
-      yield { type: 'error', message, retryAfterMs: 0 }
-      yield { type: 'finish', reason: 'error' }
-      return
-    }
-    if (isObject(data.usage)) usage = data.usage
-    if (isObject(data.x_groq) && isObject(data.x_groq.usage)) usage = data.x_groq.usage
-    const choice = Array.isArray(data.choices) ? data.choices[0] : undefined
-    if (!isObject(choice)) continue
-    const delta = isObject(choice.delta) ? choice.delta : {}
-    const text = str(delta.content)
-    if (text) {
-      const out = scanner ? scanner.push(text) : text
-      if (out) yield { type: 'text-delta', text: out }
-    }
-    if (Array.isArray(delta.tool_calls))
-      for (const [position, item] of delta.tool_calls.entries()) {
-        if (!isObject(item)) continue
-        const key = typeof item.index === 'number' ? `${item.index}` : `${position}`
-        const call = calls.get(key) ?? { id: '', name: '', args: '' }
-        calls.set(key, call)
-        if (str(item.id)) call.id = str(item.id)
-        const fn = isObject(item.function) ? item.function : {}
-        const name = str(fn.name)
-        if (name && name !== call.name) call.name = call.name ? call.name + name : name
-        if (isObject(fn.arguments)) call.args = fn.arguments
-        else if (typeof call.args === 'string') call.args += str(fn.arguments)
-      }
-    if (typeof choice.finish_reason === 'string') finish = choice.finish_reason
-  }
-
-  if (!done && finish === null) {
-    yield {
-      type: 'error',
-      message: 'The stream stopped before the end of the message.',
-      retryAfterMs: 0,
-    }
-    yield { type: 'finish', reason: 'error' }
-    return
-  }
-
-  const ended = scanner?.end() ?? { text: '', calls: [] }
-  if (ended.text) yield { type: 'text-delta', text: ended.text }
+): Generator<ProviderChunk, number> {
   let count = 0
-  for (const call of calls.values()) {
-    const args =
-      typeof call.args !== 'string'
-        ? call.args
-        : options.repairTools
-          ? repairArguments(call.args)
-          : strictArguments(call.args)
+  for (const call of state.calls.values()) {
+    const args = callArguments(call, Boolean(options.repairTools))
     if (!args) {
-      yield {
-        type: 'error',
-        message: `The arguments of the tool call ${call.name} are not JSON: ${call.args}`,
-      }
-      yield { type: 'finish', reason: 'error' }
-      return
+      yield* streamError(`The arguments of the tool call ${call.name} are not JSON: ${call.args}`)
+      return -1
     }
     count += 1
     yield {
@@ -267,19 +277,75 @@ export async function* parseOpenAIStream(
     count += 1
     yield { type: 'tool-call', id: options.newToolCallId(), ...call }
   }
-  if (usage)
-    yield {
-      type: 'usage',
-      inputTokens: num(usage.prompt_tokens),
-      outputTokens: num(usage.completion_tokens),
-      cacheReadTokens: isObject(usage.prompt_tokens_details)
-        ? num(usage.prompt_tokens_details.cached_tokens)
-        : 0,
-    }
-  // With no call, a `tool_calls` finish is a stop. With calls, the finish is `tool-use` (some
-  // servers send `stop`).
+  return count
+}
+
+function usageChunk(usage: JsonObject): ProviderChunk {
+  return {
+    type: 'usage',
+    inputTokens: num(usage.prompt_tokens),
+    outputTokens: num(usage.completion_tokens),
+    cacheReadTokens: isObject(usage.prompt_tokens_details)
+      ? num(usage.prompt_tokens_details.cached_tokens)
+      : 0,
+  }
+}
+
+/**
+ * With no call, a `tool_calls` finish is a stop. With calls, the finish is `tool-use` (some
+ * servers send `stop`).
+ */
+function finishReason(finish: string | null, count: number): FinishReason {
+  if (count > 0) return 'tool-use'
   const reason = FINISH[finish ?? 'stop'] ?? 'stop'
-  yield { type: 'finish', reason: count > 0 ? 'tool-use' : reason === 'tool-use' ? 'stop' : reason }
+  return reason === 'tool-use' ? 'stop' : reason
+}
+
+/** The chunks after the last event: the held text, the calls, the usage and the finish. */
+function* endChunks(state: StreamState, options: ParseOptions): Generator<ProviderChunk> {
+  const ended = state.scanner?.end() ?? { text: '', calls: [] }
+  if (ended.text) yield { type: 'text-delta', text: ended.text }
+  const count = yield* callChunks(state, ended, options)
+  if (count < 0) return
+  if (state.usage) yield usageChunk(state.usage)
+  yield { type: 'finish', reason: finishReason(state.finish, count) }
+}
+
+/** Maps the server-sent events of a chat completions stream to chunks. */
+export async function* parseOpenAIStream(
+  body: ReadableStream<Uint8Array>,
+  options: ParseOptions,
+): AsyncGenerator<ProviderChunk> {
+  const state: StreamState = {
+    calls: new Map(),
+    scanner: options.repairTools ? new TextToolCallScanner(options.repairTools) : null,
+    finish: null,
+    usage: null,
+  }
+  let done = false
+
+  for await (const event of readSse(body)) {
+    if (event.data.trim() === '[DONE]') {
+      done = true
+      break
+    }
+    const data = parseEvent(event.data)
+    if (!data) continue
+    const failure = errorMessage(data)
+    if (failure !== null) {
+      yield* streamError(failure, 0)
+      return
+    }
+    state.usage = eventUsage(data, state.usage)
+    const out = readChoice(data, state)
+    if (out) yield { type: 'text-delta', text: out }
+  }
+
+  if (!done && state.finish === null) {
+    yield* streamError('The stream stopped before the end of the message.', 0)
+    return
+  }
+  yield* endChunks(state, options)
 }
 
 function strictArguments(text: string): JsonObject | undefined {

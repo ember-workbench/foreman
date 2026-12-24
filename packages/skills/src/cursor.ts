@@ -51,6 +51,19 @@ function writeValue(value: string): string {
   return /[\n\r]|^["'\s[{]|\s$/.test(value) ? JSON.stringify(value) : value
 }
 
+function ruleName(options: DecodeOptions): string {
+  return options.name ?? (options.path ? slugName(baseName(options.path, '.mdc')) : '')
+}
+
+function ruleDescription(described: unknown, body: string, options: DecodeOptions): string {
+  if (typeof described === 'string' && described !== '') return described
+  return options.description ?? firstLine(body) ?? 'A Cursor rule.'
+}
+
+function isAlways(value: unknown): boolean {
+  return value === true || value === 'true'
+}
+
 export const cursorRule: SkillCodec<string> = {
   format: 'cursor',
 
@@ -73,16 +86,12 @@ export const cursorRule: SkillCodec<string> = {
   decode(text, options: DecodeOptions = {}) {
     const { matter, body } = splitFrontmatter(text)
     const fields = matter === null ? {} : readFields(matter)
-    const name = options.name ?? (options.path ? slugName(baseName(options.path, '.mdc')) : '')
-    const described = fields['description']
-    const description =
-      typeof described === 'string' && described !== ''
-        ? described
-        : (options.description ?? firstLine(body) ?? 'A Cursor rule.')
+    const name = ruleName(options)
+    const description = ruleDescription(fields['description'], body, options)
     const skill: Skill = { name, description, body }
     const triggers = globTriggers(fields['globs'])
     if (triggers) skill.triggers = triggers
-    if (fields['alwaysApply'] === true || fields['alwaysApply'] === 'true') skill.pinned = true
+    if (isAlways(fields['alwaysApply'])) skill.pinned = true
     return canonicalSkill(parseSkill(skill, CONTEXT))
   },
 }

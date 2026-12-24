@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import type { Listening, ForemanServer, ListenOptions } from '@foreman-ts/server'
 import { ForemanApi, isObject } from './api'
 import type { Fetch } from './api'
+import type { CopyIo } from './copy'
 
 export interface CliIo {
   /** Sends the HTTP requests. Default: the global `fetch`. */
@@ -32,6 +33,8 @@ export interface CliIo {
   interrupt?: (listener: () => void) => () => void
   /** Loads a module by its file URL. Default: `import()`. */
   importModule?: (url: string) => Promise<unknown>
+  /** The registry, the prompt and the installer of `add` and `list`. Default: the process. */
+  copy?: CopyIo
 }
 
 /** An error that the CLI shows as `foreman: <message>`, with the exit code 1. */

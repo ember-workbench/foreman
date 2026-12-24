@@ -17,6 +17,13 @@ import '@ember-joinery/ember/joinery.css'
 
 Add `@foreman-ts/inspector` for the inspector panel.
 
+Or copy the source of the components into your app, so that you can change them
+([Copy the source](copy.md)):
+
+```bash
+npx @foreman-ts/cli add chat
+```
+
 ## The Node server
 
 ```bash

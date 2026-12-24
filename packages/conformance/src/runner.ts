@@ -45,7 +45,14 @@ export interface SuiteReport {
   failed: number
 }
 
-function headersFor(auth: Auth, tokens: Tokens, hasBody: boolean, extra: Record<string, string>) {
+interface HeaderInput {
+  auth: Auth
+  tokens: Tokens
+  hasBody: boolean
+  extra: Record<string, string>
+}
+
+function headersFor({ auth, tokens, hasBody, extra }: HeaderInput) {
   const headers: Record<string, string> = {
     accept: MEDIA_TYPE,
     [VERSION_HEADER.toLowerCase()]: String(PROTOCOL_VERSION),
@@ -58,6 +65,62 @@ function headersFor(auth: Auth, tokens: Tokens, hasBody: boolean, extra: Record<
 
 type StepResult = { ok: true; captures: Captures } | { ok: false; path: string; message: string }
 
+const fail = (path: string, message: string): StepResult => ({ ok: false, path, message })
+
+/** What one step needs to build its request. */
+interface Sending {
+  captures: Captures
+  tokens: Tokens
+  baseUrl: string
+}
+
+/** The URL, the method, the headers and the body of the request of one step. */
+function buildRequest(step: CaseStep, { captures, tokens, baseUrl }: Sending) {
+  const { request } = step
+  const body =
+    request.body === undefined ? undefined : JSON.stringify(interpolate(request.body, captures))
+  const headers = headersFor({
+    auth: request.auth ?? 'valid',
+    tokens,
+    hasBody: body !== undefined,
+    extra: interpolate(request.headers ?? {}, captures),
+  })
+  const url = `${baseUrl.replace(/\/$/, '')}${interpolate(request.path, captures)}`
+  return { url, method: request.method, headers, ...(body === undefined ? {} : { body }) }
+}
+
+/** Matches the body of the answer. */
+async function checkBody(
+  expected: unknown,
+  response: Response,
+  captures: Captures,
+): Promise<StepResult> {
+  let json: unknown
+  try {
+    json = JSON.parse(await response.text()) as unknown
+  } catch {
+    return fail('body', 'is not JSON')
+  }
+  const result = match(expected, json, captures)
+  if (!result.ok) return fail(result.path ? `body.${result.path}` : 'body', result.message)
+  return { ok: true, captures: result.captures }
+}
+
+/** Matches each expected header of the answer. */
+function checkHeaders(
+  expected: Record<string, string>,
+  response: Response,
+  captures: Captures,
+): StepResult {
+  for (const [name, value] of Object.entries(expected)) {
+    const actual = response.headers.get(name)
+    const result = match({ [name]: value }, actual === null ? {} : { [name]: actual }, captures)
+    if (!result.ok) return fail(`headers.${result.path}`, result.message)
+    captures = result.captures
+  }
+  return { ok: true, captures }
+}
+
 /** Sends the request of one step and matches the answer. */
 async function runStep(
   step: CaseStep,
@@ -66,42 +129,17 @@ async function runStep(
   options: RunOptions,
 ): Promise<StepResult> {
   const fetch: FetchLike = options.fetch ?? ((url, init) => globalThis.fetch(url, init))
-  const fail = (path: string, message: string): StepResult => ({ ok: false, path, message })
-  const { request, expect } = step
-  const body =
-    request.body === undefined ? undefined : JSON.stringify(interpolate(request.body, captures))
-  const headers = headersFor(
-    request.auth ?? 'valid',
-    tokens,
-    body !== undefined,
-    interpolate(request.headers ?? {}, captures),
-  )
-  const url = `${options.baseUrl.replace(/\/$/, '')}${interpolate(request.path, captures)}`
-  const response = await fetch(url, {
-    method: request.method,
-    headers,
-    ...(body === undefined ? {} : { body }),
-  })
+  const { expect } = step
+  const { url, ...init } = buildRequest(step, { captures, tokens, baseUrl: options.baseUrl })
+  const response = await fetch(url, init)
   if (response.status !== expect.status)
     return fail('status', `expected ${expect.status}, got ${response.status}`)
   if (expect.body !== undefined) {
-    let json: unknown
-    try {
-      json = JSON.parse(await response.text()) as unknown
-    } catch {
-      return fail('body', 'is not JSON')
-    }
-    const result = match(expect.body, json, captures)
-    if (!result.ok) return fail(result.path ? `body.${result.path}` : 'body', result.message)
+    const result = await checkBody(expect.body, response, captures)
+    if (!result.ok) return result
     captures = result.captures
   }
-  for (const [name, expected] of Object.entries(expect.headers ?? {})) {
-    const actual = response.headers.get(name)
-    const result = match({ [name]: expected }, actual === null ? {} : { [name]: actual }, captures)
-    if (!result.ok) return fail(`headers.${result.path}`, result.message)
-    captures = result.captures
-  }
-  return { ok: true, captures }
+  return checkHeaders(expect.headers ?? {}, response, captures)
 }
 
 /**

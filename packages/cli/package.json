@@ -1,23 +1,24 @@
 {
   "name": "@foreman-ts/cli",
   "version": "0.2.0",
-  "description": "The foreman CLI: register tools, rules, skills, agents, providers, MCP servers, hooks and liveries, chat in the terminal, run a dev server and a bridge.",
+  "description": "The foreman CLI: manage the registry, chat in the terminal, run a dev server and a bridge, and copy the source of the components into your app (`npx @foreman-ts/cli add chat`).",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/joegaudet/foreman.git",
+    "url": "git+https://github.com/ember-workbench/foreman.git",
     "directory": "packages/cli"
   },
   "homepage": "https://joegaudet.com/foreman/",
-  "bugs": "https://github.com/joegaudet/foreman/issues",
+  "bugs": "https://github.com/ember-workbench/foreman/issues",
   "keywords": [
     "ember",
     "agents",
     "llm",
     "chat",
     "cli",
-    "workbench"
+    "workbench",
+    "shadcn"
   ],
   "type": "module",
   "types": "./dist/index.d.ts",
@@ -37,13 +38,17 @@
   },
   "files": [
     "dist",
+    "lib",
+    "registry",
     "CHANGELOG.md",
     "README.md",
     "LICENSE"
   ],
   "sideEffects": false,
   "scripts": {
-    "build": "tsc --build --force && tsup"
+    "build": "tsc --build --force && tsup && node lib/build-registry.mjs",
+    "prepack": "node lib/build-registry.mjs",
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@dovetail-ts/core": "^1.0.0",

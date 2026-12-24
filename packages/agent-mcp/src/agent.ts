@@ -62,12 +62,19 @@ export function agentToolArguments(history: readonly ProviderMessage[]): JsonObj
 /** The values of a form, in the types that an elicitation answer takes. */
 function contentOf(values: JsonObject): ElicitResult['content'] {
   const content: NonNullable<ElicitResult['content']> = {}
-  for (const [key, value] of Object.entries(values))
-    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
-      content[key] = value
-    else if (Array.isArray(value) && value.every(item => typeof item === 'string'))
-      content[key] = value
+  for (const [key, value] of Object.entries(values)) {
+    const entry = elicitValueOf(value)
+    if (entry !== undefined) content[key] = entry
+  }
   return content
+}
+
+/** A value in a type that an elicitation answer takes, or undefined for another value. */
+function elicitValueOf(value: unknown): string | number | boolean | string[] | undefined {
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+    return value
+  if (Array.isArray(value) && value.every(item => typeof item === 'string')) return value
+  return undefined
 }
 
 /** The tool call of an approval elicitation, or null for another elicitation. */
@@ -80,6 +87,90 @@ function toolCallOf(
     id: call.id,
     name: call.name,
     arguments: isRecord(call.arguments) ? (call.arguments as JsonObject) : {},
+  }
+}
+
+/** What one turn of the agent keeps while it reads the items of its queue. */
+interface TurnContext {
+  config: McpAgentConfig
+  input: TurnInput
+  options: RunOptions
+  turn: AgentTurn
+  /** True when a progress notification gave text. */
+  streamed: boolean
+  /** The number of forms that the turn asked for. */
+  forms: number
+}
+
+/** Calls the agent tool. The progress, the end and the error go to the queue. */
+function startRemoteCall(client: McpClient, context: TurnContext, queue: AsyncQueue<Item>): void {
+  client
+    .callTool(context.config.tool, agentToolArguments(context.input.history), {
+      signal: context.turn.signal,
+      onProgress: text => queue.push({ kind: 'text', text }),
+    })
+    .then(
+      result => queue.push({ kind: 'end', ok: result.ok, text: result.text }),
+      (error: unknown) => queue.push({ kind: 'error', error }),
+    )
+}
+
+/** Answers a form elicitation: the `elicit` function, a form step of the turn, or a decline. */
+async function* answerForm(
+  context: TurnContext,
+  request: McpElicitation,
+): AsyncGenerator<AgentEvent, ElicitResult> {
+  const { config, input, options, turn } = context
+  if (config.elicit) return await config.elicit(request, turn.signal)
+  if (request.mode === 'url' || !options.form) return { action: 'decline' }
+  context.forms += 1
+  const filled = yield* turn.askForm(
+    `${input.turnId}-form-${context.forms}`,
+    request.message,
+    request.requestedSchema as JsonObject,
+  )
+  return filled.submitted
+    ? { action: 'accept', content: contentOf(filled.values) }
+    : { action: 'decline' }
+}
+
+/** Asks the person to approve the tool call of an approval elicitation. */
+async function* answerApproval(
+  turn: AgentTurn,
+  call: NonNullable<ReturnType<typeof toolCallOf>>,
+): AsyncGenerator<AgentEvent, ElicitResult> {
+  if (!turn.hasCall(call.id))
+    yield* turn.toolCall(call.id, call.name, call.arguments, { defer: true })
+  const approved = yield* turn.approveCall(call.id)
+  // The remote agent runs the call and keeps its result.
+  if (approved)
+    yield* turn.toolResult(call.id, {
+      ok: true,
+      value: 'The person approved the call. The remote agent runs it.',
+    })
+  return { action: approved ? 'accept' : 'decline' }
+}
+
+/** Reads one item of the queue. It gives true when the remote turn ended. */
+async function* handleItem(context: TurnContext, item: Item): AsyncGenerator<AgentEvent, boolean> {
+  switch (item.kind) {
+    case 'error':
+      throw new Error(errorText(item.error))
+    case 'end':
+      if (!item.ok) throw new Error(item.text || 'The remote agent failed.')
+      if (!context.streamed) yield* context.turn.text(item.text)
+      return true
+    case 'text':
+      context.streamed = true
+      yield* context.turn.text(item.text)
+      return false
+    case 'elicit': {
+      const call = toolCallOf(item.request)
+      item.answer(
+        call ? yield* answerApproval(context.turn, call) : yield* answerForm(context, item.request),
+      )
+      return false
+    }
   }
 }
 
@@ -128,60 +219,10 @@ export class McpAgent implements Agent {
       const client = await getClient()
       const queue = new AsyncQueue<Item>()
       setActive(queue)
-      let streamed = false
-      let forms = 0
-      client
-        .callTool(config.tool, agentToolArguments(input.history), {
-          signal: turn.signal,
-          onProgress: text => queue.push({ kind: 'text', text }),
-        })
-        .then(
-          result => queue.push({ kind: 'end', ok: result.ok, text: result.text }),
-          (error: unknown) => queue.push({ kind: 'error', error }),
-        )
+      const context: TurnContext = { config, input, options, turn, streamed: false, forms: 0 }
+      startRemoteCall(client, context, queue)
       try {
-        for (;;) {
-          const item = await queue.next()
-          if (item.kind === 'error') throw new Error(errorText(item.error))
-          if (item.kind === 'end') {
-            if (!item.ok) throw new Error(item.text || 'The remote agent failed.')
-            if (!streamed) yield* turn.text(item.text)
-            return
-          }
-          if (item.kind === 'text') {
-            streamed = true
-            yield* turn.text(item.text)
-            continue
-          }
-          const call = toolCallOf(item.request)
-          if (!call) {
-            if (config.elicit) item.answer(await config.elicit(item.request, turn.signal))
-            else if (item.request.mode !== 'url' && options.form) {
-              forms += 1
-              const filled = yield* turn.askForm(
-                `${input.turnId}-form-${forms}`,
-                item.request.message,
-                item.request.requestedSchema as JsonObject,
-              )
-              item.answer(
-                filled.submitted
-                  ? { action: 'accept', content: contentOf(filled.values) }
-                  : { action: 'decline' },
-              )
-            } else item.answer({ action: 'decline' })
-            continue
-          }
-          if (!turn.hasCall(call.id))
-            yield* turn.toolCall(call.id, call.name, call.arguments, { defer: true })
-          const approved = yield* turn.approveCall(call.id)
-          // The remote agent runs the call and keeps its result.
-          if (approved)
-            yield* turn.toolResult(call.id, {
-              ok: true,
-              value: 'The person approved the call. The remote agent runs it.',
-            })
-          item.answer({ action: approved ? 'accept' : 'decline' })
-        }
+        while (!(yield* handleItem(context, await queue.next())));
       } finally {
         setActive(null)
       }

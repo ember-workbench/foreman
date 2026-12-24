@@ -25,7 +25,10 @@ module('Unit | routablePath', function () {
     assert.strictEqual(routablePath('/foreman/', HERE, ROOT), undefined, 'the project site')
     assert.strictEqual(routablePath('/foreman/demo/', HERE, ROOT), undefined, 'the demo')
     assert.strictEqual(routablePath('/real-enums/', HERE, ROOT), undefined)
-    assert.strictEqual(routablePath('https://github.com/joegaudet/foreman', HERE, ROOT), undefined)
+    assert.strictEqual(
+      routablePath('https://github.com/ember-workbench/foreman', HERE, ROOT),
+      undefined,
+    )
   })
 
   test('a jump to a heading on this page is left to the browser', function (assert) {

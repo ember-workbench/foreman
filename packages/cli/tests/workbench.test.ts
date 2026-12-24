@@ -19,7 +19,7 @@ describe('the workbench plugin', () => {
     expect(plugin.version).toBe((pkg as { version: string }).version)
   })
 
-  it('lists the commands of the foreman program', () => {
+  it('lists the commands of the foreman program, the copy commands included', () => {
     expect(plugin.commands().map(command => command.name)).toEqual([
       'provider',
       'tool',
@@ -35,6 +35,8 @@ describe('the workbench plugin', () => {
       'bridge',
       'eval',
       'whoami',
+      'add',
+      'list',
     ])
     for (const command of plugin.commands()) expect(command.summary).not.toBe('')
   })

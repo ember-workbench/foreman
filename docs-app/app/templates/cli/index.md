@@ -2,7 +2,8 @@
 
 `@foreman-ts/cli` is the `foreman` binary. It registers and manages the resources of the
 registry, applies a config file, chats with an agent in the terminal, runs evals, runs a local
-dev server, and runs a tool bridge on a developer machine. It is also a plugin of the `workbench` CLI.
+dev server, and runs a tool bridge on a developer machine. It also copies the source of the Ember
+components into your app. It is also a plugin of the `workbench` CLI.
 
 ```bash
 npm install --global @foreman-ts/cli
@@ -20,7 +21,7 @@ The flags come first.
 ## The registry
 
 Each kind has `add`, `list`, `show` and `remove`: `tool`, `rule`, `skill`, `agent`, `provider`,
-`mcp`, `hook` and `livery`.
+`mcp`, `hook` and `livery`. The kind comes first: `foreman tool add`, not `foreman add`.
 
 ```bash
 foreman provider add anthropic --kind anthropic --credential-ref vault:anthropic
@@ -34,6 +35,22 @@ foreman rule remove style
 
 The flags of `add` come from the protocol: `foreman <kind> add --help` shows them. `@<path>`
 reads a value from a file. A relationship takes a name or an id.
+
+## Copy the source of the components
+
+`foreman add` and `foreman list`, with no kind, do not use a server. `foreman add` copies the
+source of an Ember component into your app, as the `add` command of shadcn/ui does.
+`foreman list` shows the components.
+
+```bash
+foreman list
+foreman add chat
+foreman add composer --dry-run
+foreman add --help
+```
+
+[Copy the source](../getting-started/copy.md) has the components, the options and the update
+steps.
 
 ## Apply a config file
 
@@ -133,4 +150,5 @@ A tool with `execution: 'bridge'` runs on the machine of the developer. See
 
 `@foreman-ts/cli/workbench` is the plugin of the `workbench` CLI (contract version 1):
 `workbench foreman <command>` runs a `foreman` command. The plugin gives the version of the
-package from its `package.json`, and lists each command, `eval` and `whoami` included.
+package from its `package.json`, and lists each command, `eval`, `whoami`, `add` and `list`
+included.

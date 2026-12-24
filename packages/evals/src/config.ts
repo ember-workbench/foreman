@@ -77,7 +77,39 @@ function needle(spec: { text?: string; pattern?: string; flags?: string }, where
   throw new Error(`runEval: ${where} needs "text" or "pattern".`)
 }
 
-function checkOf(spec: CheckSpec, config: EvalConfig, where: string): Check {
+function turnStateOf(spec: CheckSpec & { type: 'turnState' }, where: string): Check {
+  const state = TURN_STATES.find(item => item === spec.state)
+  if (state === undefined)
+    throw new Error(`runEval: ${where} needs a "state" of ${TURN_STATES.join(', ')}.`)
+  return turnState(state)
+}
+
+function maxCheckOf(spec: CheckSpec & { type: keyof typeof MAX_CHECKS }, where: string): Check {
+  if (typeof spec.max !== 'number') throw new Error(`runEval: ${where} needs a number "max".`)
+  return MAX_CHECKS[spec.type](spec.max)
+}
+
+function judgeCheckOf(
+  spec: CheckSpec & { type: 'judge' },
+  config: EvalConfig,
+  where: string,
+): Check {
+  if (!config.judge)
+    throw new Error(`runEval: ${where} is a judge check, and the config has no judge.`)
+  return llmJudge({
+    ...config.judge,
+    rubric: field(spec.rubric, 'rubric', where),
+    ...(spec.name === undefined ? {} : { name: spec.name }),
+  })
+}
+
+function basicCheckOf(
+  spec: Extract<
+    CheckSpec,
+    { type: 'textContains' | 'textExcludes' | 'toolCalled' | 'toolNotCalled' }
+  >,
+  where: string,
+): Check {
   switch (spec.type) {
     case 'textContains':
       return textContains(needle(spec, where))
@@ -87,31 +119,27 @@ function checkOf(spec: CheckSpec, config: EvalConfig, where: string): Check {
       return toolCalled(field(spec.name, 'name', where), spec.arguments)
     case 'toolNotCalled':
       return toolNotCalled(field(spec.name, 'name', where))
-    case 'turnState': {
-      const state = TURN_STATES.find(item => item === spec.state)
-      if (state === undefined)
-        throw new Error(`runEval: ${where} needs a "state" of ${TURN_STATES.join(', ')}.`)
-      return turnState(state)
+    default: {
+      const type: unknown = (spec as { type?: unknown }).type
+      throw new Error(`runEval: ${where} has the unknown type ${JSON.stringify(type)}.`)
     }
+  }
+}
+
+function checkOf(spec: CheckSpec, config: EvalConfig, where: string): Check {
+  switch (spec.type) {
+    case 'turnState':
+      return turnStateOf(spec, where)
     case 'maxSteps':
     case 'maxInputTokens':
     case 'maxOutputTokens':
     case 'maxCostUsd':
     case 'maxDurationMs':
-      if (typeof spec.max !== 'number') throw new Error(`runEval: ${where} needs a number "max".`)
-      return MAX_CHECKS[spec.type](spec.max)
+      return maxCheckOf(spec, where)
     case 'judge':
-      if (!config.judge)
-        throw new Error(`runEval: ${where} is a judge check, and the config has no judge.`)
-      return llmJudge({
-        ...config.judge,
-        rubric: field(spec.rubric, 'rubric', where),
-        ...(spec.name === undefined ? {} : { name: spec.name }),
-      })
-    default: {
-      const type: unknown = (spec as { type?: unknown }).type
-      throw new Error(`runEval: ${where} has the unknown type ${JSON.stringify(type)}.`)
-    }
+      return judgeCheckOf(spec, config, where)
+    default:
+      return basicCheckOf(spec, where)
   }
 }
 

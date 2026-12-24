@@ -129,6 +129,38 @@ function historyOf(input: EvalCase['input']): ProviderMessage[] {
     : [...input]
 }
 
+interface Seen {
+  events: AgentEvent[]
+  toolCalls: CaseToolCall[]
+  text: string
+  result: TurnResult | null
+}
+
+function note(seen: Seen, event: AgentEvent): void {
+  seen.events.push(event)
+  if (event.type === 'text-delta') seen.text += event.text
+  else if (event.type === 'tool-call')
+    seen.toolCalls.push({ id: event.toolCall, name: event.name, arguments: event.arguments })
+  else if (event.type === 'done') seen.result = event.result
+}
+
+async function collect(
+  options: EvalOptions,
+  evalCase: EvalCase,
+  index: number,
+  seen: Seen,
+): Promise<void> {
+  const agent = agentOf(options, evalCase)
+  const run = agent.run(
+    { turnId: `eval-${index + 1}`, history: historyOf(evalCase.input) },
+    {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(evalCase.approve === undefined ? {} : { approve: evalCase.approve }),
+    },
+  )
+  for await (const event of run) note(seen, event)
+}
+
 /** Runs one case and gives what it did. An agent that throws gives a failed result. */
 async function runCase(
   options: EvalOptions,
@@ -137,35 +169,18 @@ async function runCase(
   now: () => number,
 ): Promise<CaseRun> {
   const start = now()
-  const events: AgentEvent[] = []
-  const toolCalls: CaseToolCall[] = []
-  let text = ''
-  let result: TurnResult | null = null
+  const seen: Seen = { events: [], toolCalls: [], text: '', result: null }
   try {
-    const agent = agentOf(options, evalCase)
-    const run = agent.run(
-      { turnId: `eval-${index + 1}`, history: historyOf(evalCase.input) },
-      {
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
-        ...(evalCase.approve === undefined ? {} : { approve: evalCase.approve }),
-      },
-    )
-    for await (const event of run) {
-      events.push(event)
-      if (event.type === 'text-delta') text += event.text
-      else if (event.type === 'tool-call')
-        toolCalls.push({ id: event.toolCall, name: event.name, arguments: event.arguments })
-      else if (event.type === 'done') result = event.result
-    }
+    await collect(options, evalCase, index, seen)
   } catch (error) {
-    result = emptyResult(error instanceof Error ? error.message : String(error))
+    seen.result = emptyResult(error instanceof Error ? error.message : String(error))
   }
   return {
     case: evalCase,
-    text,
-    toolCalls,
-    events,
-    result: result ?? emptyResult('The agent gave no done event.'),
+    text: seen.text,
+    toolCalls: seen.toolCalls,
+    events: seen.events,
+    result: seen.result ?? emptyResult('The agent gave no done event.'),
     durationMs: now() - start,
   }
 }
@@ -175,6 +190,43 @@ function addUsage(total: Required<Usage>, usage: Usage): void {
   total.outputTokens += usage.outputTokens
   total.cacheReadTokens += usage.cacheReadTokens ?? 0
   total.cacheWriteTokens += usage.cacheWriteTokens ?? 0
+}
+
+async function runChecks(
+  evalCase: EvalCase,
+  run: CaseRun,
+): Promise<{ checks: CheckResult[]; judgeCostUsd: number }> {
+  const checks: CheckResult[] = []
+  let judgeCostUsd = 0
+  for (const check of evalCase.checks) {
+    const outcome = await check.test(run)
+    if (outcome === true) checks.push({ name: check.name, pass: true, message: '' })
+    else if (typeof outcome === 'string')
+      checks.push({ name: check.name, pass: false, message: outcome })
+    else {
+      judgeCostUsd += outcome.costUsd
+      checks.push({ name: check.name, ...outcome })
+    }
+  }
+  return { checks, judgeCostUsd }
+}
+
+function caseReport(evalCase: EvalCase, run: CaseRun, checks: CheckResult[]): CaseReport {
+  const usage = emptyUsage()
+  addUsage(usage, run.result.usage)
+  return {
+    name: evalCase.name,
+    pass: run.result.error === null && checks.every(result => result.pass),
+    checks,
+    text: run.text,
+    toolCalls: run.toolCalls,
+    state: run.result.state,
+    error: run.result.error,
+    steps: run.result.steps,
+    usage,
+    costUsd: run.result.costUsd,
+    durationMs: run.durationMs,
+  }
 }
 
 /** Runs each case in order, and gives the report. */
@@ -188,35 +240,12 @@ export async function runEvals(options: EvalOptions): Promise<EvalReport> {
   for (const [index, evalCase] of options.cases.entries()) {
     if (options.signal?.aborted) break
     const run = await runCase(options, evalCase, index, now)
-    const checks: CheckResult[] = []
-    for (const check of evalCase.checks) {
-      const outcome = await check.test(run)
-      if (outcome === true) checks.push({ name: check.name, pass: true, message: '' })
-      else if (typeof outcome === 'string')
-        checks.push({ name: check.name, pass: false, message: outcome })
-      else {
-        judgeCostUsd += outcome.costUsd
-        checks.push({ name: check.name, ...outcome })
-      }
-    }
-    const caseUsage = emptyUsage()
-    addUsage(caseUsage, run.result.usage)
+    const { checks, judgeCostUsd: judged } = await runChecks(evalCase, run)
+    judgeCostUsd += judged
     addUsage(usage, run.result.usage)
     costUsd += run.result.costUsd
     durationMs += run.durationMs
-    cases.push({
-      name: evalCase.name,
-      pass: run.result.error === null && checks.every(result => result.pass),
-      checks,
-      text: run.text,
-      toolCalls: run.toolCalls,
-      state: run.result.state,
-      error: run.result.error,
-      steps: run.result.steps,
-      usage: caseUsage,
-      costUsd: run.result.costUsd,
-      durationMs: run.durationMs,
-    })
+    cases.push(caseReport(evalCase, run, checks))
   }
   const passed = cases.filter(result => result.pass).length
   return {

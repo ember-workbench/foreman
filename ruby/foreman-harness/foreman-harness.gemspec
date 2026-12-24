@@ -13,8 +13,8 @@ Gem::Specification.new do |spec|
   spec.license = "MIT"
   spec.required_ruby_version = ">= 3.3"
 
-  spec.metadata["source_code_uri"] = "https://github.com/joegaudet/foreman/tree/main/ruby/foreman-harness"
-  spec.metadata["bug_tracker_uri"] = "https://github.com/joegaudet/foreman/issues"
+  spec.metadata["source_code_uri"] = "https://github.com/ember-workbench/foreman/tree/main/ruby/foreman-harness"
+  spec.metadata["bug_tracker_uri"] = "https://github.com/ember-workbench/foreman/issues"
   spec.metadata["rubygems_mfa_required"] = "true"
 
   spec.files = Dir["lib/**/*.rb", "data/*.json", "README.md"]

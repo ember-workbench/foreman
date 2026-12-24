@@ -2,17 +2,79 @@
 
 The `foreman` CLI. It registers and manages tools, rules, skills, agents, providers, MCP servers,
 hooks and liveries on a Foreman server, chats with an agent in the terminal, runs evals, runs a local
-dev server, and runs a tool bridge on a developer machine. It is also a plugin for the `workbench`
-CLI.
+dev server, and runs a tool bridge on a developer machine. It also copies the source of the Ember
+components into your app, as the `add` command of shadcn/ui does. It is also a plugin for the
+`workbench` CLI.
 
 ```bash
 npm install --global @foreman-ts/cli
 ```
 
+## Copy the source of the components
+
+`foreman add` copies the source of a Foreman Ember component into your app. `foreman list`
+shows the components. These two commands do not use a server. They are not the registry
+commands `foreman <kind> add` and `foreman <kind> list`.
+
+```bash
+npx @foreman-ts/cli add chat
+npx @foreman-ts/cli list
+```
+
+Use `npx @foreman-ts/cli`, or `foreman` when the CLI is installed. Do not use `npx foreman`:
+the npm package `foreman` is a different tool.
+
+`add chat` writes the Chat into `app/foreman/`. It also writes the parts that the Chat uses
+(Thread, Turn, Composer, TurnBar, AgentPicker, SkillsPanel, ToolCall, Approval, Presence,
+Markdown), the `ChatSession` and each file that they import. Then it installs the npm packages
+that the copies import, for example `@ember-joinery/ember` and `@foreman-ts/protocol`. You own
+the copies. Change them as necessary.
+
+The components are `chat`, `thread`, `turn`, `composer`, `turn-bar`, `agent-picker`,
+`skills-panel`, `tool-call`, `approval`, `presence`, `markdown`, `voice-button`,
+`speech-indicator`, `livery`, `launcher` and `inspector`. `styles` is the style sheet of the
+chat, `chat/chat.css`: copy it, and import it once in your app.
+
+- The copies are TypeScript (`.gts` and `.ts`). Your app needs TypeScript and
+  `@babel/plugin-transform-typescript`.
+- A copy of the Chat has its own `ChatSession` (`chat/session.ts`). Make the session from your
+  copy. The connections `ForemanFeed` and `LocalConnection` stay in `@foreman-ts/ember`, and
+  they work with your copy.
+- A copy of the inspector imports the types of `@foreman-ts/ember`. To use it with your copy of
+  the Chat, change those imports to your copy.
+- The harnesses of `@foreman-ts/test-support` find your copies, because the copies keep the
+  `data-test` attributes.
+
+| Option          | Short | What it does                                                                      |
+| --------------- | ----- | --------------------------------------------------------------------------------- |
+| `--yes`         | `-y`  | Do not ask. Files that you changed stay as they are.                              |
+| `--overwrite`   | `-o`  | Overwrite the files that exist                                                    |
+| `--cwd <cwd>`   | `-c`  | The folder of your app (default: the current folder)                              |
+| `--all`         | `-a`  | Add all the components                                                            |
+| `--path <path>` | `-p`  | The folder of the copies (default: the path in `foreman.json`, or `app/foreman`)  |
+| `--silent`      | `-s`  | Show no output                                                                    |
+| `--dry-run`     |       | Show the changes, and write nothing                                               |
+| `--diff [path]` |       | Show the diffs: the first five changed files, or the named file. Writes nothing   |
+| `--view [path]` |       | Show the files of this version: the first five, or the named file. Writes nothing |
+
+The first `add` writes `foreman.json`: the path of the copies, and a hash of each file that it
+wrote. Later commands read it. Commit it with the copies. Run `add` again with the version that
+you want. A copy that you did not change gets the new version. The CLI never overwrites a copy
+that you changed without a question:
+
+```bash
+npx @foreman-ts/cli@latest add chat --dry-run             # the files that change
+npx @foreman-ts/cli@latest add chat --diff session.ts     # the change to one file
+npx @foreman-ts/cli@latest add chat --overwrite           # use the new version
+```
+
+The guide page [Copy the source](https://joegaudet.com/foreman/guide/getting-started/copy.md)
+has the details.
+
 ## The server and the token
 
-Each command talks to a Foreman server over the JSON:API. Give the server and the token as flags
-or in the environment. The flags come first.
+The other commands talk to a Foreman server over the JSON:API. Give the server and the token as
+flags or in the environment. The flags come first.
 
 | Flag             | Environment     | Default                 |
 | ---------------- | --------------- | ----------------------- |
@@ -21,7 +83,7 @@ or in the environment. The flags come first.
 
 ## The registry
 
-Each kind has `add`, `list`, `show` and `remove`: `tool`, `rule`, `skill`, `agent`, `provider`,
+Each kind has `add`, `list`, `show` and `remove` (`foreman <kind> add`, not `foreman add`): `tool`, `rule`, `skill`, `agent`, `provider`,
 `mcp`, `hook` and `livery`.
 
 ```bash
@@ -154,3 +216,4 @@ foreman bridge --module tools.mjs --register
 `stdout`, `stderr`, `stdin`, `env`, `cwd` and `interrupt`, so a test can run the CLI in
 process.
 `@foreman-ts/cli/workbench` is the plugin for the `workbench` CLI (ADR 0058).
+`workbench foreman add chat` copies the Chat, as `foreman add chat` does.

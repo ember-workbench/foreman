@@ -4,7 +4,7 @@ import ember from 'eslint-plugin-ember/recommended'
 import prettier from 'eslint-config-prettier'
 import globals from 'globals'
 
-// The Ember packages and apps. The other packages are plain TypeScript (CLAUDE.md). Wave 3
+// The Ember packages and apps. The other packages are plain TypeScript (AGENTS.md). Wave 3
 // adds `packages/ember` and wave 5 adds `packages/inspector`.
 const emberFiles = ['packages/ember/**', 'packages/inspector/**', 'docs-app/**', 'test-app/**']
 
@@ -18,6 +18,8 @@ export default tseslint.config(
       '.vendor/**',
       'docs/**',
       'scripts/workbench-footer/**',
+      // The Ember Workbench "Works on" kit: a copy, checked by scripts/workbench-works-on.test.mjs.
+      'scripts/workbench-works-on/**',
       // The Workbench release kit: a copy, checked by scripts/release-kit.test.mjs.
       'scripts/release-kit/**',
       'packages/conformance/ruby/**',
@@ -27,6 +29,8 @@ export default tseslint.config(
       'docs-app/tmp/**',
       'test-app/tmp/**',
       '**/*.cjs',
+      // Copies of the component source, written by the build of the CLI (ADR 0198).
+      'packages/cli/registry/**',
     ],
   },
   js.configs.recommended,
@@ -72,10 +76,12 @@ export default tseslint.config(
     },
   },
   {
-    // The scripts are plain Node modules. No TypeScript project has them.
+    // The scripts and the copy engine of the CLI are plain Node modules. No TypeScript project
+    // has them.
     files: [
       'scripts/**/*.mjs',
       'packages/*/scripts/**/*.mjs',
+      'packages/cli/**/*.mjs',
       ...emberFiles.map(glob => `${glob}/*.mjs`),
     ],
     languageOptions: {

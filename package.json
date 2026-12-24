@@ -16,7 +16,7 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run && node --test scripts/*.test.mjs",
+    "test": "vitest run && node --test scripts/*.test.mjs packages/cli/tests/*.test.mjs",
     "test:ember": "pnpm --filter test-app test",
     "test:guide": "pnpm --filter docs-app test",
     "test:ruby": "ruby -Ipackages/conformance/ruby/lib -e 'Dir.glob(%w[packages/conformance/ruby/test/*_test.rb]).sort.each { |f| require_relative f }' && (cd ruby/foreman-harness && bundle exec ruby -Ilib -Itest -e 'Dir.glob(%w[test/**/*_test.rb]).sort.each { |f| require_relative f }') && (cd ruby/foreman-rails && bundle exec ruby -Ilib -Itest -e 'Dir.glob(%w[test/**/*_test.rb]).sort.each { |f| require_relative f }')",

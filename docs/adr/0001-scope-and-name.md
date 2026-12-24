@@ -9,7 +9,7 @@ sync (Dovetail). It has no harness that connects agents, skills and tools to an 
 
 ## Decision
 
-- The name is Foreman. The repo is `joegaudet/foreman` (public). The npm scope is
+- The name is Foreman. The repo is `ember-workbench/foreman` (public). The npm scope is
   `@foreman-ts`. The bare npm name `foreman` is taken, so the CLI package is `@foreman-ts/cli`
   and its binary is `foreman`.
 - The UI is Ember 6.12+ on Joinery, WarpDrive and Glint.

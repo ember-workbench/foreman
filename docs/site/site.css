@@ -324,6 +324,17 @@
   font-size: inherit;
 }
 
+/* The line under the install commands: install the package, or copy the source in. */
+.install-note {
+  margin: 0.75rem 0 0;
+  color: var(--site-ink-muted);
+  font-size: 0.875rem;
+}
+
+.install-note a {
+  color: var(--site-ink-accent);
+}
+
 /* ---- sections ----------------------------------------------------------------------------- */
 
 main {

@@ -16,38 +16,38 @@ change in "Changes to the plan" at the end of this file.
 
 ## Decisions
 
-| #   | Topic                | Decision                                                                                                                                                                                                                  |
-| --- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Name                 | Foreman. Repo `joegaudet/foreman` (public), npm scope `@foreman-ts`, CLI `foreman` (package `@foreman-ts/cli`; the bare npm name `foreman` is taken), gems `foreman-harness` and `foreman-rails`, PyPI `foreman-fastapi`. |
-| 2   | Gen-UI library       | Ember Marquetry (`@ember-marquetry/*` 1.0). Foreman renders every generative UI part with the Marquetry renderer and catalog.                                                                                             |
-| 3   | UI stack             | Ember 6.12+, Joinery components and tokens, WarpDrive, Glint, `.gts`.                                                                                                                                                     |
-| 4   | Servers              | A Node server, a Rails gem, a FastAPI package, and a browser-only mode (the loop runs in the browser; a thin proxy or the user's own key calls the model). One conformance suite.                                         |
-| 5   | Chat                 | Foreman has its own thread and composer. It renders gen-UI parts with Marquetry. Gaps in Marquetry go upstream as issues, not forks.                                                                                      |
-| 6   | Chat features        | Agent configuration per thread, speech to text, text to speech, an audio-reactive speech indicator, and a branded livery. The user said: "do the whole thing".                                                            |
-| 7   | Turn model           | Strict turns with stop, multi-agent turns (round robin, moderator, handoff), human-in-the-loop steps (approval, form, choice), and history operations (edit, regenerate, branch).                                         |
-| 8   | Agents               | Model providers, agent protocols (AG-UI, A2A, MCP), agent SDKs (Claude Agent SDK, Vercel AI SDK, LangGraph, OpenAI Agents SDK), CLI agents (ACP and stdio), open-weight models.                                           |
-| 9   | State                | Switchyard machines: one session machine, one turn machine per turn, one tool-call machine per call. Server and client share the definitions in `@foreman-ts/machines`.                                                   |
-| 10  | Voice                | Web Speech, cloud APIs (OpenAI, ElevenLabs, Deepgram), realtime duplex (OpenAI Realtime, Gemini Live) with barge-in, and local or open-weight (whisper.cpp, Kokoro, Piper, WASM).                                         |
-| 11  | Speech indicator     | Driven by live amplitude (Web Audio analyser) of the microphone and of the TTS output. Presets: orb, bars, ring, waveform. Colors and shape come from the livery.                                                         |
-| 12  | Livery               | Theme tokens (light and dark), agent persona (name, avatar, accent, greeting, voice, indicator), launcher shell (bubble, side panel, full page, inline), and a livery file with a JSON Schema.                            |
-| 13  | Open-weight models   | Ollama, vLLM and llama.cpp servers, WebLLM in the browser, and hosted open models (Groq, Together, Fireworks, OpenRouter).                                                                                                |
-| 14  | Skill model          | The Agent Skills format (`SKILL.md` folder) is native. Foreman adds optional fields: tools, rules, livery, model hints, triggers.                                                                                         |
-| 15  | Skill store backends | Files (folder and git), database (Postgres and SQLite, with versions), HTTP registry and npm packages, browser (IndexedDB and memory).                                                                                    |
-| 16  | Skill formats        | Read and write: `SKILL.md`, Cursor `.mdc` rules, `AGENTS.md`, `CLAUDE.md`, Copilot instructions, MCP prompts and tools, JSON and YAML.                                                                                    |
-| 17  | Skill activation     | Progressive disclosure (`load_skill` tool), user toggles, rule triggers (glob, route, keyword, agent), and admin pinning.                                                                                                 |
-| 18  | Registry             | Tools, rules, skills, agents, providers (credential references), MCP servers, hooks, liveries.                                                                                                                            |
-| 19  | Tool execution       | In the server process, by webhook, in the client over Dovetail, and on a developer machine through the CLI bridge.                                                                                                        |
-| 20  | API                  | JSON:API resources with an OpenAPI document and one conformance suite, as in Scribe.                                                                                                                                      |
-| 21  | CLI                  | `foreman` registers and manages from files or flags (`foreman apply`), chats in the terminal, runs a dev server and a bridge, and plugs into the `workbench` CLI.                                                         |
-| 22  | Dovetail             | Token streams and turn state, presence and co-view, the offline queue, and notifications go over Dovetail.                                                                                                                |
-| 23  | Persistence          | Sessions, turns and messages are JSON:API resources in WarpDrive. Servers keep them in Postgres or SQLite. Dovetail pushes changes into the store.                                                                        |
-| 24  | Safety               | Tool approval policy (auto, ask, deny, argument rules), host auth hooks and RBAC (Benchdog Authz adapter), budgets and limits, and an encrypted secrets vault.                                                            |
-| 25  | Observability        | An inspector panel, OpenTelemetry GenAI spans, session record and replay with an eval runner, and cost tracking.                                                                                                          |
-| 26  | Token economy        | Prompt caching (stable prefix order and cache breakpoints), rolling summaries of old turns, trimmed tool output with a fetch handle, and retrieval memory (pgvector; Scribe when installed).                              |
-| 27  | Rate limits          | Token buckets per user and per API key (429 and `Retry-After`), provider limits with backoff, stricter limits on registry writes, and a pluggable store (memory, Redis, Postgres).                                        |
-| 28  | Demo                 | As in Marquetry: recorded replays by default, the visitor's own key or OpenRouter sign-in for live calls, a voice demo, and a livery switcher.                                                                            |
-| 29  | Execution            | Cloud tasks, one wave at a time. A coordinator merges each wave into `feat/joe/foreman-v1` after the gate passes. See "Remote execution".                                                                                 |
-| 30  | Autonomy and brand   | No check-ins. One draft PR. No merge, tag or publish. Return with `~/dev/ship-foreman.sh`. Follow the Workbench brand rules (see "Brand").                                                                                |
+| #   | Topic                | Decision                                                                                                                                                                                                                        |
+| --- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Name                 | Foreman. Repo `ember-workbench/foreman` (public), npm scope `@foreman-ts`, CLI `foreman` (package `@foreman-ts/cli`; the bare npm name `foreman` is taken), gems `foreman-harness` and `foreman-rails`, PyPI `foreman-fastapi`. |
+| 2   | Gen-UI library       | Ember Marquetry (`@ember-marquetry/*` 1.0). Foreman renders every generative UI part with the Marquetry renderer and catalog.                                                                                                   |
+| 3   | UI stack             | Ember 6.12+, Joinery components and tokens, WarpDrive, Glint, `.gts`.                                                                                                                                                           |
+| 4   | Servers              | A Node server, a Rails gem, a FastAPI package, and a browser-only mode (the loop runs in the browser; a thin proxy or the user's own key calls the model). One conformance suite.                                               |
+| 5   | Chat                 | Foreman has its own thread and composer. It renders gen-UI parts with Marquetry. Gaps in Marquetry go upstream as issues, not forks.                                                                                            |
+| 6   | Chat features        | Agent configuration per thread, speech to text, text to speech, an audio-reactive speech indicator, and a branded livery. The user said: "do the whole thing".                                                                  |
+| 7   | Turn model           | Strict turns with stop, multi-agent turns (round robin, moderator, handoff), human-in-the-loop steps (approval, form, choice), and history operations (edit, regenerate, branch).                                               |
+| 8   | Agents               | Model providers, agent protocols (AG-UI, A2A, MCP), agent SDKs (Claude Agent SDK, Vercel AI SDK, LangGraph, OpenAI Agents SDK), CLI agents (ACP and stdio), open-weight models.                                                 |
+| 9   | State                | Switchyard machines: one session machine, one turn machine per turn, one tool-call machine per call. Server and client share the definitions in `@foreman-ts/machines`.                                                         |
+| 10  | Voice                | Web Speech, cloud APIs (OpenAI, ElevenLabs, Deepgram), realtime duplex (OpenAI Realtime, Gemini Live) with barge-in, and local or open-weight (whisper.cpp, Kokoro, Piper, WASM).                                               |
+| 11  | Speech indicator     | Driven by live amplitude (Web Audio analyser) of the microphone and of the TTS output. Presets: orb, bars, ring, waveform. Colors and shape come from the livery.                                                               |
+| 12  | Livery               | Theme tokens (light and dark), agent persona (name, avatar, accent, greeting, voice, indicator), launcher shell (bubble, side panel, full page, inline), and a livery file with a JSON Schema.                                  |
+| 13  | Open-weight models   | Ollama, vLLM and llama.cpp servers, WebLLM in the browser, and hosted open models (Groq, Together, Fireworks, OpenRouter).                                                                                                      |
+| 14  | Skill model          | The Agent Skills format (`SKILL.md` folder) is native. Foreman adds optional fields: tools, rules, livery, model hints, triggers.                                                                                               |
+| 15  | Skill store backends | Files (folder and git), database (Postgres and SQLite, with versions), HTTP registry and npm packages, browser (IndexedDB and memory).                                                                                          |
+| 16  | Skill formats        | Read and write: `SKILL.md`, Cursor `.mdc` rules, `AGENTS.md`, `CLAUDE.md`, Copilot instructions, MCP prompts and tools, JSON and YAML.                                                                                          |
+| 17  | Skill activation     | Progressive disclosure (`load_skill` tool), user toggles, rule triggers (glob, route, keyword, agent), and admin pinning.                                                                                                       |
+| 18  | Registry             | Tools, rules, skills, agents, providers (credential references), MCP servers, hooks, liveries.                                                                                                                                  |
+| 19  | Tool execution       | In the server process, by webhook, in the client over Dovetail, and on a developer machine through the CLI bridge.                                                                                                              |
+| 20  | API                  | JSON:API resources with an OpenAPI document and one conformance suite, as in Scribe.                                                                                                                                            |
+| 21  | CLI                  | `foreman` registers and manages from files or flags (`foreman apply`), chats in the terminal, runs a dev server and a bridge, and plugs into the `workbench` CLI.                                                               |
+| 22  | Dovetail             | Token streams and turn state, presence and co-view, the offline queue, and notifications go over Dovetail.                                                                                                                      |
+| 23  | Persistence          | Sessions, turns and messages are JSON:API resources in WarpDrive. Servers keep them in Postgres or SQLite. Dovetail pushes changes into the store.                                                                              |
+| 24  | Safety               | Tool approval policy (auto, ask, deny, argument rules), host auth hooks and RBAC (Benchdog Authz adapter), budgets and limits, and an encrypted secrets vault.                                                                  |
+| 25  | Observability        | An inspector panel, OpenTelemetry GenAI spans, session record and replay with an eval runner, and cost tracking.                                                                                                                |
+| 26  | Token economy        | Prompt caching (stable prefix order and cache breakpoints), rolling summaries of old turns, trimmed tool output with a fetch handle, and retrieval memory (pgvector; Scribe when installed).                                    |
+| 27  | Rate limits          | Token buckets per user and per API key (429 and `Retry-After`), provider limits with backoff, stricter limits on registry writes, and a pluggable store (memory, Redis, Postgres).                                              |
+| 28  | Demo                 | As in Marquetry: recorded replays by default, the visitor's own key or OpenRouter sign-in for live calls, a voice demo, and a livery switcher.                                                                                  |
+| 29  | Execution            | Cloud tasks, one wave at a time. A coordinator merges each wave into `feat/joe/foreman-v1` after the gate passes. See "Remote execution".                                                                                       |
+| 30  | Autonomy and brand   | No check-ins. One draft PR. No merge, tag or publish. Return with `~/dev/ship-foreman.sh`. Follow the Workbench brand rules (see "Brand").                                                                                      |
 
 The user also said: "follow standard practice security to rate limit and keep tokens down, use
 normal compression strategies." Decisions 26 and 27 and ADR 0009 apply that.
@@ -79,7 +79,7 @@ On 2026-12-03, `npm view` showed these versions: `@ember-marquetry/*` 1.0.0,
 `@benchdog-ts/authz`, `@scribe-ts/*`.
 
 - **Dovetail.** M0 adds `scripts/vendor-link.mjs` and `vendor-link.json`. The script clones
-  `joegaudet/dovetail` at a pinned commit (first pin: `3eca71d4a6196a04c264725704b1a1dc995f32e7`
+  `ember-workbench/dovetail` at a pinned commit (first pin: `3eca71d4a6196a04c264725704b1a1dc995f32e7`
   on `feat/joe/dovetail-v1`), builds it, and packs each needed package into `.vendor/`.
   `overrides` in `pnpm-workspace.yaml` point at those folders. Packages declare npm ranges.
   When Dovetail is on npm, delete the overrides, the script and the JSON file. Marquetry used
@@ -254,7 +254,7 @@ follows the Skillsaw STE rule with its Brevity section
 use a table for options and fields, and cut each sentence that does not change what the
 reader does.
 
-**Coordinator.** All dependency changes; `CLAUDE.md` (the `vendor-link` step); the WarpDrive
+**Coordinator.** All dependency changes; `AGENTS.md` (the `vendor-link` step); the WarpDrive
 build config of `test-app`; a `release.yml` workflow and checked `setup-foreman.sh` and
 `ship-foreman.sh`; the opt-in `test:live:*` root scripts that agents propose; `docs/gate.md`.
 
@@ -313,10 +313,10 @@ The last wave makes a branch `feat/joe/foreman` and a draft PR in each repo belo
 - `joegaudet/joegaudet.github.io`: the gem, `footer/family.json`, a Foreman card on the
   Workbench page (status "On the bench"), the homepage card, `_tests/tools.mjs`, the sitemap,
   the hero and share cards, and the Foreman plugin entry in the `workbench` CLI.
-- `joegaudet/jig`: a link from the Jig homepage to `ember-workbench.dev/foreman/stories/`.
+- `ember-workbench/jig`: a link from the Jig homepage to `ember-workbench.dev/foreman/stories/`.
 
 These steps stay local for the maintainer, because they are on the maintainer's machine:
-add `joegaudet/foreman:~/dev/foreman` to `repos.txt` of the `release-workbench` skill, and copy
+add `ember-workbench/foreman:~/dev/foreman` to `repos.txt` of the `release-workbench` skill, and copy
 `scripts/ship-foreman.sh` to `~/dev/ship-foreman.sh`.
 
 ## Remote execution
@@ -536,3 +536,7 @@ add `joegaudet/foreman:~/dev/foreman` to `repos.txt` of the `release-workbench` 
   `release.yml` comes from `release-kit.json`, the kit publishes the npm packages, and the
   `build:release` script runs the release check and copies the `LICENSE`. The PyPI and RubyGems
   jobs use the environment `release`.
+- 2026-12-12 (ADR 0198): `foreman add` and `foreman list` copy the source of the Ember
+  components (the components of `@foreman-ts/ember`, the style sheet of the chat and the
+  inspector) into an app, with the copy engine of the Ember Workbench libraries. The registry
+  commands stay `foreman <kind> add|list`.

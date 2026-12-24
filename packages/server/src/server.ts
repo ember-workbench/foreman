@@ -109,25 +109,63 @@ export interface ForemanServer {
 
 const allowAll: Authorize = () => true
 
-export function createForemanServer(options: ForemanServerOptions): ForemanServer {
-  const registry = new Registry({
-    ...(options.store === undefined ? {} : { store: options.store }),
-    ...(options.clock === undefined ? {} : { clock: options.clock }),
-    ...(options.ids === undefined ? {} : { ids: options.ids }),
+/** Copies the listed keys of `source` that have a value. */
+function pick<T extends object, K extends keyof T>(source: T, keys: readonly K[]): Pick<T, K> {
+  const out: Partial<Pick<T, K>> = {}
+  for (const key of keys) {
+    if (source[key] !== undefined) out[key] = source[key]
+  }
+  return out as Pick<T, K>
+}
+
+const BRIDGE_KEYS = ['presenceTimeoutMs', 'clock', 'dovetail'] as const
+const RUNTIME_KEYS = [
+  'prices',
+  'agents',
+  'runTurn',
+  'tools',
+  'vault',
+  'webhooks',
+  'clientToolTimeoutMs',
+  'onError',
+  'snapshots',
+  'memory',
+] as const
+const HOOK_KEYS = ['webhooks', 'vault', 'onError'] as const
+
+function makeRegistry(options: ForemanServerOptions): Registry {
+  return new Registry(pick(options, ['store', 'clock', 'ids'] as const))
+}
+
+function makeBridge(
+  options: ForemanServerOptions,
+  resources: Resources,
+  holderOf: (id: string) => Promise<string | null>,
+): DovetailBridge {
+  return new DovetailBridge({
+    authenticate: options.authenticate,
+    authorize: options.authorize ?? allowAll,
+    sessionExists: async id => (await resources.get('session', id)) !== null,
+    holderOf,
+    ...pick(options, BRIDGE_KEYS),
   })
+}
+
+function makeLimiter(options: ForemanServerOptions): RateLimiter {
+  return options.rateLimits instanceof RateLimiter
+    ? options.rateLimits
+    : new RateLimiter(options.rateLimits ?? {})
+}
+
+export function createForemanServer(options: ForemanServerOptions): ForemanServer {
+  const registry = makeRegistry(options)
   const resources = registry.resources
   const authorize = options.authorize ?? allowAll
-  const bridge = new DovetailBridge({
-    authenticate: options.authenticate,
-    authorize,
-    sessionExists: async id => (await resources.get('session', id)) !== null,
-    holderOf: async (id: string): Promise<string | null> => (await runtime.machineOf(id)).holder,
-    ...(options.presenceTimeoutMs === undefined
-      ? {}
-      : { presenceTimeoutMs: options.presenceTimeoutMs }),
-    ...(options.clock === undefined ? {} : { clock: options.clock }),
-    ...(options.dovetail === undefined ? {} : { dovetail: options.dovetail }),
-  })
+  const bridge = makeBridge(
+    options,
+    resources,
+    async (id: string): Promise<string | null> => (await runtime.machineOf(id)).holder,
+  )
   const tracer = options.tracer ?? defaultTracer()
   const costs = options.costs ?? new CostTracker()
   const runtime: SessionRuntime = new SessionRuntime({
@@ -135,34 +173,11 @@ export function createForemanServer(options: ForemanServerOptions): ForemanServe
     bridge,
     tracer,
     costs,
-    ...(options.prices === undefined ? {} : { prices: options.prices }),
-    ...(options.agents === undefined ? {} : { agents: options.agents }),
-    ...(options.runTurn === undefined ? {} : { runTurn: options.runTurn }),
-    ...(options.tools === undefined ? {} : { tools: options.tools }),
-    ...(options.vault === undefined ? {} : { vault: options.vault }),
-    ...(options.webhooks === undefined ? {} : { webhooks: options.webhooks }),
-    ...(options.clientToolTimeoutMs === undefined
-      ? {}
-      : { clientToolTimeoutMs: options.clientToolTimeoutMs }),
-    ...(options.onError === undefined ? {} : { onError: options.onError }),
-    ...(options.snapshots === undefined ? {} : { snapshots: options.snapshots }),
-    ...(options.memory === undefined ? {} : { memory: options.memory }),
+    ...pick(options, RUNTIME_KEYS),
   })
   bridge.onEvent(event => {
-    void dispatchHooks(
-      {
-        registry,
-        ...(options.webhooks === undefined ? {} : { webhooks: options.webhooks }),
-        ...(options.vault === undefined ? {} : { vault: options.vault }),
-        ...(options.onError === undefined ? {} : { onError: options.onError }),
-      },
-      event,
-    )
+    void dispatchHooks({ registry, ...pick(options, HOOK_KEYS) }, event)
   })
-  const limiter =
-    options.rateLimits instanceof RateLimiter
-      ? options.rateLimits
-      : new RateLimiter(options.rateLimits ?? {})
 
   const app = new Hono()
   app.route(DOVETAIL_PATH, dovetailRoutes(bridge.dovetail))
@@ -173,11 +188,11 @@ export function createForemanServer(options: ForemanServerOptions): ForemanServe
       runtime,
       authenticate: options.authenticate,
       authorize,
-      limiter,
+      limiter: makeLimiter(options),
       tracer,
       attachments: options.attachments ?? new MemoryAttachmentStore(),
       maxAttachmentBytes: options.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES,
-      ...(options.onError === undefined ? {} : { onError: options.onError }),
+      ...pick(options, ['onError'] as const),
     }),
   )
 

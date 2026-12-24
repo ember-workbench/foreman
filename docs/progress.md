@@ -37,8 +37,8 @@ files in `docs/wave7/` have the details of each scope.
 ### Before wave 7
 
 - Wave 1: run `node scripts/vendor-link.mjs` before `pnpm install` on each machine. CI does
-  this. The agent asked to add this step to the gate section of `CLAUDE.md`. The coordinator
-  did not change `CLAUDE.md`. Please agree or refuse.
+  this. The agent asked to add this step to the gate section of `AGENTS.md`. The coordinator
+  did not change `AGENTS.md`. Please agree or refuse.
 - Wave 1: the cloud machine had Node 22 and no Volta. The coordinator installed Node 24.11.1
   and pnpm 10.28.0 in `/opt/node24` for the run.
 - Wave 1: names in the plan changed (ADR 0012): Jig is `@jig-ts/*` 0.2.0 (npm `jig` is a
@@ -184,7 +184,7 @@ files in `docs/wave7/` have the details of each scope.
   `--dry-run` only. They were not run. No `setup-dovetail.sh` or `ship-scribe.sh` was
   available as a model (ADR 0095). Foreman has no release workflow, so the workflow name
   `release.yml` for trusted publishing is a guess. Please check both scripts.
-- Wave 6: the maintainer must still add `joegaudet/foreman:~/dev/foreman` to `repos.txt` of the
+- Wave 6: the maintainer must still add `ember-workbench/foreman:~/dev/foreman` to `repos.txt` of the
   `release-workbench` skill, and copy `scripts/ship-foreman.sh` to `~/dev/ship-foreman.sh`.
 - Wave 6: the live demo was never run against a real provider. It has no multi-agent turns,
   history operations, gen-UI parts or approvals (it refuses them with a message). The docs

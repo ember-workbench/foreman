@@ -53,6 +53,72 @@ function keys(value: unknown): string[] {
   return typeof value === 'object' && value !== null ? Object.keys(value) : []
 }
 
+type Found = Map<string, { stored: StoredSkill; source: NpmSkillSource }>
+
+/** The folders of `foreman.skills`: the path of the field, or each string of its list. */
+function skillsFolders(manifest: Record<string, unknown>): string[] {
+  const field = (manifest['foreman'] as { skills?: unknown } | undefined)?.skills
+  const folders = typeof field === 'string' ? [field] : Array.isArray(field) ? field : []
+  return folders.filter((folder): folder is string => typeof folder === 'string')
+}
+
+function insideRoot(path: string, root: string): boolean {
+  return path === root || path.startsWith(`${root}${sep}`)
+}
+
+/** Reads the skill folders of one skills folder into `found`. */
+async function addSkills(
+  found: Found,
+  folder: { path: string; package: string; version: string },
+): Promise<void> {
+  for (const skillName of await skillFolderNames(folder.path)) {
+    const skillPath = join(folder.path, skillName)
+    const other = found.get(skillName)
+    if (other) {
+      throw new SkillStoreError(
+        `The packages "${other.source.package}" and "${folder.package}" both have the skill "${skillName}".`,
+      )
+    }
+    const skill = await readSkillFolder(skillPath)
+    const { mtime } = await stat(join(skillPath, 'SKILL.md'))
+    found.set(skillName, {
+      stored: { skill, version: 1, updatedAt: mtime.toISOString() },
+      source: {
+        skill: skillName,
+        package: folder.package,
+        version: folder.version,
+        path: skillPath,
+      },
+    })
+  }
+}
+
+/** Reads the skills of one installed package. A package that is not required may be missing. */
+async function addPackage(
+  found: Found,
+  dir: string,
+  pkg: { name: string; required: boolean },
+): Promise<void> {
+  const { name, required } = pkg
+  if (!PACKAGE_NAME.test(name)) throw new SkillStoreError(`"${name}" is not a package name.`)
+  const root = resolve(dir, 'node_modules', name)
+  const manifest = await readJson(join(root, 'package.json'))
+  if (!manifest) {
+    if (required) throw new SkillStoreError(`The package "${name}" is not installed.`)
+    return
+  }
+  const version = typeof manifest['version'] === 'string' ? manifest['version'] : ''
+  for (const folder of skillsFolders(manifest)) {
+    const path = resolve(root, folder)
+    if (!insideRoot(path, root)) {
+      throw new SkillStoreError(
+        `The skills folder "${folder}" of "${name}" is outside the package.`,
+      )
+    }
+    await addSkills(found, { path, package: name, version })
+  }
+}
+
 /** Makes a read-only store of the skills in the installed packages of a project. */
 export function npmSkillStore(options: NpmSkillStoreOptions): NpmSkillStore {
   async function packages(): Promise<{ name: string; required: boolean }[]> {
@@ -67,48 +133,9 @@ export function npmSkillStore(options: NpmSkillStoreOptions): NpmSkillStore {
     ]
   }
 
-  async function scan(): Promise<Map<string, { stored: StoredSkill; source: NpmSkillSource }>> {
-    const found = new Map<string, { stored: StoredSkill; source: NpmSkillSource }>()
-    for (const { name, required } of await packages()) {
-      if (!PACKAGE_NAME.test(name)) throw new SkillStoreError(`"${name}" is not a package name.`)
-      const root = resolve(options.dir, 'node_modules', name)
-      const manifest = await readJson(join(root, 'package.json'))
-      if (!manifest) {
-        if (required) throw new SkillStoreError(`The package "${name}" is not installed.`)
-        continue
-      }
-      const field = (manifest['foreman'] as { skills?: unknown } | undefined)?.skills
-      const folders = typeof field === 'string' ? [field] : Array.isArray(field) ? field : []
-      for (const folder of folders) {
-        if (typeof folder !== 'string') continue
-        const path = resolve(root, folder)
-        if (path !== root && !path.startsWith(`${root}${sep}`)) {
-          throw new SkillStoreError(
-            `The skills folder "${folder}" of "${name}" is outside the package.`,
-          )
-        }
-        for (const skillName of await skillFolderNames(path)) {
-          const skillPath = join(path, skillName)
-          const other = found.get(skillName)
-          if (other) {
-            throw new SkillStoreError(
-              `The packages "${other.source.package}" and "${name}" both have the skill "${skillName}".`,
-            )
-          }
-          const skill = await readSkillFolder(skillPath)
-          const { mtime } = await stat(join(skillPath, 'SKILL.md'))
-          found.set(skillName, {
-            stored: { skill, version: 1, updatedAt: mtime.toISOString() },
-            source: {
-              skill: skillName,
-              package: name,
-              version: typeof manifest['version'] === 'string' ? manifest['version'] : '',
-              path: skillPath,
-            },
-          })
-        }
-      }
-    }
+  async function scan(): Promise<Found> {
+    const found: Found = new Map()
+    for (const pkg of await packages()) await addPackage(found, options.dir, pkg)
     return found
   }
 

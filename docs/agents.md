@@ -2,9 +2,9 @@
 
 Each agent that works on Foreman (local or in the cloud) follows these rules.
 
-- Read `CLAUDE.md`, `docs/plan.md`, `docs/protocol.md`, `docs/gate.md`, `docs/progress.md` and
+- Read `AGENTS.md`, `docs/plan.md`, `docs/protocol.md`, `docs/gate.md`, `docs/progress.md` and
   `docs/adr/` first.
-- Work only in the file scope of your brief. Do not edit shared files (see `CLAUDE.md`).
+- Work only in the file scope of your brief. Do not edit shared files (see `AGENTS.md`).
 - Write all prose (comments, docs, READMEs, commit messages, PR bodies) in ASD-STE100 Simplified
   Technical English.
 - TDD for every behavior: write the test, run it, see it fail, then make it pass.
