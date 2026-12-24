@@ -170,7 +170,7 @@ export class ForemanApi {
   ): Promise<unknown> {
     const init: RequestInit = { method, headers: this.headers(body !== undefined) }
     if (body !== undefined) init.body = JSON.stringify(body)
-    const response = await this.fetch(`${this.baseUrl}${path}`, init)
+    const response = await this.#send(path, init)
     const text = await response.text()
     let parsed: unknown = null
     if (text !== '') {
@@ -183,6 +183,19 @@ export class ForemanApi {
     if (response.status === 404 && options.notFound === 'null') return undefined
     if (!response.ok) throw new ApiError(response.status, errorsOf(parsed), `${method} ${path}`)
     return parsed
+  }
+
+  /** Sends a request. A server that does not answer gives an error with its URL and the cause. */
+  async #send(path: string, init: RequestInit): Promise<Response> {
+    try {
+      return await this.fetch(`${this.baseUrl}${path}`, init)
+    } catch (error) {
+      const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      throw new Error(`The CLI cannot reach the server ${this.baseUrl}: ${reason}`, {
+        cause: error,
+      })
+    }
   }
 
   #record(body: unknown, request: string): ApiRecord {

@@ -60,4 +60,24 @@ describe('ForemanApi', () => {
     expect(error).toMatchObject({ status: 422, code: 'invalid' })
     expect(String(error)).toContain('/data/attributes/execution')
   })
+
+  it('names the server when no answer comes', async () => {
+    const cause = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:4000'), {
+      code: 'ECONNREFUSED',
+    })
+    const failures: [unknown, string][] = [
+      [new TypeError('fetch failed', { cause }), 'connect ECONNREFUSED 127.0.0.1:4000'],
+      [new TypeError('Failed to parse URL'), 'Failed to parse URL'],
+      ['gone', 'gone'],
+    ]
+    for (const [failure, reason] of failures) {
+      const api = new ForemanApi({
+        baseUrl: 'http://localhost:4000',
+        fetch: () => Promise.reject(failure),
+      })
+      await expect(api.list('tool')).rejects.toThrow(
+        `The CLI cannot reach the server http://localhost:4000: ${reason}`,
+      )
+    }
+  })
 })
