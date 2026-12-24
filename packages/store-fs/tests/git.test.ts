@@ -130,6 +130,16 @@ describe('gitSkillStore', () => {
     expect((await store.get('a', { version: 2 }))?.skill).toEqual(skillA)
   })
 
+  it('gives the error of git log in a repository with commits', async () => {
+    const dir = await fresh()
+    await (await gitSkillStore({ dir })).put(skillA)
+    const git = join(dir, 'git.sh')
+    await writeFile(git, '#!/bin/sh\ncase "$*" in *log*) exit 3;; esac\nexec git "$@"\n')
+    await chmod(git, 0o755)
+    const store = await gitSkillStore({ dir, git })
+    await expect(store.versions('a')).rejects.toThrow('git log failed')
+  })
+
   it('has no version of a bad name or of a skill that is not there', async () => {
     const dir = await fresh()
     const store = await gitSkillStore({ dir })

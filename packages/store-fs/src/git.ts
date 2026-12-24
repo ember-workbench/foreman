@@ -72,6 +72,12 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
   const prefix = (await git(['rev-parse', '--show-prefix'])).trim()
   const rel = (name: string) => (folder === '.' ? name : `${folder}/${name}`)
 
+  const hasCommit = () =>
+    git(['rev-parse', '--verify', '-q', 'HEAD']).then(
+      () => true,
+      () => false,
+    )
+
   async function versionsOf(name: string): Promise<(SkillVersion & { commit: string })[]> {
     if (!isSkillName(name)) return []
     let out: string
@@ -89,8 +95,9 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
         // Without this, git writes a path that is not ASCII with quotes and escapes.
         ['-c', 'core.quotePath=false'],
       )
-    } catch {
+    } catch (error) {
       // A repository with no commit has no log.
+      if (await hasCommit()) throw error
       return []
     }
     const skillMd = posix.join(prefix, rel(name), 'SKILL.md')
