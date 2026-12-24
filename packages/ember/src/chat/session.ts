@@ -655,7 +655,7 @@ export class ChatSession {
   }
 
   async #runTool(call: ChatToolCall): Promise<void> {
-    const tool = this.#tools[call.name]
+    const tool = Object.hasOwn(this.#tools, call.name) ? this.#tools[call.name] : undefined
     if (tool === undefined) return
     let command: ChatCommand
     try {

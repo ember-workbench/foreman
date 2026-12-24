@@ -246,4 +246,22 @@ module('Chat | Thread', function (hooks) {
       [],
     )
   })
+
+  test('runs a tool of the host, and no property of an object', async function () {
+    s.session.stop()
+    s = setupSession({ tools: { clock: () => 'noon' } })
+    for (const [toolCall, name] of [
+      ['c1', 'toString'],
+      ['c2', 'clock'],
+    ] as const)
+      await s.fake.emit({ type: 'tool.call', toolCall, turn: 'a1', name, arguments: {} })
+    await settled()
+    await s.server.commandTypes.should.eql(['tool-result'])
+    await s.server.lastCommand.should.eql({
+      type: 'tool-result',
+      toolCall: 'c2',
+      ok: true,
+      result: 'noon',
+    })
+  })
 })
