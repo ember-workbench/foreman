@@ -124,6 +124,22 @@ describe('Resources', () => {
     expect(error.pointer).toBe('/data/relationships/turns')
   })
 
+  it('refuses a relationship that the type does not have, also with the name of an object property', async () => {
+    for (const name of ['crew', 'constructor', 'toString']) {
+      const error = await failure(
+        resources().create('session', {
+          data: {
+            type: 'session',
+            attributes: { mode: 'strict' },
+            relationships: { [name]: { data: null } },
+          },
+        }),
+      )
+      expect(error.message).toBe(`${name} is not a relationship`)
+      expect(error.pointer).toBe(`/data/relationships/${name}`)
+    }
+  })
+
   it('refuses a missing attribute that has no default', async () => {
     const error = await failure(
       resources().create('session', { data: { type: 'session', attributes: {} } }),

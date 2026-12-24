@@ -93,15 +93,19 @@ export function checkWrite<T extends ResourceType>(type: T, body: unknown): Writ
 }
 
 function checkRelationships(type: ResourceType, names: string[]): void {
-  const definitions: Record<string, { readOnly?: boolean }> = RESOURCES[type].relationships
+  // A Map, because an object also has the names `constructor` and `toString`.
+  const definitions = new Map<string, { readOnly?: boolean }>(
+    Object.entries(RESOURCES[type].relationships),
+  )
   for (const name of names) {
-    if (definitions[name] === undefined)
+    const definition = definitions.get(name)
+    if (definition === undefined)
       throw new ResourceError(
         'invalid',
         `${name} is not a relationship`,
         `/data/relationships/${name}`,
       )
-    if (definitions[name].readOnly === true)
+    if (definition.readOnly === true)
       throw new ResourceError('invalid', `${name} is read-only`, `/data/relationships/${name}`)
   }
 }
