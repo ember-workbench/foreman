@@ -387,6 +387,36 @@ describe('LocalConnection: turn ends', () => {
     expect(notice).toMatchObject({ kind: 'error' })
   })
 
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])(
+    'ignores a turn event named %s and fails the turn when the agent throws',
+    async name => {
+      const agent = {
+        id: 'helper',
+        async *run() {
+          yield { type: 'machine', machine: 'turn', id: 't', event: name, args: [] }
+          throw new Error('Broken.')
+        },
+      } as unknown as Agent
+      const connection = new LocalConnection({
+        session: 's1',
+        agent: 'helper',
+        user: 'ana',
+        agentFor: () => agent,
+        clock,
+      })
+      const { got, sink } = recorder()
+      connection.connect(sink)
+      await connection.send(message('Go.', null))
+      await connection.settled()
+      const fail = got.events.find(
+        event => event['machine'] === 'turn' && event['event'] === 'fail',
+      )
+      expect(fail?.['args']).toEqual(['Broken.'])
+      const notice = got.events.find(event => event['type'] === 'notification')
+      expect(notice).toMatchObject({ kind: 'error' })
+    },
+  )
+
   it('cancels the turn on a stop', async () => {
     const { connection, got } = scripted({ helper: [[{ hang: true }]] })
     await connection.send(message('Wait.', null))

@@ -25,6 +25,13 @@ describe('the Cursor rule codec (.mdc)', () => {
     expect(cursorRule.decode(text, { path: '.cursor/rules/api-routes.mdc' })).toEqual(skill)
   })
 
+  it('takes the name from the path when the name is null', () => {
+    const options = { name: null, path: '.cursor/rules/api-routes.mdc' } as unknown as Parameters<
+      typeof cursorRule.decode
+    >[1]
+    expect(cursorRule.decode(text, options)).toEqual(skill)
+  })
+
   it('writes what it reads (text round trip)', () => {
     const read = cursorRule.decode(text, { name: 'api-routes' })
     expect(cursorRule.encode(read).value).toBe(text)
