@@ -225,6 +225,14 @@ describe('Resources', () => {
 
   const sessionBody = { data: { type: 'session', attributes: { mode: 'strict' } } }
 
+  it('keeps the defaults when a caller changes the record that it got', async () => {
+    const r = resources()
+    const first = await r.create('session', sessionBody)
+    first.attributes.skills?.enabled.push('pdf')
+    const second = await r.create('session', sessionBody)
+    expect(second.attributes.skills).toEqual({ enabled: [], disabled: [] })
+  })
+
   it('goes on after a change that fails', async () => {
     const r = resources()
     const { id } = await r.create('session', sessionBody)

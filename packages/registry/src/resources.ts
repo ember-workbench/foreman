@@ -223,7 +223,8 @@ export class Resources {
   ): Promise<RecordOf<T>> {
     const now = this.now()
     const attributes = checkAttributes(type, {
-      ...DEFAULTS[type],
+      // A copy: the caller gets the record, and can change its lists.
+      ...structuredClone(DEFAULTS[type]),
       ...CREATED[type](now),
       ...data.attributes,
     })
