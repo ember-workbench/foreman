@@ -130,4 +130,37 @@ describe('a stop at a bad time', () => {
     expect(sent).toEqual([])
     expect(server.bridge.pendingToolCalls).toBe(0)
   })
+
+  it.each(['a stop', 'an error of the model'])('keeps the text so far after %s', async how => {
+    let fail = (_error: Error) => {}
+    const provider: Provider = {
+      name: 'cut',
+      async *stream(_request, options) {
+        yield { type: 'text-delta', text: 'Half of ' }
+        yield { type: 'text-delta', text: 'an answer' }
+        await new Promise((_resolve, reject) => {
+          fail = reject
+          options?.signal?.addEventListener('abort', () => reject(options.signal?.reason))
+        })
+      },
+    }
+    const server = testServer({
+      agents: agent => new LoopAgent({ name: agent.attributes.name, provider, model: 'm' }),
+    })
+    const deltas: string[] = []
+    server.bridge.onEvent(event => {
+      if (event.type === 'token.delta') deltas.push(event.text)
+    })
+    const { turn } = await agentTurn(server)
+    await until(() => deltas.length === 2)
+    if (how === 'a stop') await server.runtime.stopTurn(turn)
+    else fail(new Error('The connection closed'))
+    await server.runtime.settled(turn)
+    expect(await listOf(server, '/foreman/messages')).toMatchObject([
+      {
+        id: `${turn}-m1`,
+        attributes: { role: 'assistant', parts: [{ type: 'text', text: 'Half of an answer' }] },
+      },
+    ])
+  })
 })

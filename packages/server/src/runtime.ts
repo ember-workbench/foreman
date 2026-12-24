@@ -176,6 +176,9 @@ interface StreamState {
   thinking: MessagePart[]
 }
 
+/** The text so far of each message that the run streams, or null when the message is complete. */
+type StreamedTexts = Map<string, string | null>
+
 /** Sends an event to the machine of a tool call. */
 type CallEvent = (event: ToolCallEventName, args?: JsonValue[]) => Promise<void>
 
@@ -899,7 +902,7 @@ export class SessionRuntime {
   async #streamAgent(agents: AgentFactory, context: RunContext): Promise<void> {
     const { sessionId, turn, agent: record, machine, signal } = context
     const callId = (coreId: string) => callIdOf(turn.id, coreId)
-    const texts = new Map<string, string>()
+    const texts: StreamedTexts = new Map()
     const session = await this.#resources.find('session', sessionId)
     const tools = await this.#coreTools(context)
     // Memory is on when the host gives a store, unless the agent has `config.memory: false`.
@@ -928,7 +931,20 @@ export class SessionRuntime {
         },
       },
     )
-    for await (const event of events) await this.#agentEvent(context, event, callId, texts)
+    try {
+      for await (const event of events) await this.#agentEvent(context, event, callId, texts)
+    } finally {
+      await this.#keepTexts(context, texts)
+    }
+  }
+
+  /** Keeps the text so far of each message that a stop or an error cut. */
+  async #keepTexts({ sessionId, turn }: RunContext, texts: StreamedTexts): Promise<void> {
+    for (const [id, text] of texts) {
+      if (text === null || text === '') continue
+      const parts = [{ type: 'text' as const, text }]
+      await this.#putMessage(sessionId, { turnId: turn.id, id, role: 'assistant', parts })
+    }
   }
 
   /** The tools of the agent, as the core Agent runs them. */
@@ -958,7 +974,7 @@ export class SessionRuntime {
     context: RunContext,
     event: AgentEvent,
     callId: (coreId: string) => string,
-    texts: Map<string, string>,
+    texts: StreamedTexts,
   ): Promise<void> {
     const { sessionId, turn } = context
     switch (event.type) {
@@ -973,6 +989,7 @@ export class SessionRuntime {
       case 'message': {
         const { role, parts } = storedMessage(event.message, callId)
         await this.#putMessage(sessionId, { turnId: turn.id, id: event.id, role, parts })
+        texts.set(event.id, null)
         return
       }
       case 'usage':
@@ -1049,7 +1066,7 @@ export class SessionRuntime {
   async #recordText(
     context: RunContext,
     event: Extract<AgentEvent, { type: 'text-delta' }>,
-    texts: Map<string, string>,
+    texts: StreamedTexts,
   ): Promise<void> {
     const { sessionId, turn } = context
     const before = texts.get(event.message)
