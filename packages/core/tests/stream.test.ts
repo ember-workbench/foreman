@@ -32,6 +32,23 @@ describe('readLines', () => {
   it('gives each line, with CRLF and LF, and a last line with no end', async () => {
     expect(await collect(readLines(body('a\r\nbé\nc', 1)))).toEqual(['a', 'bé', 'c'])
   })
+
+  it('does not cancel a stream that ended, and gives the error of a stream that failed', async () => {
+    let cancelled = false
+    const ended = new ReadableStream<Uint8Array>({
+      start: controller => {
+        controller.enqueue(new TextEncoder().encode('one'))
+        controller.close()
+      },
+      cancel: () => void (cancelled = true),
+    })
+    expect(await collect(readLines(ended))).toEqual(['one'])
+    expect(cancelled).toBe(false)
+    const failed = new ReadableStream<Uint8Array>({
+      pull: controller => controller.error(new Error('The network is down')),
+    })
+    await expect(collect(readLines(failed))).rejects.toThrow('The network is down')
+  })
 })
 
 describe('readSse', () => {
