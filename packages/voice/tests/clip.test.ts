@@ -289,4 +289,19 @@ describe('wasmTranscriber', () => {
     expect(await transcriber.transcribe(clip)).toBe('16000 samples')
     expect(loads).toBe(1)
   })
+
+  it('loads the model again after a load that failed', async () => {
+    let loads = 0
+    const transcriber = wasmTranscriber({
+      load: async () => {
+        loads += 1
+        if (loads === 1) throw new Error('The network is down')
+        return { transcribe: async () => 'hello' }
+      },
+      decode: async () => new Float32Array(1),
+    })
+    await expect(transcriber.transcribe(clip)).rejects.toThrow('The network is down')
+    expect(await transcriber.transcribe(clip)).toBe('hello')
+    expect(loads).toBe(2)
+  })
 })

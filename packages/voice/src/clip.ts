@@ -168,9 +168,13 @@ export function wasmTranscriber({
   let model: Promise<WasmSpeechModel> | null = null
   return {
     async transcribe(audio, { language } = {}) {
-      model ??= load()
-      const samples = await decode(audio)
-      return (await (await model).transcribe(samples, language ? { language } : {})).trim()
+      model ??= Promise.resolve(load()).catch((error: unknown) => {
+        // The next clip loads the model again.
+        model = null
+        throw error
+      })
+      const [speech, samples] = await Promise.all([model, decode(audio)])
+      return (await speech.transcribe(samples, language ? { language } : {})).trim()
     },
   }
 }
