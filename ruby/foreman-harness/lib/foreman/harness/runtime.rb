@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "json"
 require "monitor"
 require "securerandom"
 
@@ -303,7 +304,7 @@ module Foreman
       # final state of the turn.
       def fail_turn(session_id, turn, machine, error)
         cancel_tool_calls(session_id, turn["id"])
-        fire(session_id, ["turn", turn["id"]], machine, "fail", error.message.empty? ? error.class.name : error.message,
+        fire(session_id, ["turn", turn["id"]], machine, "fail", text_of(error),
              extra: { "humanKind" => nil, "endedAt" => @resources.now })
         "error"
       rescue Cancelled
@@ -597,14 +598,31 @@ module Foreman
         attributes = { Telemetry::OPERATION_NAME => Telemetry::EXECUTE_TOOL, Telemetry::TOOL_NAME => name,
                        Telemetry::TOOL_CALL_ID => call["id"], Telemetry::TOOL_EXECUTION => execution }
         Telemetry.span(@tracer, "#{Telemetry::EXECUTE_TOOL} #{name}", :internal, attributes) do
-          case execution
-          when "server" then server_tool(name, arguments)
-          when "webhook" then webhook_tool(session_id, turn, tool, call)
-          else client_tool(session_id, turn, call)
-          end
+          outcome = case execution
+                    when "server" then server_tool(name, arguments)
+                    when "webhook" then webhook_tool(session_id, turn, tool, call)
+                    else client_tool(session_id, turn, call)
+                    end
+          check_json(name, outcome[0])
+          outcome
         end
       rescue StandardError => e
-        [nil, e.message]
+        [nil, text_of(e)]
+      end
+
+      # The store, the clients and the model get the result as JSON.
+      def check_json(name, result)
+        JSON.generate(result)
+      rescue JSON::GeneratorError, EncodingError
+        raise "The result of the tool #{name} is not JSON."
+      end
+
+      # The message of an error as UTF-8. The text of an operating system can have other bytes.
+      def text_of(error)
+        text = error.message.dup
+        text.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
+        text = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
+        text.empty? ? error.class.name : text
       end
 
       def server_tool(name, arguments)

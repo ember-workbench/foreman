@@ -279,4 +279,18 @@ class RuntimeTest < Minitest::Test
     assert_equal "cancelled", turn["attributes"]["state"]
     assert_equal [["assistant", [{ "type" => "text", "text" => "The answer is" }]]], parts_of(turn)
   end
+
+  def test_a_result_or_an_error_that_is_not_json_fails_the_call
+    provider = ListProvider.new([use("photo"), use("count"), use("latin"), use("bytes"), use("silent")])
+    latin = "Caf\xE9".dup.force_encoding("ISO-8859-1")
+    silent = ->(_) { raise ArgumentError, "" }
+    runtime(provider, tools: { "photo" => ->(_) { "\x89PNG\xFF".b }, "count" => ->(_) { { "n" => Float::NAN } },
+                               "latin" => ->(_) { raise latin }, "bytes" => ->(_) { raise "No \xFF".b }, "silent" => silent })
+    turn, = start(tools: %w[photo count latin bytes silent].map { |name| tool(name, "auto") })
+    assert_equal "done", turn["attributes"]["state"]
+    calls = @resources.list("tool-call", { "turn" => turn["id"] }).map { |call| call["attributes"].values_at("state", "result", "error") }
+    assert_equal [["failed", nil, "The result of the tool photo is not JSON."], ["failed", nil, "The result of the tool count is not JSON."],
+                  ["failed", nil, "Caf\u00e9"], ["failed", nil, "No \uFFFD"], %w[failed] + [nil, "ArgumentError"]], calls
+    JSON.generate(calls)
+  end
 end
