@@ -128,4 +128,15 @@ describe('folderSkillStore', () => {
     expect(await store.get('../x')).toBeUndefined()
     expect(await store.delete('../x')).toBe(false)
   })
+
+  it('reads and deletes nothing outside its folder', async () => {
+    const parent = await fresh()
+    const outside = { name: 'y', description: 'Y.', body: '' }
+    await folderSkillStore({ dir: parent }).put(outside)
+    const store = folderSkillStore({ dir: join(parent, 'skills') })
+    await store.put({ name: 'x', description: 'X.', body: '' })
+    expect(await store.get('../y')).toBeUndefined()
+    expect(await store.delete('../y')).toBe(false)
+    expect(await readdir(join(parent, 'y'))).toEqual(['SKILL.md'])
+  })
 })

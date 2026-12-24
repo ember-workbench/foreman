@@ -110,10 +110,10 @@ describe('gitSkillStore', () => {
     const dir = await fresh()
     const hook = join(dir, '.git', 'hooks', 'pre-commit')
     await mkdir(join(dir, '.git', 'hooks'), { recursive: true })
-    await writeFile(hook, '#!/bin/sh\nexit 1\n')
+    await writeFile(hook, '#!/bin/sh\necho "no tests" >&2\nexit 1\n')
     await chmod(hook, 0o755)
     const store = await gitSkillStore({ dir })
-    await expect(store.put(skillA)).rejects.toThrow('git commit failed')
+    await expect(store.put(skillA)).rejects.toThrow('git commit failed: no tests')
     await writeFile(hook, '#!/bin/sh\nexit 0\n')
     expect((await store.put(skillA)).version).toBe(1)
     expect(gitLog(dir)).toHaveLength(1)
@@ -137,7 +137,7 @@ describe('gitSkillStore', () => {
     await writeFile(git, '#!/bin/sh\ncase "$*" in *log*) exit 3;; esac\nexec git "$@"\n')
     await chmod(git, 0o755)
     const store = await gitSkillStore({ dir, git })
-    await expect(store.versions('a')).rejects.toThrow('git log failed')
+    await expect(store.versions('a')).rejects.toThrow(/git log failed$/)
   })
 
   it('has no version of a bad name or of a skill that is not there', async () => {
@@ -170,5 +170,10 @@ describe('gitSkillStore', () => {
     await store.delete('a')
     await store.put(skillA)
     expect(await store.versions('a')).toHaveLength(2)
+  })
+
+  it('gives a clear error when the git program is not there', async () => {
+    const store = gitSkillStore({ dir: await fresh(), git: 'no-such-git', init: true })
+    await expect(store).rejects.toThrow(/^git init failed$/)
   })
 })
