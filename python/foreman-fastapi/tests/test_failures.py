@@ -192,6 +192,30 @@ class RuntimeFailureTest(ServerCase):
         self.foreman.runtime.wait(5)
         self.assertEqual(["The database is down"] * 2, [str(error) for error in self.errors])
 
+    def test_the_text_so_far_stays_after_a_stop_and_after_an_error(self):
+        def stopped(cancel, on_text):
+            on_text("Half of ")
+            on_text("an answer")
+            cancel.wait(5)
+            raise ProviderError("The turn was stopped.", code="cancelled")
+
+        def failed(cancel, on_text):
+            on_text("Half of an answer")
+            raise ProviderError("The provider answered 500")
+
+        for chat, stop, state in ((stopped, True, "cancelled"), (failed, False, "error")):
+            self.serve(chat)
+            _, turn_id = self.turn()
+            self.until(lambda: any(e["type"] == "token.delta" and e["text"].endswith("answer") for e in self.events))
+            if stop:
+                self.request("POST", f"/turns/{turn_id}/stop", b"")
+            self.foreman.runtime.wait(5)
+            self.assertEqual(state, self.attributes("turn", turn_id)["state"])
+            [message] = self.resources.list("message", {"turn": turn_id})
+            [delta] = {e["message"] for e in self.events if e["type"] == "token.delta"}
+            self.assertEqual(delta, message["id"])
+            self.assertEqual([{"type": "text", "text": "Half of an answer"}], message["attributes"]["parts"])
+
     def test_a_failure_to_list_the_hooks_does_not_stop_the_turn(self):
         class Client:
             def call(self, url, payload):

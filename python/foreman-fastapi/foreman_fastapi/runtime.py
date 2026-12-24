@@ -556,17 +556,32 @@ class Runtime:
         if model:
             span_attributes[names["request_model"]] = model
 
+        texts = []
+
         def delta(text):
-            if self.bridge is not None and not run.cancel.is_set():
+            if run.cancel.is_set():
+                return
+            texts.append(text)
+            if self.bridge is not None:
                 self.bridge.emit(session_id, {"type": "token.delta", "turn": turn_id, "message": message_id, "text": text})
 
-        with telemetry.span(self._tracer, f"{telemetry.CHAT} {model}", "CLIENT", span_attributes) as current:
-            answer = provider.chat(request, run.cancel, delta)
-            usage = {**NO_USAGE, **answer["usage"]}
-            for key, name in (("inputTokens", "input_tokens"), ("outputTokens", "output_tokens")):
-                current.set_attribute(names[name], usage[key])
-        self._write(run, turn_id, lambda: self._spend(turn_id, session_id, model, usage))
+        try:
+            with telemetry.span(self._tracer, f"{telemetry.CHAT} {model}", "CLIENT", span_attributes) as current:
+                answer = provider.chat(request, run.cancel, delta)
+                usage = {**NO_USAGE, **answer["usage"]}
+                for key, name in (("inputTokens", "input_tokens"), ("outputTokens", "output_tokens")):
+                    current.set_attribute(names[name], usage[key])
+            self._write(run, turn_id, lambda: self._spend(turn_id, session_id, model, usage))
+        except Exception:
+            self._keep_text(turn_id, message_id, "".join(texts))
+            raise
         return answer["parts"], message_id
+
+    def _keep_text(self, turn_id, message_id, text):
+        """Keeps the text that the clients have of an answer that a stop or an error cut."""
+        with self.lock:
+            if text and self.resources.get("turn", turn_id) is not None:
+                self._message(turn_id, "assistant", [{"type": "text", "text": text}], message_id)
 
     def _spend(self, turn_id, session_id, model, usage):
         cost = _cost(self._prices, model, usage)
