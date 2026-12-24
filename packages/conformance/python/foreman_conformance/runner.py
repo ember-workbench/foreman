@@ -31,39 +31,52 @@ POLL_TRIES = 100
 POLL_PAUSE = 0.05
 
 
-def _run_step(step, call, captures, tokens):
-    """Sends the request of one step and matches the answer.
-
-    Gives (True, captures) or (False, path, message).
-    """
+def _build_request(step, captures, tokens):
     request = step["request"]
-    expect = step["expect"]
     body = None
     if "body" in request:
         body = json.dumps(interpolate(request["body"], captures), separators=(",", ":"), ensure_ascii=False)
     headers = _headers(request.get("auth", "valid"), tokens, body, interpolate(request.get("headers", {}), captures))
-    status, answer_headers, text = call(
-        {"method": request["method"], "path": interpolate(request["path"], captures), "headers": headers, "body": body}
-    )
-    if status != expect["status"]:
-        return False, "status", f"expected {expect['status']}, got {status}"
-    if "body" in expect:
-        try:
-            parsed = json.loads(text)
-        except ValueError:
-            return False, "body", "is not JSON"
-        result = match(expect["body"], parsed, captures)
-        if not result["ok"]:
-            return False, f"body.{result['path']}" if result["path"] else "body", result["message"]
-        captures = result["captures"]
+    return {"method": request["method"], "path": interpolate(request["path"], captures), "headers": headers, "body": body}
+
+
+def _check_body(expected, text, captures):
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return False, "body", "is not JSON"
+    result = match(expected, parsed, captures)
+    if not result["ok"]:
+        return False, f"body.{result['path']}" if result["path"] else "body", result["message"]
+    return True, result["captures"]
+
+
+def _check_headers(expected_headers, answer_headers, captures):
     lower = {name.lower(): value for name, value in dict(answer_headers).items()}
-    for name, expected in expect.get("headers", {}).items():
+    for name, expected in expected_headers.items():
         actual = lower.get(name.lower())
         result = match({name: expected}, {} if actual is None else {name: actual}, captures)
         if not result["ok"]:
             return False, f"headers.{result['path']}", result["message"]
         captures = result["captures"]
     return True, captures
+
+
+def _run_step(step, call, captures, tokens):
+    """Sends the request of one step and matches the answer.
+
+    Gives (True, captures) or (False, path, message).
+    """
+    expect = step["expect"]
+    status, answer_headers, text = call(_build_request(step, captures, tokens))
+    if status != expect["status"]:
+        return False, "status", f"expected {expect['status']}, got {status}"
+    if "body" in expect:
+        result = _check_body(expect["body"], text, captures)
+        if not result[0]:
+            return result
+        captures = result[1]
+    return _check_headers(expect.get("headers", {}), answer_headers, captures)
 
 
 def run_case(case, call, tokens=None, sleep=time.sleep):

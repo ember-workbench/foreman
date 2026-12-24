@@ -52,8 +52,7 @@ function writeValue(value: string): string {
 }
 
 function ruleName(options: DecodeOptions): string {
-  if (options.name !== undefined) return options.name
-  return options.path ? slugName(baseName(options.path, '.mdc')) : ''
+  return options.name ?? (options.path ? slugName(baseName(options.path, '.mdc')) : '')
 }
 
 function ruleDescription(described: unknown, body: string, options: DecodeOptions): string {

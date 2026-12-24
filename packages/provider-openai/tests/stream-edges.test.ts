@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { ProviderChunk, ProviderRequest } from '@foreman-ts/protocol'
 import { RecordedFetch } from '@foreman-ts/test-support'
-import { OpenAIProvider } from '../src/index.ts'
+import { OpenAIProvider, parseOpenAIStream } from '../src/index.ts'
+import type { ParseOptions } from '../src/openai.ts'
 
 const request: ProviderRequest = {
   model: 'm',
@@ -106,4 +107,22 @@ describe('the edges of the stream parser', () => {
       { type: 'finish', reason: 'stop' },
     ])
   })
+
+  it.each([undefined, false, null])(
+    'refuses the arguments that are not JSON when repairTools is %s',
+    async repairTools => {
+      const event = choice({
+        tool_calls: [{ index: 0, id: 'c1', function: { name: 'f', arguments: '{"a":1}x' } }],
+      })
+      const body = `data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`
+      const stream = new Response(body).body as ReadableStream<Uint8Array>
+      const options = { repairTools, newToolCallId: () => 'call_new' } as unknown as ParseOptions
+      const chunks: ProviderChunk[] = []
+      for await (const chunk of parseOpenAIStream(stream, options)) chunks.push(chunk)
+      expect(chunks.map(chunk => chunk.type)).toEqual(['error', 'finish'])
+      expect(chunks[0]).toMatchObject({
+        message: 'The arguments of the tool call f are not JSON: {"a":1}x',
+      })
+    },
+  )
 })

@@ -9,7 +9,7 @@
 # 1. Make sure that you are logged in to npm and that the npm org `foreman-ts` exists. npm has
 #    no command that makes an org, so the script stops and gives you the page to do it.
 # 2. Set trust with the release kit (scripts/release-kit/trust.mjs) on each public package that
-#    is on npm: GitHub Actions in joegaudet/foreman, with release.yml. trust.mjs also prints the
+#    is on npm: GitHub Actions in ember-workbench/foreman, with release.yml. trust.mjs also prints the
 #    forms for the trusted publishers of the gems and of the PyPI package.
 # 3. Claim each public package that is not on npm with scripts/release-kit/claim.mjs: a 0.0.0
 #    stub, trust, and "Require 2FA and disallow tokens". npm cannot trust a name that is not on
@@ -25,7 +25,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # The kit scripts find release-kit.json from the current folder.
 cd "$ROOT"
-REPO=joegaudet/foreman
+REPO=ember-workbench/foreman
 ORG=foreman-ts
 DRY=""
 

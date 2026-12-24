@@ -79,29 +79,31 @@ module ForemanConformance
     problems
   end
 
+  def check_request(request, path, problems)
+    return problems << "#{path}.request must be an object" unless request.is_a?(Hash)
+
+    problems << "#{path}.request.method must be one of #{METHODS.join(', ')}" unless METHODS.include?(request["method"])
+    problems << "#{path}.request.path must start with /" unless request["path"].is_a?(String) && request["path"].start_with?("/")
+    if request.key?("auth") && !AUTHS.include?(request["auth"])
+      problems << "#{path}.request.auth must be one of #{AUTHS.join(', ')}"
+    end
+    check_strings(request["headers"], "#{path}.request.headers", problems)
+  end
+
+  def check_expect(expect, path, problems)
+    return problems << "#{path}.expect must be an object" unless expect.is_a?(Hash)
+
+    status = expect["status"]
+    problems << "#{path}.expect.status must be an HTTP status" unless status.is_a?(Integer) && status.between?(100, 599)
+    check_strings(expect["headers"], "#{path}.expect.headers", problems)
+  end
+
   def check_step(step, path, problems)
     return problems << "#{path} must be an object" unless step.is_a?(Hash)
 
-    request = step["request"]
-    if request.is_a?(Hash)
-      problems << "#{path}.request.method must be one of #{METHODS.join(', ')}" unless METHODS.include?(request["method"])
-      problems << "#{path}.request.path must start with /" unless request["path"].is_a?(String) && request["path"].start_with?("/")
-      if request.key?("auth") && !AUTHS.include?(request["auth"])
-        problems << "#{path}.request.auth must be one of #{AUTHS.join(', ')}"
-      end
-      check_strings(request["headers"], "#{path}.request.headers", problems)
-    else
-      problems << "#{path}.request must be an object"
-    end
+    check_request(step["request"], path, problems)
     problems << "#{path}.poll must be a boolean" if step.key?("poll") && ![true, false].include?(step["poll"])
-    expect = step["expect"]
-    if expect.is_a?(Hash)
-      status = expect["status"]
-      problems << "#{path}.expect.status must be an HTTP status" unless status.is_a?(Integer) && status.between?(100, 599)
-      check_strings(expect["headers"], "#{path}.expect.headers", problems)
-    else
-      problems << "#{path}.expect must be an object"
-    end
+    check_expect(step["expect"], path, problems)
   end
 
   def check_strings(value, path, problems)

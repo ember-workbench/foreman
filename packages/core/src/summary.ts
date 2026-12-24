@@ -45,7 +45,7 @@ function cutPoint(history: readonly ProviderMessage[], covers: number, keep: num
   let cut = -1
   for (let index = history.length - 1; index > covers; index--) {
     if (!startsTurn(history[index])) continue
-    if (cut >= 0 && estimateTokens(history.slice(index)) > keep) break
+    if (cut >= 0 && !(estimateTokens(history.slice(index)) <= keep)) break
     cut = index
   }
   return cut

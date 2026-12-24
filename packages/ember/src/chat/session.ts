@@ -16,6 +16,8 @@ import type {
   JsonObject,
   JsonValue,
   MessagePart,
+  MachineEvent,
+  NotificationEvent,
   NotificationKind,
   ParseError,
   PresenceMember,
@@ -31,6 +33,20 @@ import type { ChatAttachment, ChatCommand, ChatConnection, ChatSink } from './co
 import { ApprovalMachine, ComposerMachine, OutboxMachine, OutboxStates } from './machines.ts'
 import type { QueuedMessage } from './machines.ts'
 import { agentsFor } from './modes.ts'
+import {
+  applyApprovalFields,
+  applyToolCallFields,
+  applyTurnFields,
+  isObject,
+  noticeOf,
+  related,
+  restore,
+  setContext,
+  skillLists,
+  stampCallEvent,
+  stampTurnEvent,
+  switchSkills,
+} from './session-apply.ts'
 import { branchOf, visiblePath } from './tree.ts'
 import type { Branch } from './tree.ts'
 
@@ -96,47 +112,6 @@ export interface ChatSessionOptions {
   skills?: ChatSkill[]
   /** The tools that run in this client, by name. */
   tools?: Record<string, ClientTool>
-}
-
-/** Puts a machine in the state that a resource gives, when it is in another state. */
-function restore(
-  machine: { state: { value: string }; restore(snapshot: { configuration: string[] }): unknown },
-  state: string,
-): void {
-  if (machine.state.value !== state) machine.restore({ configuration: [state] })
-}
-
-/**
- * Sets context fields of a machine with no event. A plain write does not make the state dirty,
- * so Ember would not render it (ADR 0030). `restore` with the same configuration and the new
- * context does, and it runs no action.
- */
-function setContext(
-  machine: {
-    snapshot(): { configuration: string[]; context?: Record<string, unknown> }
-    restore(snapshot: { configuration: string[]; context?: Record<string, unknown> }): unknown
-  },
-  fields: Record<string, unknown>,
-): void {
-  const snapshot = machine.snapshot()
-  machine.restore({ ...snapshot, context: { ...snapshot.context, ...fields } })
-}
-
-/** The machine events that end a turn and a tool call (ADR 0144). */
-const TURN_ENDS: ReadonlySet<string> = new Set(['finish', 'fail', 'cancel'])
-const CALL_ENDS: ReadonlySet<string> = new Set(['succeed', 'fail', 'deny', 'cancel'])
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
-/** The id of a to-one relationship of a resource, or null. */
-function related(resource: Record<string, unknown>, name: string): string | null {
-  const relationships = resource['relationships']
-  if (!isObject(relationships)) return null
-  const relationship = relationships[name]
-  if (!isObject(relationship) || !isObject(relationship['data'])) return null
-  const id = relationship['data']['id']
-  return typeof id === 'string' ? id : null
 }
 
 /** One message of a turn. */
@@ -499,20 +474,7 @@ export class ChatSession {
         return
       }
       case 'machine':
-        if (event.machine === 'session') {
-          applyMachineEvent(this.machine, event)
-        } else if (event.machine === 'turn') {
-          const turn = this.#turn(event.id)
-          turn.startedAt ??= event.at
-          if (TURN_ENDS.has(event.event)) turn.endedAt ??= event.at
-          applyMachineEvent(turn.machine, event)
-        } else {
-          const call = this.#toolCall(event.id, null)
-          if (event.event === 'run' || event.event === 'approve') call.startedAt = event.at
-          else call.startedAt ??= event.at
-          if (CALL_ENDS.has(event.event)) call.endedAt ??= event.at
-          applyMachineEvent(call.machine, event)
-        }
+        this.#applyMachine(event)
         return
       case 'tool.call': {
         const call = this.#toolCall(event.toolCall, event.turn)
@@ -524,19 +486,35 @@ export class ChatSession {
       case 'presence':
         this.members = event.members
         return
-      case 'notification': {
-        const notice: ChatNotice = { kind: event.kind, title: event.title }
-        if (event.turn !== undefined) notice.turn = event.turn
-        if (event.toolCall !== undefined) notice.toolCall = event.toolCall
-        for (const listener of this.#listeners) listener(notice)
+      case 'notification':
+        this.#notify(event)
         return
-      }
       case 'error':
         this.streamError = { code: event.code, message: event.message }
         return
       case 'tool.result':
         return
     }
+  }
+
+  /** Applies an event of a machine to the machine of the session, of a turn or of a tool call. */
+  #applyMachine(event: MachineEvent): void {
+    if (event.machine === 'session') {
+      applyMachineEvent(this.machine, event)
+    } else if (event.machine === 'turn') {
+      const turn = this.#turn(event.id)
+      stampTurnEvent(turn, event)
+      applyMachineEvent(turn.machine, event)
+    } else {
+      const call = this.#toolCall(event.id, null)
+      stampCallEvent(call, event)
+      applyMachineEvent(call.machine, event)
+    }
+  }
+
+  #notify(event: NotificationEvent): void {
+    const notice = noticeOf(event)
+    for (const listener of this.#listeners) listener(notice)
   }
 
   /** Puts a resource of the store feed in the session. Other types do not change it. */
@@ -546,61 +524,57 @@ export class ChatSession {
     const a = raw['attributes']
     switch (raw['type']) {
       case 'session':
-        if (raw['id'] !== this.id) return
-        if (typeof a['mode'] === 'string' && a['mode'] !== this.machine.mode) {
-          setContext(this.machine, { mode: a['mode'] })
-        }
-        if (typeof a['state'] === 'string') restore(this.machine, a['state'])
-        if (isObject(a['skills'])) this.#applySkills(a['skills'])
-        if (isObject(a['usage'])) this.usage = a['usage'] as unknown as Usage
-        if (typeof a['costUsd'] === 'number') this.costUsd = a['costUsd']
+        if (id === this.id) this.#upsertSession(a)
         return
-      case 'turn': {
-        const turn = this.#turn(id)
-        if (a['author'] === 'user' || a['author'] === 'agent') turn.author = a['author']
-        if (typeof a['authorId'] === 'string') turn.authorId = a['authorId']
-        if (isObject(a['usage'])) turn.usage = a['usage'] as unknown as Usage
-        if (typeof a['costUsd'] === 'number') turn.costUsd = a['costUsd']
-        if (typeof a['startedAt'] === 'string') turn.startedAt = a['startedAt']
-        if (typeof a['endedAt'] === 'string') turn.endedAt = a['endedAt']
-        this.#placeTurn(turn, related(raw, 'parent'))
-        if (typeof a['state'] === 'string') restore(turn.machine, a['state'])
+      case 'turn':
+        this.#upsertTurn(id, a, related(raw, 'parent'))
         return
-      }
-      case 'message': {
-        const turnId = related(raw, 'turn')
-        if (turnId === null || !Array.isArray(a['parts'])) return
-        const role = a['role'] === 'user' ? 'user' : 'assistant'
-        this.#turn(turnId).message(id, role).parts = a['parts'] as MessagePart[]
+      case 'message':
+        this.#upsertMessage(id, a, related(raw, 'turn'))
         return
-      }
-      case 'tool-call': {
-        const call = this.#toolCall(id, related(raw, 'turn'))
-        if (typeof a['name'] === 'string') call.name = a['name']
-        if (isObject(a['arguments'])) call.arguments = a['arguments'] as JsonObject
-        if ('result' in a) call.result = a['result'] as JsonValue
-        call.trimmed = a['trimmed'] === true
-        call.outputHandle = typeof a['outputHandle'] === 'string' ? a['outputHandle'] : null
-        if (typeof a['state'] === 'string') restore(call.machine, a['state'])
-        if (typeof a['error'] === 'string' && a['error'] !== call.machine.reason) {
-          setContext(call.machine, { reason: a['error'] })
-        }
+      case 'tool-call':
+        this.#upsertToolCall(id, a, related(raw, 'turn'))
         return
-      }
-      case 'approval': {
-        const approval = this.#approval(id, related(raw, 'turn'))
-        if (a['kind'] === 'approval' || a['kind'] === 'form' || a['kind'] === 'choice') {
-          approval.kind = a['kind']
-        }
-        if (typeof a['prompt'] === 'string') approval.prompt = a['prompt']
-        if (Array.isArray(a['options'])) {
-          approval.options = a['options'].filter(option => typeof option === 'string')
-        }
-        approval.toolCallId = related(raw, 'toolCall')
-        if (a['state'] === 'answered' && approval.machine.can.confirm) approval.machine.confirm()
+      case 'approval':
+        this.#upsertApproval(id, a, related(raw, 'turn'), related(raw, 'toolCall'))
         return
-      }
     }
+  }
+
+  #upsertSession(a: Record<string, unknown>): void {
+    if (typeof a['mode'] === 'string' && a['mode'] !== this.machine.mode) {
+      setContext(this.machine, { mode: a['mode'] })
+    }
+    if (typeof a['state'] === 'string') restore(this.machine, a['state'])
+    if (isObject(a['skills'])) this.#applySkills(a['skills'])
+    if (isObject(a['usage'])) this.usage = a['usage'] as unknown as Usage
+    if (typeof a['costUsd'] === 'number') this.costUsd = a['costUsd']
+  }
+
+  #upsertTurn(id: string, a: Record<string, unknown>, parent: string | null): void {
+    const turn = this.#turn(id)
+    applyTurnFields(turn, a)
+    this.#placeTurn(turn, parent)
+    if (typeof a['state'] === 'string') restore(turn.machine, a['state'])
+  }
+
+  #upsertMessage(id: string, a: Record<string, unknown>, turnId: string | null): void {
+    if (turnId === null || !Array.isArray(a['parts'])) return
+    const role = a['role'] === 'user' ? 'user' : 'assistant'
+    this.#turn(turnId).message(id, role).parts = a['parts'] as MessagePart[]
+  }
+
+  #upsertToolCall(id: string, a: Record<string, unknown>, turnId: string | null): void {
+    applyToolCallFields(this.#toolCall(id, turnId), a)
+  }
+
+  #upsertApproval(
+    id: string,
+    a: Record<string, unknown>,
+    turnId: string | null,
+    toolCallId: string | null,
+  ): void {
+    applyApprovalFields(this.#approval(id, turnId), a, toolCallId)
   }
 
   /**
@@ -616,16 +590,9 @@ export class ChatSession {
 
   /** Reads `session.skills`, and turns each skill of the lists on or off. A pinned skill stays on. */
   #applySkills(value: Record<string, unknown>): void {
-    const names = (list: unknown) =>
-      Array.isArray(list) ? list.filter(name => typeof name === 'string') : []
-    const lists = { enabled: names(value['enabled']), disabled: names(value['disabled']) }
+    const lists = skillLists(value)
     this.sessionSkills = lists
-    this.skills = this.skills.map(skill => {
-      if (skill.pinned) return skill
-      if (lists.enabled.includes(skill.name)) return { ...skill, enabled: true }
-      if (lists.disabled.includes(skill.name)) return { ...skill, enabled: false }
-      return skill
-    })
+    this.skills = switchSkills(this.skills, lists)
   }
 
   /** Calls `listener` for each notification. Returns a function that stops it. */

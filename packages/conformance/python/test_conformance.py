@@ -92,6 +92,29 @@ class CasesTest(unittest.TestCase):
 class MatcherTest(unittest.TestCase):
     """One test for each row of the matcher fixture."""
 
+    def test_nested_values_of_300_levels(self):
+        # The matcher before the health refactor passed 997 levels.
+        for wrap in (lambda inner: {"a": inner}, lambda inner: [inner]):
+            expected, actual = "$capture:x", "deep"
+            for _ in range(300):
+                expected, actual = wrap(expected), wrap(actual)
+            self.assertEqual({"ok": True, "captures": {"x": "deep"}}, fc.match(expected, actual))
+
+    def test_a_dict_that_holds_itself_ends_with_a_recursion_error(self):
+        def cycle():
+            value = {}
+            value["a"] = value
+            return value
+
+        with self.assertRaises(RecursionError):
+            fc.match(cycle(), cycle())
+
+    def test_a_none_key_is_a_key(self):
+        self.assertEqual({"ok": True, "captures": {}}, fc.match({None: 1}, {None: 1}))
+        self.assertEqual(
+            {"ok": False, "path": None, "message": "expected 1, got 2"}, fc.match({None: 1}, {None: 2})
+        )
+
 
 def _matcher_test(row):
     def test(self):

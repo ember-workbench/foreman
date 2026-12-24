@@ -63,4 +63,36 @@ describe('match', () => {
   it('reads `$$` as a literal `$`', () => {
     expect(match({ price: '$$5' }, { price: '$5' }).ok).toBe(true)
   })
+
+  describe('the stack of the matcher', () => {
+    const nest = (depth: number, wrap: (inner: unknown) => unknown, leaf: unknown) => {
+      let value = leaf
+      for (let level = 0; level < depth; level++) value = wrap(value)
+      return value
+    }
+
+    // The matcher before the health refactor passed 5371 nested objects and 1757 nested lists.
+    it.each([
+      ['objects', (inner: unknown) => ({ a: inner }), 2000],
+      ['lists', (inner: unknown) => [inner], 1000],
+    ])('matches %s nested 1000 or more levels', (_name, wrap, depth) => {
+      const result = match(nest(depth, wrap, '$capture:x'), nest(depth, wrap, 'deep'))
+      expect(result).toEqual({ ok: true, captures: { x: 'deep' } })
+    })
+
+    it('ends with a stack error for an object that holds itself on both sides', () => {
+      const cycle = () => {
+        const value: Record<string, unknown> = {}
+        value['a'] = value
+        return value
+      }
+      expect(() => match(cycle(), cycle())).toThrow(RangeError)
+    })
+
+    it('skips the empty slots of a sparse expected list', () => {
+      const expected = new Array<unknown>(2)
+      expected[1] = 1
+      expect(match(expected, ['anything', 1])).toEqual({ ok: true, captures: {} })
+    })
+  })
 })
