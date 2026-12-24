@@ -304,6 +304,20 @@ describe('OllamaProvider models', () => {
     await expect(collect(provider.pull('m'))).rejects.toThrow('{"code":1}')
   })
 
+  it('throws when the server ends a pull before its last line', async () => {
+    const recorded = new RecordedFetch([{ body: '{"status":"pulling manifest"}\n' }])
+    const provider = new OllamaProvider({ fetch: recorded.fetch })
+    const seen: string[] = []
+    await expect(
+      (async () => {
+        for await (const progress of provider.pull('m')) seen.push(progress.status)
+      })(),
+    ).rejects.toThrow('The pull of m stopped before the end.')
+    expect(seen).toEqual(['pulling manifest'])
+    const noBody = new OllamaProvider({ fetch: async () => new Response(null) })
+    await expect(collect(noBody.pull('m'))).rejects.toThrow('The pull of m stopped before the end.')
+  })
+
   it('throws when a pull fails', async () => {
     await expect(collect(ollama(['pull-error.ndjson']).provider.pull('nope'))).rejects.toThrow(
       'pull model manifest: file does not exist',

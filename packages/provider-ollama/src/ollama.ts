@@ -281,12 +281,16 @@ export class OllamaProvider implements Provider, EmbeddingProvider {
   /** Pulls a model to the server and gives the progress. Throws when the pull fails. */
   async *pull(model: string, options: StreamOptions = {}): AsyncGenerator<PullProgress> {
     const response = await this.#send('/api/pull', 'POST', { model, stream: true }, options.signal)
-    if (!response.body) return
-    for await (const line of readNdjson(response.body)) {
+    let last = ''
+    for await (const line of response.body ? readNdjson(response.body) : []) {
       if (!isObject(line)) continue
       if (line.error !== undefined) throw new Error(str(line.error) || JSON.stringify(line.error))
-      yield pullProgress(line)
+      const progress = pullProgress(line)
+      last = progress.status
+      yield progress
     }
+    // The last line of a pull that worked is `success`.
+    if (last !== 'success') throw new Error(`The pull of ${model} stopped before the end.`)
   }
 
   /** The models on the server. */
