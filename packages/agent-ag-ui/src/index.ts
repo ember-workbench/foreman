@@ -256,8 +256,9 @@ export class AgUiAgent implements Agent {
     } finally {
       turn.signal.removeEventListener('abort', abort)
     }
-    yield* state.closeChunk()
     if (turn.signal.aborted) return null
+    if (!state.finished) throw new Error('The AG-UI run stopped before its end.')
+    yield* state.closeChunk()
     const entries = state.interrupts.length > 0 ? yield* answerAll(context, state.interrupts) : []
     return entries === null ? null : { state, entries }
   }

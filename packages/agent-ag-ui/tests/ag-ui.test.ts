@@ -459,6 +459,14 @@ describe('the events of a run', () => {
     content,
   })
 
+  it('fails the turn when the stream ends with no RUN_FINISHED', async () => {
+    const { result } = await play([[started, text('Half of')]])
+    expect(result).toMatchObject({
+      state: 'error',
+      error: 'The AG-UI run stopped before its end.',
+    })
+  })
+
   it('reads a call from its start, its arguments and its end, and ignores an unknown call', async () => {
     const { events, result: done } = await play([
       [

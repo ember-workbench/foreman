@@ -80,6 +80,8 @@ export function toolMessages(
 export class RunState {
   readonly assistant = { text: '', calls: [] as AgUiToolCall[] }
   interrupts: readonly Interrupt[] = []
+  /** True after `RUN_FINISHED`. A stream that ends before it was cut. */
+  finished = false
   readonly #open = new Map<string, OpenCall>()
   #chunkCall: string | null = null
   readonly #turn: AgentTurn
@@ -126,6 +128,7 @@ export class RunState {
   }
 
   *#finished(data: Extract<AgUiEvent, { type: typeof EventType.RUN_FINISHED }>) {
+    this.finished = true
     const usage = usageOf(data.usage)
     if (usage) yield* this.#turn.usage(usage)
     if (data.outcome?.type === 'interrupt') this.interrupts = data.outcome.interrupts
