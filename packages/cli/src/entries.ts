@@ -28,11 +28,7 @@ export function toJson(value: unknown, where: string): JsonValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number' && Number.isFinite(value)) return value
   if (Array.isArray(value)) return value.map((item, index) => toJson(item, `${where}[${index}]`))
-  if (isObject(value)) return toJsonObject(value, where)
-  throw new CliError(`${where} is not a JSON value.`)
-}
-
-function toJsonObject(value: Record<string, unknown>, where: string): Record<string, JsonValue> {
+  if (!isObject(value)) throw new CliError(`${where} is not a JSON value.`)
   const out: Record<string, JsonValue> = {}
   for (const [key, item] of Object.entries(value)) out[key] = toJson(item, `${where}.${key}`)
   return out

@@ -13,48 +13,41 @@ import type { AttributeSpec, Kind, RelationshipSpec } from './kinds'
 
 const collect = (value: string, previous: string[] | undefined) => [...(previous ?? []), value]
 
-/** What an option builder needs: the flag, the words about the attribute, and its spec. */
-interface OptionPlan {
-  flag: string
-  about: string
-  spec: AttributeSpec
-}
-
-const OPTION_BUILDERS: Record<AttributeSpec['value']['shape'], (plan: OptionPlan) => Option[]> = {
-  string: ({ flag, about, spec }) => {
-    const option = new Option(
-      `--${flag} <value>`,
-      `Set ${about}. "@<path>" reads the value from a file.`,
-    )
-    const choices = spec.value.shape === 'string' ? spec.value.choices : undefined
-    return [choices === undefined ? option : option.choices(choices)]
-  },
-  boolean: ({ flag, about }) => [
-    new Option(`--${flag}`, `Set ${about} to true.`),
-    new Option(`--no-${flag}`, `Set ${about} to false.`),
-  ],
-  strings: ({ flag, about }) => [
-    new Option(`--${flag} <value>`, `Add a value to ${about}. Use it again for more.`).argParser(
-      collect,
-    ),
-  ],
-  objects: ({ flag, about }) => [
-    new Option(
-      `--${flag} <json>`,
-      `Add a JSON value to ${about}. Use it again for more. "@<path>" reads a JSON or YAML file.`,
-    ).argParser(collect),
-  ],
-  json: ({ flag, about }) => [
-    new Option(`--${flag} <json>`, `Set ${about} as JSON. "@<path>" reads a JSON or YAML file.`),
-  ],
-}
-
 /** The options of `add` for one attribute. */
 function attributeOptions(kind: Kind, spec: AttributeSpec): Option[] {
-  const flag = kebab(spec.name)
+  const flag = `--${kebab(spec.name)}`
   const about = `the ${spec.name} of the ${kind.noun}`
-  return OPTION_BUILDERS[spec.value.shape]({ flag, about, spec })
+  switch (spec.value.shape) {
+    case 'string': {
+      const option = new Option(
+        `${flag} <value>`,
+        `Set ${about}. "@<path>" reads the value from a file.`,
+      )
+      return [spec.value.choices === undefined ? option : option.choices(spec.value.choices)]
+    }
+    case 'boolean':
+      return [
+        new Option(flag, `Set ${about} to true.`),
+        new Option(`--no-${kebab(spec.name)}`, `Set ${about} to false.`),
+      ]
+    case 'strings':
+      return [repeated(`${flag} <value>`, `Add a value to ${about}. Use it again for more.`)]
+    case 'objects':
+      return [
+        repeated(
+          `${flag} <json>`,
+          `Add a JSON value to ${about}. Use it again for more. "@<path>" reads a JSON or YAML file.`,
+        ),
+      ]
+    case 'json':
+      return [
+        new Option(`${flag} <json>`, `Set ${about} as JSON. "@<path>" reads a JSON or YAML file.`),
+      ]
+  }
 }
+
+/** An option that the user can give more than one time. */
+const repeated = (flags: string, about: string) => new Option(flags, about).argParser(collect)
 
 /** A JSON value of a flag: JSON text, or `@<path>` of a JSON or YAML file. */
 async function jsonFlag(context: Context, flag: string, text: string): Promise<unknown> {
@@ -171,10 +164,9 @@ function fileHelp(kind: Kind): string {
 /** The option of `add` for one relationship. */
 function relationshipOption(spec: RelationshipSpec): Option {
   const flag = `--${kebab(spec.name)} <name>`
-  if (!spec.many) return new Option(flag, `Set the ${spec.type}, by name or id.`)
-  return new Option(flag, `Add a ${spec.type} by name or id. Use it again for more.`).argParser(
-    collect,
-  )
+  return spec.many
+    ? repeated(flag, `Add a ${spec.type} by name or id. Use it again for more.`)
+    : new Option(flag, `Set the ${spec.type}, by name or id.`)
 }
 
 /** The subcommand `add` of a kind. */

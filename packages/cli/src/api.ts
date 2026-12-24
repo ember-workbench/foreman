@@ -82,10 +82,7 @@ function jsonOf(value: unknown): JsonValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number') return value
   if (Array.isArray(value)) return value.map(jsonOf)
-  return isObject(value) ? jsonObjectOf(value) : null
-}
-
-function jsonObjectOf(value: Record<string, unknown>): Record<string, JsonValue> {
+  if (!isObject(value)) return null
   const out: Record<string, JsonValue> = {}
   for (const [key, item] of Object.entries(value)) out[key] = jsonOf(item)
   return out
