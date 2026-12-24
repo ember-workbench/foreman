@@ -397,6 +397,21 @@ describe('runAgentTurn', () => {
     expect(turn.state.value).toBe('cancelled')
   })
 
+  it('closes the body when the caller stops reading', async () => {
+    let closed = false
+    for await (const event of runAgentTurn(input, {}, {}, async function* (t) {
+      try {
+        yield* t.text('One')
+        yield* t.text('Two')
+      } finally {
+        closed = true
+      }
+    })) {
+      if (event.type === 'text-delta') break
+    }
+    expect(closed).toBe(true)
+  })
+
   it('gives the body a signal that aborts with the caller', async () => {
     const controller = new AbortController()
     let inner: AbortSignal | undefined

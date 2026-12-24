@@ -558,23 +558,32 @@ export async function* runAgentTurn(
     signal.addEventListener('abort', () => resolve(ABORTED), { once: true }),
   )
   const iterator = body(turn)[Symbol.asyncIterator]()
+  let open = true
   try {
     for (;;) {
       const next = await Promise.race([iterator.next(), aborted])
       if (next === ABORTED) {
+        open = false
         void iterator.return?.().catch(() => undefined)
         break
       }
       yield* turn.takeMessages()
-      if (next.done) break
+      if (next.done) {
+        open = false
+        break
+      }
       yield next.value
       yield* turn.takeMessages()
     }
     if (signal.aborted) yield* turn.cancel()
     else yield* turn.finish()
   } catch (error) {
+    open = false
     if (signal.aborted) yield* turn.cancel()
     else yield* turn.fail(messageOf(error))
+  } finally {
+    // The caller stopped reading: the body closes its connection or its process.
+    if (open) await iterator.return?.()
   }
   const done = turn.done()
   yield done
