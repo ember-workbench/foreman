@@ -429,4 +429,30 @@ describe('McpAgent', () => {
     expect(ids).toEqual(['t1-form-1', 't1-form-2'])
     await agent.close()
   })
+
+  it('keeps the connection after an error of the tool', async () => {
+    let connections = 0
+    let calls = 0
+    const server = toolServer(() => {
+      calls += 1
+      if (calls === 1) throw new Error('No such tool.')
+      return { content: [{ type: 'text', text: 'Done.' }] }
+    })
+    const agent = new McpAgent({
+      name: 'remote',
+      tool: 'ask',
+      connect: async options => {
+        connections += 1
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+        await server.connect(serverSide)
+        return McpClient.connect(clientSide, undefined, options)
+      },
+    })
+    const states: string[] = []
+    for (const turnId of ['t1', 't2'])
+      states.push((await collect(agent.run({ turnId, history: [prompt] }))).result.state)
+    expect(states).toEqual(['error', 'done'])
+    expect(connections).toBe(1)
+    await agent.close()
+  })
 })
