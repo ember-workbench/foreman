@@ -301,4 +301,48 @@ class ApiTest < Minitest::Test
     assert_equal [500, "500"], [status, json["errors"][0]["status"]]
     assert_equal ["boom"], @errors.map(&:message)
   end
+
+  # An API with a runtime whose agent turns run the block, and a session for them.
+  def run_agents(state = "idle", &work)
+    provider = Object.new
+    provider.define_singleton_method(:chat) do |_request, cancel|
+      work&.call(cancel)
+      cancel.check!
+      { "parts" => [], "usage" => H::Resources::NO_USAGE }
+    end
+    @runtime = H::Runtime.new(resources: @resources, provider_for: ->(*) { provider })
+    api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } }, runtime: @runtime, on_error: ->(e) { @errors << e })
+    @app = Rack::URLMap.new("/foreman" => api)
+    @agent = @resources.insert("agent", { "attributes" => { "name" => "helper", "kind" => "loop" } })["id"]
+    @session = @resources.insert("session", { "attributes" => { "mode" => "strict", "state" => state } })["id"]
+  end
+
+  def agent_turn
+    create("turn", { "author" => "agent", "authorId" => @agent }, relationships: { "session" => ref("session", @session) })
+  end
+
+  def test_the_second_of_two_agent_turns_at_the_same_time_is_refused
+    run_agents { |cancel| cancel.wait(5) }
+    # The other turn starts after the check of this request.
+    other = nil
+    @resources.on_change do |change|
+      next if other || change[:type] != "turn" || change[:op] != "create"
+
+      other = true
+      other = @resources.insert("turn", { "attributes" => { "author" => "agent", "authorId" => @agent },
+                                          "relationships" => { "session" => ref("session", @session) } })
+      @runtime.start(other, @session, [@agent])
+    end
+    status, _, json = agent_turn
+    assert_equal [409, "session-busy"], [status, json["errors"][0]["code"]]
+    assert_equal [other["id"]], @resources.list("turn").map { |turn| turn["id"] }
+    @runtime.shutdown
+  end
+
+  def test_a_paused_session_takes_no_agent_turn
+    run_agents("paused")
+    status, _, json = agent_turn
+    assert_equal [409, "conflict"], [status, json["errors"][0]["code"]]
+    assert_empty @resources.list("turn")
+  end
 end

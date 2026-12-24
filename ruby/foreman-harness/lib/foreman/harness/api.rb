@@ -316,12 +316,15 @@ module Foreman
       end
 
       def check_turn_allowed(session, session_id, attributes, principal)
-        if session && @runtime.busy?(session)
-          raise ResourceError.new("session-busy", "An agent turn of the session #{session_id} runs.")
-        end
-
+        check_not_busy(session) if session
         check_turn_author(attributes, principal)
         check_turn_budget(session, session_id) if session && attributes["author"] == "agent"
+      end
+
+      def check_not_busy(session)
+        return unless @runtime.busy?(session)
+
+        raise ResourceError.new("session-busy", "An agent turn of the session #{session['id']} runs.")
       end
 
       def check_turn_budget(session, session_id)
@@ -349,11 +352,20 @@ module Foreman
 
       def run_agent_turn(turn, session_id)
         return start_turn(turn, session_id) if @run_turn
-        return @runtime.start(turn, session_id, agents_of(turn)) if @runtime.runs_agents?
+        return start_loop(turn, session_id) if @runtime.runs_agents?
 
         @bridge&.emit(session_id, { "type" => "machine", "machine" => "turn", "id" => turn["id"], "event" => "fail",
                                     "args" => [NO_RUNNER] })
         @resources.patch("turn", turn["id"], { "state" => "error", "endedAt" => @resources.now })
+      end
+
+      # Starts the built-in loop. Another turn can have the session since the check of the request.
+      def start_loop(turn, session_id)
+        @runtime.start(turn, session_id, agents_of(turn))
+      rescue Machines::InvalidTransition
+        @resources.delete("turn", turn["id"])
+        check_not_busy(@resources.find("session", session_id))
+        raise ResourceError.new("conflict", "The session is not ready for an agent turn.")
       end
 
       # The agents of a turn: the relationship `agents`, or the author.
