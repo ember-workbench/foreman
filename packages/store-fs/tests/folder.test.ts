@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { InvalidSkillError } from '@foreman-ts/skills'
@@ -85,5 +85,24 @@ describe('folderSkillStore', () => {
     const skill = { name: 'x', description: 'X.', body: 'B', files: { 'a/b.txt': 'AB' } }
     await writeSkillFolder(dir, skill)
     expect(await readSkillFolder(dir)).toEqual(skill)
+  })
+
+  it('ignores a symbolic link in a skill folder', async () => {
+    const dir = await fresh()
+    const store = folderSkillStore({ dir })
+    await store.put({ name: 'x', description: 'X.', body: '' })
+    await writeFile(join(dir, 'secret.txt'), 'secret')
+    await symlink(join(dir, 'secret.txt'), join(dir, 'x', 'link.txt'))
+    expect((await store.get('x'))?.skill.files).toBeUndefined()
+  })
+
+  it('has only version 1, and no skill with a bad name', async () => {
+    const dir = await fresh()
+    const store = folderSkillStore({ dir })
+    await store.put({ name: 'x', description: 'X.', body: '' })
+    expect((await store.get('x', { version: 1 }))?.version).toBe(1)
+    expect(await store.get('x', { version: 2 })).toBeUndefined()
+    expect(await store.get('../x')).toBeUndefined()
+    expect(await store.delete('../x')).toBe(false)
   })
 })

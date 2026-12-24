@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { writeFile } from 'node:fs/promises'
+import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { skillStoreContract } from '@foreman-ts/skills/contract'
@@ -84,5 +84,39 @@ describe('gitSkillStore', () => {
     )
     expect((await store.list()).map(item => item.name)).toEqual(['a', 'b', 'c', 'd'])
     expect(gitLog(dir)).toHaveLength(4)
+  })
+
+  const skillA = { name: 'a', description: 'A.', body: 'One.\n' }
+
+  it('has no version of a bad name or of a skill that is not there', async () => {
+    const dir = await fresh()
+    const store = await gitSkillStore({ dir })
+    expect(await store.versions('a')).toEqual([])
+    expect(await store.versions('../a')).toEqual([])
+    expect(await store.get('../a')).toBeUndefined()
+    expect(await store.delete('a')).toBe(false)
+    await store.put(skillA)
+    expect(await store.get('a', { version: 9 })).toBeUndefined()
+  })
+
+  it('gives version 1 and the file time for a skill with no commit', async () => {
+    const dir = await fresh()
+    await mkdir(join(dir, 'a'))
+    await writeFile(join(dir, 'a', 'SKILL.md'), '---\nname: a\ndescription: A.\n---\n')
+    const store = await gitSkillStore({ dir })
+    const found = await store.get('a')
+    expect(found?.version).toBe(1)
+    expect(Date.parse(found?.updatedAt ?? '')).toBeGreaterThan(Date.now() - 60_000)
+  })
+
+  it('names the versions of a repository folder below the root of the repository', async () => {
+    const root = await fresh()
+    const dir = join(root, 'team')
+    await mkdir(dir)
+    const store = await gitSkillStore({ dir })
+    await store.put(skillA)
+    await store.delete('a')
+    await store.put(skillA)
+    expect(await store.versions('a')).toHaveLength(2)
   })
 })
