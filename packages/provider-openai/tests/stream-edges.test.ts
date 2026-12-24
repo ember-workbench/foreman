@@ -9,7 +9,11 @@ const request: ProviderRequest = {
   messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }],
 }
 
-async function run(events: unknown[], tail = 'data: [DONE]\n\n'): Promise<ProviderChunk[]> {
+async function run(
+  events: unknown[],
+  tail = 'data: [DONE]\n\n',
+  asked: ProviderRequest = request,
+): Promise<ProviderChunk[]> {
   const body = events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + tail
   const recorded = new RecordedFetch([{ body }])
   const openai = new OpenAIProvider({
@@ -17,7 +21,7 @@ async function run(events: unknown[], tail = 'data: [DONE]\n\n'): Promise<Provid
     newToolCallId: () => 'call_new',
   })
   const chunks: ProviderChunk[] = []
-  for await (const chunk of openai.stream(request)) chunks.push(chunk)
+  for await (const chunk of openai.stream(asked)) chunks.push(chunk)
   return chunks
 }
 
@@ -49,6 +53,35 @@ describe('the edges of the stream parser', () => {
     const chunks = await run([[1], { choices: [] }, { choices: ['x'] }, choice({ content: 'b' })])
     expect(chunks).toEqual([
       { type: 'text-delta', text: 'b' },
+      { type: 'finish', reason: 'stop' },
+    ])
+  })
+
+  const withTools: ProviderRequest = {
+    ...request,
+    tools: [{ name: 'write', description: 'Writes.', inputSchema: { type: 'object' } }],
+  }
+  const write = (args: string) =>
+    choice({ tool_calls: [{ index: 0, id: 'c1', function: { name: 'write', arguments: args } }] })
+
+  it('reads an event with no delta and parts of a wrong type', async () => {
+    const chunks = await run([
+      { choices: [{ finish_reason: 3 }], usage: null, x_groq: {}, error: null },
+      choice({ content: null, tool_calls: [{ index: 0, id: 'c1', function: null }] }),
+      { choices: [], usage: { prompt_tokens: 'x', completion_tokens: 2 } },
+    ])
+    expect(chunks).toEqual([
+      { type: 'tool-call', id: 'c1', name: '', arguments: {} },
+      { type: 'usage', inputTokens: 0, outputTokens: 2, cacheReadTokens: 0 },
+      { type: 'finish', reason: 'tool-use' },
+    ])
+  })
+
+  it('gives the text that the scanner held at the end', async () => {
+    const chunks = await run([choice({ content: 'See <tool' }, 'stop')], undefined, withTools)
+    expect(chunks).toEqual([
+      { type: 'text-delta', text: 'See ' },
+      { type: 'text-delta', text: '<tool' },
       { type: 'finish', reason: 'stop' },
     ])
   })

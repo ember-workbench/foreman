@@ -57,4 +57,11 @@ describe('OpenAIProvider.embed', () => {
       'The embeddings answer has 2 vectors for 1 texts.',
     )
   })
+
+  it('throws when the answer has no list of vectors', async () => {
+    for (const body of ['[]', '{}', '{"data":{}}']) {
+      const openai = new OpenAIProvider({ fetch: async () => new Response(body) })
+      await expect(openai.embed({ model: 'm', input: ['a'] })).rejects.toThrow()
+    }
+  })
 })
