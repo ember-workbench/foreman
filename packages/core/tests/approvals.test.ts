@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { JsonValue } from '@foreman-ts/protocol'
 import { decideApproval } from '../src/index.ts'
 
 describe('decideApproval', () => {
@@ -48,6 +49,25 @@ describe('decideApproval', () => {
     }
     expect(decideApproval(approval, { tags: ['a', 'b'] }).policy).toBe('deny')
     expect(decideApproval(approval, { tags: ['b', 'a'] }).policy).toBe('auto')
+  })
+
+  it('compares objects without the order of their keys', () => {
+    const approval = {
+      policy: 'auto' as const,
+      rules: [
+        {
+          argument: 'target',
+          equals: { env: 'prod', at: [{ a: 1, b: 2 }] },
+          policy: 'deny' as const,
+        },
+        { argument: 'target', oneOf: [{ x: 1, y: null }], policy: 'ask' as const },
+      ],
+    }
+    const policy = (target: JsonValue) => decideApproval(approval, { target }).policy
+    expect(policy({ at: [{ b: 2, a: 1 }], env: 'prod' })).toBe('deny')
+    expect(policy({ y: null, x: 1 })).toBe('ask')
+    expect(policy({ at: [{ a: 1, b: 3 }], env: 'prod' })).toBe('auto')
+    expect(policy({ env: 'prod' })).toBe('auto')
   })
 
   it('does not match a pattern or a prefix against a value that is not a string', () => {

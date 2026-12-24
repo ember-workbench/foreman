@@ -42,7 +42,16 @@ function valueAt(args: JsonObject, path: string): JsonValue | undefined {
   return value
 }
 
-const same = (a: JsonValue, b: JsonValue) => JSON.stringify(a) === JSON.stringify(b)
+/** The JSON of a value with the keys of each object in order. */
+const ordered = (value: JsonValue): string =>
+  JSON.stringify(value, (_key, item: JsonValue) =>
+    item !== null && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : item,
+  )
+
+/** True for the same JSON. The model chooses the order of the keys, so the order is not a part. */
+const same = (a: JsonValue, b: JsonValue) => ordered(a) === ordered(b)
 
 /** The tests of a rule for a value. A test that the rule does not set passes. */
 const RULE_TESTS: ((rule: ArgumentRule, value: JsonValue) => boolean)[] = [
