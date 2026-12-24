@@ -159,6 +159,29 @@ class CutAnswerTest(unittest.TestCase):
     def call(arguments):
         return {"tool_calls": [{"index": 0, "id": "t1", "function": {"name": "remove", "arguments": arguments}}]}
 
+    def test_an_answer_that_ends_before_its_stop_is_an_error(self):
+        with self.assertRaisesRegex(ProviderError, "ended the answer too early"):
+            self.anthropic(self.TOOL, self.json_delta('{"path"'))
+        with self.assertRaisesRegex(ProviderError, "ended the answer too early"):
+            self.openai(self.choice(content="Half"))
+        self.assertEqual("Hi", self.openai(self.choice(content="Hi"), "[DONE]")["parts"][0]["text"])
+        self.assertEqual("Hi", self.openai(self.choice("stop", content="Hi"))["parts"][0]["text"])
+        self.assertEqual([], self.anthropic({"type": "message_stop"})["parts"])
+
+    def test_tool_arguments_that_are_not_an_object_are_an_error(self):
+        message = "The arguments of the tool remove are not a JSON object."
+        stop = {"type": "content_block_stop", "index": 0}
+        for text in ('{"path"', "[1]"):
+            with self.assertRaises(ProviderError) as raised:
+                self.anthropic(self.TOOL, self.json_delta(text), stop, self.STOP)
+            self.assertEqual(message, str(raised.exception))
+            with self.assertRaises(ProviderError) as raised:
+                self.openai(self.choice("length", **self.call(text)))
+            self.assertEqual(message, str(raised.exception))
+        part = self.anthropic(self.TOOL, self.json_delta('{"a": 1}'), stop, self.STOP)["parts"][0]
+        self.assertEqual({"a": 1}, part["arguments"])
+        self.assertEqual({}, self.openai(self.choice("tool_calls", **self.call("")))["parts"][0]["arguments"])
+
     def test_the_lines_of_an_event_can_end_with_crlf(self):
         answer = self.openai(self.choice(content="a"), self.choice("stop", content="b"), "[DONE]", end="\r\n\r\n")
         self.assertEqual("ab", answer["parts"][0]["text"])

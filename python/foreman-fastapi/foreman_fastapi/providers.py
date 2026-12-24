@@ -20,6 +20,10 @@ import urllib.request
 _EVENT_END = re.compile(rb"\r?\n\r?\n")
 
 
+# The event that `_events` gives for "[DONE]".
+DONE = {"type": "[DONE]"}
+
+
 class ProviderError(Exception):
     """A provider error: an HTTP status, an error event, or a cancel (code "cancelled")."""
 
@@ -50,11 +54,32 @@ def _events(chunks, cancel):
                 line[5:].strip() for line in block.decode("utf-8").splitlines() if line.startswith("data:")
             )
             if data == "[DONE]":
+                yield DONE
                 return
             if data:
                 yield json.loads(data)
     if cancel.is_set():
         raise ProviderError("The turn was stopped.", code="cancelled")
+
+
+def _arguments(name, text):
+    """The arguments of a tool call. A cut answer has a part of the JSON: the tool must not run."""
+    try:
+        arguments = json.loads(text or "{}")
+    except ValueError:
+        arguments = None
+    if not isinstance(arguments, dict):
+        raise ProviderError(f"The arguments of the tool {name} are not a JSON object.")
+    return arguments
+
+
+def _read(chunks, cancel, stream):
+    """Gives each event to the stream, and the answer that the stream made of them."""
+    for event in _events(chunks, cancel):
+        stream.feed(event)
+    if not stream.ended:
+        raise ProviderError("The provider ended the answer too early.")
+    return stream.result()
 
 
 def _usage(input_tokens=0, output_tokens=0, cache_read=0, cache_write=0):
@@ -124,10 +149,7 @@ class AnthropicProvider:
     def chat(self, request, cancel, on_text):
         headers = {"x-api-key": self.api_key or "", "anthropic-version": self.version}
         chunks = _send(self.transport, f"{self.base_url}/v1/messages", headers, self._body(request))
-        stream = _AnthropicStream(on_text)
-        for event in _events(chunks, cancel):
-            stream.feed(event)
-        return stream.result()
+        return _read(chunks, cancel, _AnthropicStream(on_text))
 
 
 class _AnthropicStream:
@@ -136,6 +158,7 @@ class _AnthropicStream:
     def __init__(self, on_text):
         self.on_text = on_text
         self.blocks, self.json_text, self.usage, self.stop = {}, {}, _usage(), None
+        self.ended = False
 
     def feed(self, event):
         handler = getattr(self, "_on_" + str(event.get("type")), None)
@@ -176,11 +199,15 @@ class _AnthropicStream:
     def _on_content_block_stop(self, event):
         index = event["index"]
         if self.json_text.get(index):
-            self.blocks[index]["arguments"] = json.loads(self.json_text[index])
+            self.blocks[index]["arguments"] = _arguments(self.blocks[index]["name"], self.json_text[index])
 
     def _on_message_delta(self, event):
         self.stop = event["delta"].get("stop_reason")
+        self.ended = self.ended or self.stop is not None
         self.usage["outputTokens"] = event.get("usage", {}).get("output_tokens", self.usage["outputTokens"])
+
+    def _on_message_stop(self, event):
+        self.ended = True
 
     @staticmethod
     def _on_error(event):
@@ -241,10 +268,7 @@ class OpenAIProvider:
     def chat(self, request, cancel, on_text):
         headers = {"authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         chunks = _send(self.transport, f"{self.base_url}/chat/completions", headers, self._body(request))
-        stream = _OpenAIStream(on_text)
-        for event in _events(chunks, cancel):
-            stream.feed(event)
-        return stream.result()
+        return _read(chunks, cancel, _OpenAIStream(on_text))
 
 
 class _OpenAIStream:
@@ -253,8 +277,10 @@ class _OpenAIStream:
     def __init__(self, on_text):
         self.on_text = on_text
         self.text, self.calls, self.usage, self.stop = "", {}, _usage(), None
+        self.ended = False
 
     def feed(self, event):
+        self.ended = self.ended or event is DONE
         if event.get("error"):
             raise ProviderError(event["error"].get("message", "The provider sent an error."))
         for choice in event.get("choices") or []:
@@ -272,6 +298,7 @@ class _OpenAIStream:
         for call in delta.get("tool_calls") or []:
             self._tool_call(call)
         self.stop = choice.get("finish_reason") or self.stop
+        self.ended = self.ended or self.stop is not None
 
     def _tool_call(self, call):
         entry = self.calls.setdefault(call["index"], {"id": None, "name": None, "arguments": ""})
@@ -283,7 +310,7 @@ class _OpenAIStream:
     def result(self):
         parts = [{"type": "text", "text": self.text}] if self.text else []
         parts += [
-            {"type": "tool-use", "id": c["id"], "name": c["name"], "arguments": json.loads(c["arguments"] or "{}")}
+            {"type": "tool-use", "id": c["id"], "name": c["name"], "arguments": _arguments(c["name"], c["arguments"])}
             for _, c in sorted(self.calls.items())
         ]
         return {"parts": parts, "stopReason": self.stop, "usage": self.usage}
