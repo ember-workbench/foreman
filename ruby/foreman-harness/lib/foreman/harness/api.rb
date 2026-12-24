@@ -150,7 +150,9 @@ module Foreman
         type = Resources.type_of_plural(segments[0].to_s)
         return whoami(principal) if path == "/whoami" && method == "GET"
 
-        id = segments.length >= 2 && !segments[1].empty? ? Rack::Utils.unescape_path(segments[1]) : nil
+        id = segments.length >= 2 && !segments[1].empty? ? Rack::Utils.unescape_path(segments[1]).dup.force_encoding(Encoding::UTF_8) : nil
+        return problem("not-found", "No route for #{method} #{Protocol::API_BASE}#{path}.") if id && !id.valid_encoding?
+
         if segments.length == 3 && id
           case [type, segments[2], method]
           in ["turn", "stop", "POST"] then return stop(id, principal)
@@ -219,7 +221,9 @@ module Foreman
       def list(env, type, principal)
         return forbidden unless allowed?(principal, "list", type)
 
-        query = Rack::Utils.parse_query(env["QUERY_STRING"].to_s).transform_values { |value| Array(value).last }
+        query = query_of(env)
+        return problem("bad-request", "The query is not valid.") if query.nil?
+
         filter = query.each_with_object({}) do |(key, value), out|
           match = /\Afilter\[([\w-]+)\]\z/.match(key)
           out[match[1]] = value if match
@@ -232,6 +236,14 @@ module Foreman
 
         records, cursor = @resources.page(type, filter, after: query["page[after]"], limit: size&.to_i)
         page_answer(type, records, cursor, filter.transform_keys { |name| "filter[#{name}]" }.merge("page[size]" => size))
+      end
+
+      # The parameters of the query, the last value of each. Nil when an escape is not valid.
+      def query_of(env)
+        query = Rack::Utils.parse_query(env["QUERY_STRING"].to_s).transform_values { |value| Array(value).last }
+        query if query.to_a.flatten.compact.all?(&:valid_encoding?)
+      rescue ArgumentError
+        nil
       end
 
       # The answer of a list: the records, and the link to the next page when there is a cursor.

@@ -438,4 +438,16 @@ class ApiTest < Minitest::Test
     status, _, json = request("POST", "/foreman/rules", body: %({"data":{"type":"rule","attributes":{"name":"caf\u00e9"}}}).b)
     assert_equal [201, "caf\u00e9"], [status, json["data"]["attributes"]["name"]]
   end
+
+  def test_escapes_that_are_not_valid
+    headers = { "HTTP_AUTHORIZATION" => "Bearer conformance" }
+    { "page[size]=%ff" => 400, "filter[session]=%ff" => 400, "%ff=1" => 400, "a=%zz" => 400, "a=%" => 400, "a" => 200,
+      "page[size]=1&page[size]=2" => 200 }.each do |query, expected|
+      status, _, body = @api.call(headers.merge("REQUEST_METHOD" => "GET", "PATH_INFO" => "/turns", "QUERY_STRING" => query))
+      assert_equal expected, status, query
+      assert_equal "The query is not valid.", JSON.parse(body.join)["errors"][0]["detail"] if status == 400
+    end
+    %w[/rules/%ff /rules/%ff/x /turns/%ff/stop].each { |path| assert_equal 404, request("GET", "/foreman#{path}")[0] }
+    assert_empty @errors
+  end
 end
