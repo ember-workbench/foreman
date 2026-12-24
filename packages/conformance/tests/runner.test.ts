@@ -201,6 +201,46 @@ describe('the runner', () => {
     expect(server.requests).toHaveLength(POLL_TRIES)
   })
 
+  it('reports a request that gets no answer, and goes on with the next case', async () => {
+    const server = fakeServer([
+      { status: 201, body: { data: { type: 'session', id: 's1' } } },
+      { status: 200, body: { data: { type: 'session', id: 's1' } } },
+    ])
+    const failures: unknown[] = [
+      new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED') }),
+      new TypeError('Failed to parse URL'),
+      'gone',
+    ]
+    const fetch: FetchLike = async (url, init) => {
+      const failure = failures.shift()
+      if (failure !== undefined) throw failure
+      return server.fetch(url, init)
+    }
+    const report = await runSuite([created, created, created, created], {
+      baseUrl: 'http://x',
+      fetch,
+    })
+    const failed = { id: 'session-create', ok: false, step: 0, path: 'request' }
+    expect(report.results).toEqual([
+      { ...failed, message: 'connect ECONNREFUSED' },
+      { ...failed, message: 'Failed to parse URL' },
+      { ...failed, message: 'gone' },
+      { id: 'session-create', ok: true },
+    ])
+  })
+
+  it('sends a poll step again after a request with no answer', async () => {
+    const server = fakeServer([turn('done')])
+    let calls = 0
+    const fetch: FetchLike = async (url, init) => {
+      calls += 1
+      if (calls === 1) throw new Error('reset')
+      return server.fetch(url, init)
+    }
+    const result = await runCase(polled, { baseUrl: 'http://x', fetch, sleep: async () => {} })
+    expect(result).toEqual({ id: 'turn-poll', ok: true })
+  })
+
   it('runs a suite and counts the results', async () => {
     const server = fakeServer([
       { status: 201, body: { data: { type: 'session', id: 's1' } } },
