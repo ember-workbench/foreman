@@ -274,6 +274,8 @@ export function openAIRealtime(options: OpenAIRealtimeOptions): RealtimeVoice {
       /** The item of the answer audio, and the milliseconds of audio that came for it. */
       let audioItem: string | null = null
       let receivedMs = 0
+      /** The item that the user interrupted. The server can still send some of its audio. */
+      let cutItem: string | null = null
 
       const interrupt = (wire: Wire) => {
         if (audioItem === null) return
@@ -284,6 +286,7 @@ export function openAIRealtime(options: OpenAIRealtimeOptions): RealtimeVoice {
           content_index: 0,
           audio_end_ms: Math.round(Math.min(playedMs?.() ?? receivedMs, receivedMs)),
         })
+        cutItem = audioItem
         audioItem = null
         receivedMs = 0
         responseActive = false
@@ -310,8 +313,9 @@ export function openAIRealtime(options: OpenAIRealtimeOptions): RealtimeVoice {
               return
             case 'response.output_audio.delta':
             case 'response.audio.delta': {
-              const pcm = decodePcm16(str(message['delta']))
               const item = str(message['item_id'])
+              if (item !== '' && item === cutItem) return
+              const pcm = decodePcm16(str(message['delta']))
               if (item !== audioItem) {
                 audioItem = item
                 receivedMs = 0
@@ -372,6 +376,15 @@ export function geminiLive(options: GeminiLiveOptions): RealtimeVoice {
   const model = options.model ?? 'models/gemini-live-2.5-flash-preview'
   return {
     async connect({ signal } = {}) {
+      /** The model sends the audio of a turn now. */
+      let turnActive = false
+      /** The user interrupted the turn from the client: the server still sends its audio. */
+      let muted = false
+      const endTurn = () => {
+        turnActive = false
+        muted = false
+      }
+
       const wire = await openSocket(
         options.socket ?? browserSocket,
         url,
@@ -410,6 +423,8 @@ export function geminiLive(options: GeminiLiveOptions): RealtimeVoice {
           for (const part of parts) {
             const data = isRecord(part) ? part['inlineData'] : null
             if (!isRecord(data) || !str(data['mimeType']).startsWith('audio/pcm')) continue
+            turnActive = true
+            if (muted) continue
             emit({
               type: 'audio',
               pcm: decodePcm16(str(data['data'])),
@@ -420,10 +435,14 @@ export function geminiLive(options: GeminiLiveOptions): RealtimeVoice {
           if (isRecord(output))
             emit({ type: 'transcript', role: 'assistant', text: str(output['text']), final: false })
           if (content['interrupted'] === true) {
+            endTurn()
             emit({ type: 'speech-started' })
             emit({ type: 'interrupted' })
           }
-          if (content['turnComplete'] === true) emit({ type: 'response-done' })
+          if (content['turnComplete'] === true) {
+            endTurn()
+            emit({ type: 'response-done' })
+          }
         },
       )
       return {
@@ -439,7 +458,10 @@ export function geminiLive(options: GeminiLiveOptions): RealtimeVoice {
           wire.send({
             clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true },
           }),
-        interrupt: () => wire.events.emit({ type: 'interrupted' }),
+        interrupt: () => {
+          muted = turnActive
+          wire.events.emit({ type: 'interrupted' })
+        },
         close: () => wire.socket.close(),
       }
     },

@@ -155,6 +155,22 @@ describe('openAIRealtime', () => {
     ])
   })
 
+  it('drops the audio of the interrupted answer that comes late', async () => {
+    const { session, socket, events } = await connect()
+    const delta = (item_id: string) => ({
+      type: 'response.output_audio.delta',
+      item_id,
+      delta: tenthOfASecond,
+    })
+    socket.receive({ type: 'response.created' })
+    socket.receive(delta('item_1'))
+    session.interrupt()
+    socket.receive(delta('item_1'))
+    expect(types(events)).toEqual(['audio', 'interrupted'])
+    socket.receive(delta('item_2'))
+    expect(types(events)).toEqual(['audio', 'interrupted', 'audio'])
+  })
+
   it('does not interrupt when no answer plays', async () => {
     const { socket, events } = await connect()
     socket.receive({ type: 'input_audio_buffer.speech_started', item_id: 'u1' })
@@ -266,5 +282,31 @@ describe('geminiLive', () => {
     session.interrupt()
     expect(types(events)).toEqual(['interrupted'])
     expect(socket.sent).toHaveLength(1)
+  })
+
+  it('interrupt drops the rest of the turn, and the next turn plays', async () => {
+    const { session, socket, events } = await connect()
+    const audio = {
+      serverContent: {
+        modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm', data: tenthOfASecond } }] },
+      },
+    }
+    session.interrupt()
+    socket.receive(audio)
+    session.interrupt()
+    socket.receive(audio)
+    expect(types(events)).toEqual(['interrupted', 'audio', 'interrupted'])
+    socket.receive({ serverContent: { turnComplete: true } })
+    socket.receive(audio)
+    expect(types(events).slice(3)).toEqual(['response-done', 'audio'])
+    session.interrupt()
+    socket.receive({ serverContent: { interrupted: true } })
+    socket.receive(audio)
+    expect(types(events).slice(5)).toEqual([
+      'interrupted',
+      'speech-started',
+      'interrupted',
+      'audio',
+    ])
   })
 })
