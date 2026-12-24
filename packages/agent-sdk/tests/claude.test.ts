@@ -281,6 +281,24 @@ describe('ClaudeAgent', () => {
       message: { id: 'm1', role: 'assistant', content },
     })
 
+    it('closes the query when a message fails the turn', async () => {
+      let closed = false
+      const query: ClaudeQuery = () =>
+        (async function* (): AsyncGenerator<SDKMessage> {
+          try {
+            yield line(
+              resultOf({ subtype: 'error_max_turns', is_error: true, errors: [] }),
+            ) as unknown as SDKMessage
+            yield line(assistant()) as unknown as SDKMessage
+          } finally {
+            closed = true
+          }
+        })()
+      const agent = new ClaudeAgent({ name: 'claude', query })
+      await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
+      expect(closed).toBe(true)
+    })
+
     it('gives a foreman tool that the turn does not have as a remote call', async () => {
       const agent = new ClaudeAgent({
         name: 'claude',

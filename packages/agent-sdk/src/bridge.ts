@@ -58,7 +58,7 @@ export class ToolBridge {
 
   /**
    * Gives the events of each item of the source, and runs each call of the bridge between them.
-   * It ends when the source ends.
+   * It ends when the source ends. When it ends before that, it closes the source.
    */
   async *merge<T>(
     source: AsyncIterable<T>,
@@ -67,16 +67,25 @@ export class ToolBridge {
     const iterator = source[Symbol.asyncIterator]()
     let item = iterator.next().then(result => ({ kind: 'item' as const, result }))
     let call = this.#next().then(request => ({ kind: 'call' as const, request }))
-    for (;;) {
-      const next = await Promise.race([item, call])
-      if (next.kind === 'call') {
-        call = this.#next().then(request => ({ kind: 'call' as const, request }))
-        yield* this.#run(next.request)
-        continue
+    let ended = false
+    try {
+      for (;;) {
+        const next = await Promise.race([item, call])
+        if (next.kind === 'call') {
+          call = this.#next().then(request => ({ kind: 'call' as const, request }))
+          yield* this.#run(next.request)
+          continue
+        }
+        if (next.result.done) {
+          ended = true
+          return
+        }
+        yield* handle(next.result.value)
+        item = iterator.next().then(result => ({ kind: 'item' as const, result }))
       }
-      if (next.result.done) return
-      yield* handle(next.result.value)
-      item = iterator.next().then(result => ({ kind: 'item' as const, result }))
+    } finally {
+      // The SDK can still work, for example in a child process: tell it that nobody reads.
+      if (!ended) iterator.return?.().catch(() => undefined)
     }
   }
 
