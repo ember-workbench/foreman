@@ -3,7 +3,15 @@
 // the stream: the artifacts and the direct messages are the answer, and a failed task fails the
 // turn. A2A keeps the conversation of a context id on the remote side.
 import { Role, TaskState } from '@a2a-js/sdk'
-import type { Message, Part, SendMessageRequest, StreamResponse, Task } from '@a2a-js/sdk'
+import type {
+  Message,
+  Part,
+  SendMessageRequest,
+  StreamResponse,
+  Task,
+  TaskArtifactUpdateEvent,
+  TaskStatusUpdateEvent,
+} from '@a2a-js/sdk'
 import {
   ClientFactory,
   ClientFactoryOptions,
@@ -190,15 +198,23 @@ function* payloadEvents(state: StreamState, payload: StreamPayload): Generator<A
       yield* taskEvents(state, payload.value)
       break
     case 'artifactUpdate':
-      state.taskId = payload.value.taskId || state.taskId
-      yield* pieceEvents(state, partsText(payload.value.artifact?.parts))
+      yield* artifactEvents(state, payload.value)
       break
     case 'statusUpdate':
-      state.taskId = payload.value.taskId || state.taskId
-      if (state.taskId !== null) state.track(state.taskId, payload.value.status)
-      yield* statusEvents(state.turn, payload.value.status, state.answered)
+      yield* updateEvents(state, payload.value)
       break
   }
+}
+
+function artifactEvents(state: StreamState, update: TaskArtifactUpdateEvent): AgentEvent[] {
+  state.taskId = update.taskId || state.taskId
+  return pieceEvents(state, partsText(update.artifact?.parts))
+}
+
+function updateEvents(state: StreamState, update: TaskStatusUpdateEvent): AgentEvent[] {
+  state.taskId = update.taskId || state.taskId
+  if (state.taskId !== null) state.track(state.taskId, update.status)
+  return statusEvents(state.turn, update.status, state.answered)
 }
 
 function* taskEvents(state: StreamState, task: Task): Generator<AgentEvent> {
@@ -208,13 +224,18 @@ function* taskEvents(state: StreamState, task: Task): Generator<AgentEvent> {
   yield* statusEvents(state.turn, task.status, state.answered)
 }
 
+/** Throws for a task that failed or that the remote agent cancelled. */
+function checkState(state: TaskState, text: string): void {
+  if (FAILED.has(state)) throw new Error(text || 'The A2A task failed.')
+  if (state === TaskState.TASK_STATE_CANCELED)
+    throw new Error(text || 'The A2A agent cancelled the task.')
+}
+
 /** The events of a task status: a failure throws; the message of an answer is text. */
 function statusEvents(turn: AgentTurn, status: Task['status'], answered: boolean): AgentEvent[] {
   if (!status) return []
   const text = partsText(status.message?.parts)
-  if (FAILED.has(status.state)) throw new Error(text || 'The A2A task failed.')
-  if (status.state === TaskState.TASK_STATE_CANCELED)
-    throw new Error(text || 'The A2A agent cancelled the task.')
+  checkState(status.state, text)
   if (ANSWERED.has(status.state) && !answered) return turn.text(text)
   return []
 }
