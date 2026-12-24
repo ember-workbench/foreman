@@ -12,8 +12,12 @@ packages/provider-*/recordings.
 """
 
 import json
+import re
 import urllib.error
 import urllib.request
+
+# An event ends with an empty line. A line ends with LF or CRLF.
+_EVENT_END = re.compile(rb"\r?\n\r?\n")
 
 
 class ProviderError(Exception):
@@ -40,9 +44,8 @@ def _events(chunks, cancel):
     for chunk in chunks:
         if cancel.is_set():
             raise ProviderError("The turn was stopped.", code="cancelled")
-        buffer += chunk
-        while b"\n\n" in buffer:
-            block, buffer = buffer.split(b"\n\n", 1)
+        *blocks, buffer = _EVENT_END.split(buffer + chunk)
+        for block in blocks:
             data = "\n".join(
                 line[5:].strip() for line in block.decode("utf-8").splitlines() if line.startswith("data:")
             )

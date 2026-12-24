@@ -158,3 +158,7 @@ class CutAnswerTest(unittest.TestCase):
     @staticmethod
     def call(arguments):
         return {"tool_calls": [{"index": 0, "id": "t1", "function": {"name": "remove", "arguments": arguments}}]}
+
+    def test_the_lines_of_an_event_can_end_with_crlf(self):
+        answer = self.openai(self.choice(content="a"), self.choice("stop", content="b"), "[DONE]", end="\r\n\r\n")
+        self.assertEqual("ab", answer["parts"][0]["text"])
