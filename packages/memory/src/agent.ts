@@ -219,11 +219,17 @@ export function withMemory(agent: Agent, options: WithMemoryOptions): Agent {
             ...(lastUser ? [lastUser] : []),
             ...event.result.messages.map(m => m.message),
           ]
-          await rememberMessages(options.store, messages, {
-            scope,
-            turnId: input.turnId,
-            ...(signal ? { signal } : {}),
-          })
+          // The turn is done, so the reader gets the event also when the write fails.
+          try {
+            await rememberMessages(options.store, messages, {
+              scope,
+              turnId: input.turnId,
+              ...(signal ? { signal } : {}),
+            })
+          } catch (error) {
+            yield event
+            throw error
+          }
         }
         yield event
       }

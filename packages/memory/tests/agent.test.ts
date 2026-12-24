@@ -219,6 +219,23 @@ describe('withMemory', () => {
     expect(plain.close).toBeUndefined()
   })
 
+  it('gives the done event also when the write into memory fails, then throws', async () => {
+    const store = await seeded()
+    store.add = () => Promise.reject(new Error('The embedder is down.'))
+    const agent = withMemory(new ScriptedAgent('a', [[{ text: 'Hi.' }]]), {
+      store,
+      scope: { user: 'u1' },
+    })
+    const seen: AgentEvent[] = []
+    await expect(
+      (async () => {
+        for await (const event of agent.run({ turnId: 't1', history: [user('Hello')] }))
+          seen.push(event)
+      })(),
+    ).rejects.toThrow('The embedder is down.')
+    expect(seen.at(-1)).toMatchObject({ type: 'done', result: { state: 'done' } })
+  })
+
   /** A store that keeps the options of each call, and finds nothing. */
   function spyStore() {
     const searches: unknown[][] = []
