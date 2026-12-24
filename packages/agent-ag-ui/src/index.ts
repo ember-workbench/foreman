@@ -96,48 +96,56 @@ export function toAgUiMessages(history: readonly ProviderMessage[], turnId: stri
   return messages
 }
 
+/** The events of an observable that wait for the reader, and how the observable ended. */
+interface EventQueue {
+  events: BaseEvent[]
+  ended: boolean
+  failure: { error: unknown } | null
+  wake: (() => void) | null
+}
+
+/** Puts the events of an observable into a queue. `notify` wakes the reader. */
+function subscribe(source: ReturnType<AbstractAgent['run']>) {
+  const queue: EventQueue = { events: [], ended: false, failure: null, wake: null }
+  const notify = () => {
+    queue.wake?.()
+    queue.wake = null
+  }
+  const subscription = source.subscribe({
+    next: event => {
+      queue.events.push(event)
+      notify()
+    },
+    error: (error: unknown) => {
+      queue.failure = { error }
+      notify()
+    },
+    complete: () => {
+      queue.ended = true
+      notify()
+    },
+  })
+  return { queue, notify, subscription }
+}
+
 /** Reads the events of an observable as an async iterable. */
 async function* eventsOf(
   source: ReturnType<AbstractAgent['run']>,
   signal: AbortSignal,
 ): AsyncGenerator<BaseEvent> {
-  const queue: BaseEvent[] = []
-  // The callbacks change this state, so it is an object (the narrowing of `let` does not see them).
-  const state: { ended: boolean; failure: { error: unknown } | null } = {
-    ended: false,
-    failure: null,
-  }
-  let wake: (() => void) | null = null
-  const notify = () => {
-    wake?.()
-    wake = null
-  }
-  const subscription = source.subscribe({
-    next: event => {
-      queue.push(event)
-      notify()
-    },
-    error: (error: unknown) => {
-      state.failure = { error }
-      notify()
-    },
-    complete: () => {
-      state.ended = true
-      notify()
-    },
-  })
+  const { queue, notify, subscription } = subscribe(source)
   const onAbort = () => notify()
   signal.addEventListener('abort', onAbort, { once: true })
   try {
     for (;;) {
-      const next = queue.shift()
+      const next = queue.events.shift()
       if (next) {
         yield next
         continue
       }
-      if (state.failure) throw state.failure.error
-      if (state.ended || signal.aborted) return
-      await new Promise<void>(resolve => (wake = resolve))
+      if (queue.failure) throw queue.failure.error
+      if (queue.ended || signal.aborted) return
+      await new Promise<void>(resolve => (queue.wake = resolve))
     }
   } finally {
     signal.removeEventListener('abort', onAbort)
