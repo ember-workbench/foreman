@@ -136,6 +136,15 @@ describe('toAnthropicBody', () => {
     ])
   })
 
+  it('leaves out a message that has no content', () => {
+    const empty = { role: 'assistant' as const, content: [{ type: 'text' as const, text: '' }] }
+    const body = toAnthropicBody({
+      ...request,
+      messages: [...request.messages, { ...empty, cache: true }, { ...empty, content: [] }],
+    })
+    expect(body.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }])
+  })
+
   it('leaves out each field that the request does not have', () => {
     const result = { type: 'tool-result' as const, id: 't1', result: 'ok' }
     expect(

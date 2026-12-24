@@ -95,13 +95,15 @@ function block(part: ContentPart): AnthropicBlock | null {
 type BodyOptions = { maxTokens?: number; cacheTtl?: '5m' | '1h'; thinking?: AnthropicThinking }
 
 function toMessages(request: ProviderRequest, cache: CacheControl): AnthropicBody['messages'] {
-  return request.messages.map(message => {
+  const messages = request.messages.map(message => {
     const content = message.content.flatMap(part => block(part) ?? [])
     // The API refuses a cache breakpoint on a thinking block.
     const last = content.filter(item => item.type !== 'thinking').at(-1)
     if (message.cache && last) last.cache_control = cache
     return { role: message.role, content }
   })
+  // The API refuses a message with no content.
+  return messages.filter(message => message.content.length > 0)
 }
 
 function toThinking(
