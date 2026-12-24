@@ -68,4 +68,16 @@ describe('a store that fails', () => {
     expect(sent).toEqual(['stream', 'finish'])
     expect(errors).toEqual([down()])
   })
+
+  it('tells onError when the list of the hooks fails', async () => {
+    const errors: unknown[] = []
+    const server = testServer({
+      webhooks: { allow: [], secretRef: 'vault:x' },
+      onError: error => errors.push(error),
+    })
+    vi.spyOn(server.registry, 'list').mockRejectedValue(down())
+    server.bridge.emit('s1', { type: 'notification', kind: 'run-done', title: 'Done' })
+    await until(() => errors.length > 0)
+    expect(errors).toEqual([down()])
+  })
 })
