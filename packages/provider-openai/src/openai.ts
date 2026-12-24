@@ -200,6 +200,7 @@ function parseEvent(text: string): JsonObject | null {
 
 /** The message of the error of an event, or null when the event has no error. */
 function errorMessage(data: JsonObject): string | null {
+  if (typeof data.error === 'string') return data.error
   if (!isObject(data.error)) return null
   return str(data.error.message) || JSON.stringify(data.error)
 }

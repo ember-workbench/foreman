@@ -76,6 +76,14 @@ describe('the edges of the stream parser', () => {
     expect(almost[0]).toMatchObject({ type: 'tool-call', arguments: { path: 'a' } })
   })
 
+  it('gives the text of an error that is a string', async () => {
+    expect(await run([choice({ content: 'a' }), { error: 'model runner stopped' }])).toEqual([
+      { type: 'text-delta', text: 'a' },
+      { type: 'error', message: 'model runner stopped', retryAfterMs: 0 },
+      { type: 'finish', reason: 'error' },
+    ])
+  })
+
   it('reads an event with no delta and parts of a wrong type', async () => {
     const chunks = await run([
       { choices: [{ finish_reason: 3 }], usage: null, x_groq: {}, error: null },
