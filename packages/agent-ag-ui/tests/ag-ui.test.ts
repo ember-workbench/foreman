@@ -548,6 +548,27 @@ describe('the events of a run', () => {
 })
 
 describe('toAgUiMessages', () => {
+  it('puts the tool results before the text of the same message', () => {
+    const messages = toAgUiMessages(
+      [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Go on.' },
+            { type: 'tool-result', id: 'c1', result: 'ok' },
+          ],
+        },
+        { role: 'assistant', content: [{ type: 'text', text: 'Yes.' }] },
+      ],
+      't1',
+    )
+    expect(messages).toStrictEqual([
+      { id: 't1-h1-c1', role: 'tool', toolCallId: 'c1', content: 'ok' },
+      { id: 't1-h1', role: 'user', content: 'Go on.' },
+      { id: 't1-h2', role: 'assistant', content: 'Yes.' },
+    ])
+  })
+
   it('maps text, tool calls and tool results', () => {
     expect(
       toAgUiMessages(

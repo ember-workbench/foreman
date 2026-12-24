@@ -89,8 +89,9 @@ export function toAgUiMessages(history: readonly ProviderMessage[], turnId: stri
       })
       continue
     }
-    if (text !== '') messages.push({ id, role: 'user', content: text })
+    // The results come first: they must follow the message of their calls.
     messages.push(...toolMessages(message.content, id))
+    if (text !== '') messages.push({ id, role: 'user', content: text })
   }
   return messages
 }
