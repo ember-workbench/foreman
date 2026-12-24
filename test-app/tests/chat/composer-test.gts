@@ -163,4 +163,50 @@ module('Chat | Composer', function (hooks) {
     await s.server.lastCommand.should.include({ text: 'Second' })
     await s.server.commandTypes.should.eql(['message', 'message', 'message'])
   })
+
+  test('gives back the text and the files of a message that the server refuses', async function () {
+    const session = s.session
+    await render(<template><Composer @session={{session}} /></template>)
+    const composer = new ComposerHarness(ember())
+    await composer.attach(new File(['a,b'], 'data.csv', { type: 'text/csv' }))
+    s.fake.refuseNext('The session is busy.')
+    await composer.write('See the file.')
+    await composer.value.should.equal('See the file.')
+    await composer.attachments.should.eql(['data.csv'])
+    await composer.send()
+    await composer.value.should.equal('')
+    await composer.attachments.should.eql([])
+    await s.server.uploads.should.eql(['data.csv'])
+  })
+
+  test('stays in the edit mode when the server refuses the edit', async function () {
+    const session = s.session
+    await render(<template><Composer @session={{session}} /></template>)
+    await s.fake.userTurn({ id: 'u1', by: 'ana', text: 'Hi' })
+    session.edit(session.turns[0]!)
+    const composer = new ComposerHarness(ember())
+    s.fake.refuseNext('The session is busy.')
+    await composer.write('Hello')
+    await composer.state.should.equal('editing')
+    await composer.value.should.equal('Hello')
+    await composer.send()
+    await composer.state.should.equal('ready')
+    await s.server.lastCommand.should.include({ type: 'edit', turn: 'u1', text: 'Hello' })
+  })
+
+  test('does not put a new text away when an earlier message is refused', async function () {
+    let refuse = () => {}
+    s.session.stop()
+    s = setupSession(
+      {},
+      { respond: () => new Promise((_, reject) => (refuse = () => reject(new Error('No.')))) },
+    )
+    const session = s.session
+    await render(<template><Composer @session={{session}} /></template>)
+    const composer = new ComposerHarness(ember())
+    await composer.write('First')
+    await composer.type('Second')
+    refuse()
+    await composer.value.should.equal('Second')
+  })
 })

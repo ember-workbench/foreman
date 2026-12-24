@@ -82,7 +82,19 @@ export default class Composer extends Component<ComposerSignature> {
     const attachments = [...this.attachments]
     session.draft = ''
     this.attachments = []
-    void session.send(text, attachments)
+    void this.#send(text, attachments)
+  }
+
+  /** Sends the text. When the server refuses it, the text and the files come back. */
+  async #send(text: string, attachments: ChatAttachment[]): Promise<void> {
+    const { session } = this.args
+    const edited = session.turns.find(turn => turn.id === session.editOf)
+    const waits = session.isOffline && edited === undefined
+    await session.send(text, attachments)
+    if (waits || session.commandError === null || session.draft !== '') return
+    if (edited !== undefined) session.edit(edited)
+    session.draft = text
+    this.attachments = attachments
   }
 
   /** Enter sends; Shift and Enter add a new line. */
