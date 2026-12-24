@@ -33,4 +33,39 @@ describe('a store that fails', () => {
     await expect(server.runtime.machineOf('s1')).rejects.toThrow('The database is down')
     expect((await server.runtime.machineOf('s1')).state.value).toBe('idle')
   })
+
+  it('frees the session when the store fails at the end of a turn', async () => {
+    const errors: unknown[] = []
+    const { ends, runTurn } = openRuns()
+    const server = testServer({ runTurn, onError: error => errors.push(error) })
+    const { session, turn } = await agentTurn(server)
+    await until(() => ends.length === 1)
+    vi.spyOn(server.resources, 'patch').mockRejectedValue(down())
+    ends[0]?.()
+    await server.runtime.settled(turn)
+    vi.restoreAllMocks()
+    expect(errors).toContainEqual(down())
+    expect(await server.runtime.isBusy(session)).toBe(false)
+  })
+
+  it('sends no second end of a turn when the store fails after its end', async () => {
+    const errors: unknown[] = []
+    const { ends, runTurn } = openRuns()
+    const server = testServer({ runTurn, onError: error => errors.push(error) })
+    const sent: string[] = []
+    server.bridge.onEvent((event: SessionEvent) => {
+      if (event.type === 'machine' && event.machine === 'turn') sent.push(event.event)
+    })
+    const { turn } = await agentTurn(server)
+    await until(() => ends.length === 1)
+    const patch = server.resources.patch.bind(server.resources)
+    vi.spyOn(server.resources, 'patch').mockImplementation((type, id, attributes) =>
+      type === 'session' ? Promise.reject(down()) : patch(type, id, attributes),
+    )
+    ends[0]?.()
+    await server.runtime.settled(turn)
+    vi.restoreAllMocks()
+    expect(sent).toEqual(['stream', 'finish'])
+    expect(errors).toEqual([down()])
+  })
 })

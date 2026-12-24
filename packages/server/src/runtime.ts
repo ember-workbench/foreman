@@ -393,6 +393,21 @@ export class SessionRuntime {
     entry.done = this.#traced(start, machine, abort.signal)
       .finally(() => live.turns.delete(start.turn.id))
       .then(() => this.#nextAgent(live, start))
+      .catch((error: unknown) => this.#runBroke(live, start, error))
+  }
+
+  /**
+   * The end of a run failed, for example because the store is down. No caller waits for this
+   * error, so `onError` gets it. The session goes idle, or it stays busy with no run.
+   */
+  async #runBroke(live: Live, start: TurnStart, error: unknown): Promise<void> {
+    this.#options.onError?.(error)
+    if (live.turns.size > 0 || !live.session.can.stopAgents) return
+    try {
+      await this.#sessionEvent(start.sessionId, 'stop', [])
+    } catch (failure) {
+      this.#options.onError?.(failure)
+    }
   }
 
   /** Starts the turn of the next agent of the queue. The turn of `start` is its parent. */
@@ -801,13 +816,15 @@ export class SessionRuntime {
 
   /** The run of the model threw: the turn is cancelled when it stopped, else it fails. */
   async #abortRun(context: RunContext, error: unknown): Promise<void> {
-    const { sessionId, signal } = context
+    const { sessionId, signal, machine } = context
     if (signal.aborted || error instanceof Cancelled) {
-      await this.#turnEvent(context, 'cancel')
+      if (machine.can.cancel) await this.#turnEvent(context, 'cancel')
       if ((await this.#liveOf(sessionId)).session.can.stopAgents)
         await this.#sessionEvent(sessionId, 'stop', [])
       return
     }
+    // The turn ended, and a step after its end failed.
+    if (!machine.can.fail) throw error
     this.#options.onError?.(error)
     await this.#turnEvent(context, 'fail', [message(error)])
     await this.#endRun(context, 'error')
