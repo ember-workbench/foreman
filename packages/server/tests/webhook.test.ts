@@ -147,6 +147,23 @@ describe('callWebhook', () => {
     await expect(callWebhook({ ...options, fetch: text.fetch })).rejects.toThrow(/JSON/)
   })
 
+  it('takes an answer of the largest size, with a character of many bytes', async () => {
+    const answer = 'é'.repeat(499)
+    const exact = fakeFetch(() => Response.json(answer))
+    const call = {
+      url: 'https://a.example.com/x',
+      body: {},
+      secret: 's',
+      allow: ['a.example.com'],
+      lookup,
+      fetch: exact.fetch,
+    }
+    expect(await callWebhook({ ...call, maxResponseBytes: 1000 })).toBe(answer)
+    await expect(callWebhook({ ...call, maxResponseBytes: 999 })).rejects.toThrow(/999 bytes/)
+    const empty = fakeFetch(() => new Response(null))
+    await expect(callWebhook({ ...call, fetch: empty.fetch })).rejects.toThrow(/not JSON/)
+  })
+
   it('fails on an answer that is too large', async () => {
     const big = fakeFetch(() => new Response(JSON.stringify({ text: 'x'.repeat(2000) })))
     await expect(
