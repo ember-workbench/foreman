@@ -452,7 +452,14 @@ class Api:
             raise ResourceError("invalid", "Only the server makes a tool-call.", "/data/type")
         if type_ == "approval":
             return self._answer(id, body)
+        if type_ == "session":
+            self._check_mode(id, _attributes_of(body).get("mode"))
         return self.resources.update(type_, id, body)
+
+    def _check_mode(self, session_id, mode):
+        attributes = self.resources.find("session", session_id)["attributes"]
+        if mode is not None and mode != attributes["mode"] and attributes["state"] != "idle":
+            raise ResourceError("invalid", "The mode can change only when the session is idle.", "/data/attributes/mode")
 
     def _create_turn(self, body, principal):
         session_id = _related_id(body, "session")

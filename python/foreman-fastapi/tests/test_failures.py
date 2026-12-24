@@ -272,6 +272,21 @@ class ApiRaceTest(ServerCase):
         ]
         self.assertEqual([200, 422], sorted(status for status, _ in together(*works)))
 
+    def test_the_mode_of_a_session_stays_while_an_agent_runs(self):
+        self.serve(self.wait_chat)
+        session_id, _ = self.turn()
+
+        def patch(**attributes):
+            return self.request("PATCH", f"/sessions/{session_id}", {"data": {"type": "session", "id": session_id, "attributes": attributes}})
+
+        status, body = patch(mode="handoff")
+        self.assertEqual((422, "/data/attributes/mode"), (status, body["errors"][0]["source"]["pointer"]))
+        self.assertEqual("The mode can change only when the session is idle.", body["errors"][0]["detail"])
+        self.assertEqual(200, patch(mode="strict", title="New")[0])
+        self.foreman.runtime.shutdown()
+        self.resources.patch("session", session_id, {"state": "idle"})
+        self.assertEqual("handoff", patch(mode="handoff")[1]["data"]["attributes"]["mode"])
+
 
 class DeleteTest(ServerCase):
     def upload(self, session_id=None):
