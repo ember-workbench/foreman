@@ -293,4 +293,15 @@ class RuntimeTest < Minitest::Test
                   ["failed", nil, "Caf\u00e9"], ["failed", nil, "No \uFFFD"], %w[failed] + [nil, "ArgumentError"]], calls
     JSON.generate(calls)
   end
+
+  def test_the_runtime_keeps_only_the_threads_of_the_runs_that_go_on
+    runtime(ListProvider.new)
+    threads = []
+    @runtime.instance_variable_set(:@spawn, ->(&work) { Thread.new(&work).tap { |thread| threads << thread } })
+    3.times do
+      start
+      threads.last.join
+    end
+    assert_equal [threads.last], @runtime.instance_variable_get(:@threads)
+  end
 end

@@ -83,7 +83,7 @@ module Foreman
           @signals[turn["id"]] = cancel
         end
         thread = @spawn.call { run_agents(turn, session_id, agents, cancel) }
-        @lock.synchronize { @threads << thread } if thread.is_a?(Thread)
+        @lock.synchronize { @threads = @threads.select(&:alive?) << thread } if thread.is_a?(Thread)
         turn
       end
 
