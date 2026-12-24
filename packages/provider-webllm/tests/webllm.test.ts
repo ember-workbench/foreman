@@ -345,12 +345,17 @@ describe('WebLLMProvider', () => {
         piece(0, { id: 'c1', function: { name: 'one' } }),
         piece(1, { id: 'c2', function: { name: 'two', arguments: '{"a":' } }),
         piece(0, {}),
-        piece(1, { function: { arguments: '[1,null,true,"x"]}' } }),
+        piece(1, { function: { arguments: '[1,null,true,"x",{"b":2}]}' } }),
       ]),
     })
     expect(await collect(provider.stream(request))).toEqual([
       { type: 'tool-call', id: 'c1', name: 'one', arguments: {} },
-      { type: 'tool-call', id: 'c2', name: 'two', arguments: { a: [1, null, true, 'x'] } },
+      {
+        type: 'tool-call',
+        id: 'c2',
+        name: 'two',
+        arguments: { a: [1, null, true, 'x', { b: 2 }] },
+      },
       { type: 'finish', reason: 'tool-use' },
     ])
     const empty = new WebLLMProvider({ engine: scripted([choice({ content: '' })]) })
@@ -462,7 +467,7 @@ describe('toWebLLMRequest', () => {
     const messages = [
       { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'Hi' }] },
     ]
-    expect(toWebLLMRequest({ model: 'm', messages })).toEqual(expected)
+    expect(toWebLLMRequest({ model: 'm', messages })).toStrictEqual(expected)
     expect(toWebLLMRequest({ model: 'm', messages, system: [], tools: [] })).toEqual(expected)
   })
 
