@@ -209,4 +209,22 @@ module('Chat | Composer', function (hooks) {
     refuse()
     await composer.value.should.equal('Second')
   })
+
+  test('cannot send in a paused session, or edit while an agent holds the turn', async function () {
+    const session = s.session
+    await render(<template><Composer @session={{session}} /></template>)
+    const composer = new ComposerHarness(ember())
+    await composer.type('Hi')
+    await s.fake.session$('pause')
+    await composer.canSend.should.equal(false)
+    await composer.pressEnter()
+    await s.server.commandTypes.should.eql([])
+    await s.fake.session$('resume')
+    await composer.canSend.should.equal(true)
+    await s.fake.userTurn({ id: 'u1', by: 'ana', text: 'Hi' })
+    session.edit(session.turns[0]!)
+    await s.fake.session$('submit', ['planner'])
+    await composer.state.should.equal('editing')
+    await composer.canSend.should.equal(false)
+  })
 })

@@ -67,7 +67,8 @@ export default class Composer extends Component<ComposerSignature> {
   }
 
   get cannotSend(): boolean {
-    return this.isLocked || this.args.session.draft.trim() === ''
+    const { session } = this.args
+    return !session.canSend || session.draft.trim() === ''
   }
 
   setDraft = (value: string): void => {
