@@ -231,6 +231,26 @@ describe('AcpAgent', () => {
     expect(stderr).toContain('permission cancelled')
   })
 
+  it('starts a new session when the process of the kept one stopped', async () => {
+    let stderr = ''
+    const agent = acpAgent('session', text => (stderr += text), keep)
+    await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
+    process.kill(Number(/pid=(\d+)/.exec(stderr)?.[1]))
+    await expect.poll(() => running(stderr), { timeout: 5000 }).toBe(0)
+    // The agent gets the exit of the process a moment after the process is gone.
+    await new Promise(resolve => setTimeout(resolve, 50))
+    const { result } = await collect(agent.run({ turnId: 't2', history: [user('Again')] }))
+    expect(texts(result)).toEqual(['Prompt 1: Again'])
+    agent.close()
+  })
+
+  it('gives the error of an agent that refuses the session', async () => {
+    const { result } = await collect(
+      acpAgent('no-session').run({ turnId: 't1', history: [user('Hi')] }),
+    )
+    expect(result.error).toBe('Log in first.')
+  })
+
   it('gives the exit code and stderr of an agent that stops at the start', async () => {
     const agent = new AcpAgent({
       name: 'broken',

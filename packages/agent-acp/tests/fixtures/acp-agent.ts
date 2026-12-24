@@ -22,6 +22,7 @@ const app = agent({ name: 'fake-acp-agent' })
   })
   .onRequest(methods.agent.session.new, ({ params }) => {
     process.stderr.write(`session cwd=${params.cwd}\n`)
+    if (scenario === 'no-session') throw new RequestError(-32000, 'Log in first.')
     return { sessionId: 'session-1' }
   })
   .onNotification(methods.agent.session.cancel, () => {
