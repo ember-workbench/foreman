@@ -49,15 +49,19 @@ function schema<T>(name: string): ValidateFunction<T> {
   return validate
 }
 
+/** A name as one part of a JSON pointer (RFC 6901). */
+const escapePart = (name: string) => name.replaceAll('~', '~0').replaceAll('/', '~1')
+const unescapePart = (part: string) => part.replaceAll('~1', '/').replaceAll('~0', '~')
+
 /** The JSON pointer of the first error of a check. */
 function pointerOf(error: ErrorObject | undefined, prefix = ''): string {
   if (error === undefined) return prefix
   const params: Record<string, unknown> = error.params
   const extra =
     error.keyword === 'additionalProperties'
-      ? `/${String(params['additionalProperty'])}`
+      ? `/${escapePart(String(params['additionalProperty']))}`
       : error.keyword === 'required'
-        ? `/${String(params['missingProperty'])}`
+        ? `/${escapePart(String(params['missingProperty']))}`
         : ''
   return `${prefix}${error.instancePath}${extra}`
 }
@@ -65,7 +69,7 @@ function pointerOf(error: ErrorObject | undefined, prefix = ''): string {
 function invalid(errors: ErrorObject[] | null | undefined, prefix = ''): ResourceError {
   const first = errors?.[0]
   const pointer = pointerOf(first, prefix)
-  const field = pointer.split('/').at(-1) ?? ''
+  const field = unescapePart(pointer.split('/').at(-1) ?? '')
   const reason = first?.keyword === 'additionalProperties' ? 'is not writable' : first?.message
   return new ResourceError('invalid', `${field} ${reason ?? 'is not valid'}`.trim(), pointer)
 }

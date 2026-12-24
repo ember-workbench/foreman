@@ -274,6 +274,15 @@ describe('Resources', () => {
     expect((await good).attributes).toMatchObject({ title: 'Plan', costUsd: 0 })
   })
 
+  it('escapes the name of a field in the pointer', async () => {
+    const attributes = { mode: 'strict', 'a/b~c': 1 }
+    const error = await failure(
+      resources().create('session', { data: { type: 'session', attributes } }),
+    )
+    expect(error.pointer).toBe('/data/attributes/a~1b~0c')
+    expect(error.message).toBe('a/b~c is not writable')
+  })
+
   it('names the field and the reason of an error', async () => {
     const errorOf = async (data: object) =>
       failure(resources().create('session', { data: { type: 'session', ...data } }))
