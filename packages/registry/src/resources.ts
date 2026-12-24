@@ -309,19 +309,33 @@ export class Resources {
     })
   }
 
+  /**
+   * Checks that each new identifier of a record exists. An identifier that the record had before
+   * can name a deleted resource, so a tool call can still end when its tool is gone.
+   */
+  async #checkLinks(
+    record: { relationships?: object },
+    before: { relationships?: object } | null,
+  ): Promise<void> {
+    const old = new Map(relationshipEntries(before ?? {}))
+    for (const [name, value] of relationshipEntries(record)) {
+      const kept = identifiersOf(old.get(name)).map(({ type, id }) => `${type}/${id}`)
+      for (const { type, id } of identifiersOf(value))
+        if (!kept.includes(`${type}/${id}`) && !(await this.#exists(type, id)))
+          throw new ResourceError(
+            'invalid',
+            `No ${type} has the id ${id}.`,
+            `/data/relationships/${name}`,
+          )
+    }
+  }
+
   async #keep<T extends ResourceType>(
     record: RecordOf<T>,
     before: RecordOf<T> | null,
     op: 'create' | 'update',
   ): Promise<void> {
-    for (const [name, value] of relationshipEntries(record))
-      for (const identifier of identifiersOf(value))
-        if (!(await this.#exists(identifier.type, identifier.id)))
-          throw new ResourceError(
-            'invalid',
-            `No ${identifier.type} has the id ${identifier.id}.`,
-            `/data/relationships/${name}`,
-          )
+    await this.#checkLinks(record, before)
     for (const rule of this.#rules) await rule(record.type, record, before)
     await this.store.put(record)
     this.#emit({ op, type: record.type, id: record.id })

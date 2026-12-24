@@ -316,6 +316,22 @@ describe('Resources', () => {
     expect((await failure(resources().create('session', null))).code).toBe('bad-request')
   })
 
+  it('changes a resource whose related resource is gone, and refuses a new one that is gone', async () => {
+    const all = resources()
+    const link = (id: string) => ({ data: { type: 'tool' as const, id } })
+    const tool = await all.insert('tool', { attributes: { name: 'search' } })
+    const call = await all.insert('tool-call', {
+      attributes: { name: 'search', arguments: {} },
+      relationships: { tool: link(tool.id) },
+    })
+    await all.delete('tool', tool.id)
+    const changed = await all.patch('tool-call', call.id, { state: 'denied' })
+    expect(changed.attributes.state).toBe('denied')
+    expect(changed.relationships?.tool).toEqual(link(tool.id))
+    const other = await failure(all.patch('tool-call', call.id, {}, { tool: link('none') }))
+    expect([other.code, other.pointer]).toEqual(['invalid', '/data/relationships/tool'])
+  })
+
   it('changes only the relationships of an update with no attributes', async () => {
     const r = resources()
     const { id } = await r.create('session', sessionBody)
