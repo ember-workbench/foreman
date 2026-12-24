@@ -40,9 +40,9 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
     ? ['-c', `user.name=${options.author.name}`, '-c', `user.email=${options.author.email}`]
     : []
 
-  async function git(args: string[]): Promise<string> {
+  async function git(args: string[], config: string[] = []): Promise<string> {
     try {
-      const { stdout } = await run(program, args, {
+      const { stdout } = await run(program, [...config, ...args], {
         cwd: options.dir,
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
@@ -73,15 +73,19 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
     if (!isSkillName(name)) return []
     let out: string
     try {
-      out = await git([
-        'log',
-        '--reverse',
-        '--no-renames',
-        '--name-status',
-        '--format=commit %H %cI',
-        '--',
-        `${rel(name)}/`,
-      ])
+      out = await git(
+        [
+          'log',
+          '--reverse',
+          '--no-renames',
+          '--name-status',
+          '--format=commit %H %cI',
+          '--',
+          `${rel(name)}/`,
+        ],
+        // Without this, git writes a path that is not ASCII with quotes and escapes.
+        ['-c', 'core.quotePath=false'],
+      )
     } catch {
       // A repository with no commit has no log.
       return []
@@ -130,7 +134,7 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
     await git(['add', '-A', '--', rel(name)])
     const staged = await git(['diff', '--cached', '--name-only', '--', rel(name)])
     if (staged.trim() === '') return
-    await git([...identity, 'commit', '-q', '-m', message, '--', rel(name)])
+    await git(['commit', '-q', '-m', message, '--', rel(name)], identity)
   }
 
   return {

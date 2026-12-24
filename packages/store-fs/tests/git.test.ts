@@ -97,6 +97,15 @@ describe('gitSkillStore', () => {
     }
   })
 
+  it('does not count a delete as a version in a folder with letters that are not ASCII', async () => {
+    const dir = await fresh()
+    const store = await gitSkillStore({ dir, folder: 'compétences' })
+    await store.put(skillA)
+    await store.delete('a')
+    await store.put(skillA)
+    expect((await store.versions('a')).map(item => item.version)).toEqual([1, 2])
+  })
+
   it('has no version of a bad name or of a skill that is not there', async () => {
     const dir = await fresh()
     const store = await gitSkillStore({ dir })
