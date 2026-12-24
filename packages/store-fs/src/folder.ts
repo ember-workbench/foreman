@@ -94,9 +94,16 @@ export interface FolderSkillStore extends SkillStore {
   readonly dir: string
 }
 
+/** True for a folder (not a symbolic link to one) with a valid name and a `SKILL.md` file. */
+export async function hasSkill(dir: string, name: string): Promise<boolean> {
+  if (!isSkillName(name)) return false
+  const folder = await lstat(join(dir, name)).catch(() => undefined)
+  return folder?.isDirectory() === true && exists(join(dir, name, 'SKILL.md'))
+}
+
 async function readStored(dir: string, name: string): Promise<StoredSkill | undefined> {
+  if (!(await hasSkill(dir, name))) return undefined
   const folder = join(dir, name)
-  if (!isSkillName(name) || !(await exists(join(folder, 'SKILL.md')))) return undefined
   const skill = await readSkillFolder(folder)
   const { mtime } = await stat(join(folder, 'SKILL.md'))
   return { skill, version: 1, updatedAt: mtime.toISOString() }
@@ -105,12 +112,8 @@ async function readStored(dir: string, name: string): Promise<StoredSkill | unde
 /** The names of the skill folders: folders with a valid name and a `SKILL.md` file. */
 export async function skillFolderNames(dir: string): Promise<string[]> {
   if (!(await exists(dir))) return []
-  const entries = await readdir(dir, { withFileTypes: true })
   const names: string[] = []
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !isSkillName(entry.name)) continue
-    if (await exists(join(dir, entry.name, 'SKILL.md'))) names.push(entry.name)
-  }
+  for (const name of await readdir(dir)) if (await hasSkill(dir, name)) names.push(name)
   return names.sort()
 }
 
@@ -149,7 +152,7 @@ export function folderSkillStore(options: FolderSkillStoreOptions): FolderSkillS
 
     delete(name) {
       return queue(async () => {
-        if (!isSkillName(name) || !(await exists(join(dir, name, 'SKILL.md')))) return false
+        if (!(await hasSkill(dir, name))) return false
         await rm(join(dir, name), { recursive: true, force: true })
         return true
       })

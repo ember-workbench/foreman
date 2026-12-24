@@ -98,6 +98,18 @@ describe('folderSkillStore', () => {
     expect((await store.get('x'))?.skill).toEqual(skill)
   })
 
+  it('does not follow a symbolic link to a skill folder', async () => {
+    const outside = await fresh()
+    const dir = await fresh()
+    const skill = { name: 'x', description: 'X.', body: '' }
+    await folderSkillStore({ dir: outside }).put(skill)
+    await symlink(join(outside, 'x'), join(dir, 'x'))
+    const store = folderSkillStore({ dir })
+    expect(await store.list()).toEqual([])
+    expect(await store.get('x')).toBeUndefined()
+    expect(await store.delete('x')).toBe(false)
+  })
+
   it('ignores a symbolic link in a skill folder', async () => {
     const dir = await fresh()
     const store = folderSkillStore({ dir })

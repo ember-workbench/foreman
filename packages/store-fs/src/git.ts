@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { SkillStoreError, byName, isSkillName, parseSkill, sameSkill } from '@foreman-ts/skills'
 import type { SkillStore, SkillVersion, StoredSkill } from '@foreman-ts/skills'
 import { fromFolder } from '@foreman-ts/skills/skill-md'
-import { readSkillFolder, skillFolderNames, writeSkillFolder } from './folder'
+import { hasSkill, readSkillFolder, skillFolderNames, writeSkillFolder } from './folder'
 import { serial } from './serial'
 
 const run = promisify(execFile)
@@ -117,13 +117,8 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
   }
 
   async function current(name: string): Promise<StoredSkill | undefined> {
-    if (!isSkillName(name)) return undefined
+    if (!(await hasSkill(root, name))) return undefined
     const path = join(root, name)
-    try {
-      await stat(join(path, 'SKILL.md'))
-    } catch {
-      return undefined
-    }
     const skill = await readSkillFolder(path)
     const last = (await versionsOf(name)).at(-1)
     if (last) return { skill, version: last.version, updatedAt: last.updatedAt }
