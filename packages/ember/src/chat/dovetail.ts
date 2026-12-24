@@ -382,10 +382,21 @@ class ForemanConnection implements ChatConnection {
     const token = await getToken?.()
     if (token !== undefined) headers['Authorization'] = `Bearer ${token}`
     const response = await fetch(`${baseUrl}${path}`, init)
-    const text = await response.text()
-    const document: unknown = text === '' ? null : JSON.parse(text)
+    const document = parsed(await response.text())
     if (!response.ok) throw new Error(errorText(document, response.status))
+    if (document === undefined)
+      throw new Error(`The server answered ${response.status} with no JSON.`)
     return document
+  }
+}
+
+/** The value of JSON text. No text gives null, and text that is not JSON gives undefined. */
+function parsed(text: string): unknown {
+  if (text === '') return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
   }
 }
 

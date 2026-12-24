@@ -442,4 +442,24 @@ describe('ForemanFeed.connection', () => {
       },
     })
   })
+
+  it('gives the status of an answer that is not JSON', async () => {
+    const answers: [string, number, string][] = [
+      ['<h1>Bad gateway</h1>', 502, 'The server answered 502.'],
+      ['<h1>Hello</h1>', 200, 'The server answered 200 with no JSON.'],
+      ['', 503, 'The server answered 503.'],
+      ['{"errors":[{"title":"Busy"}]}', 409, 'Busy'],
+      ['{"errors":[{"title":4}]}', 409, 'The server answered 409.'],
+      ['{"errors":[]}', 409, 'The server answered 409.'],
+    ]
+    for (const [body, status, message] of answers) {
+      const connection = new ForemanFeed().connection({
+        session: 's1',
+        user: 'ana',
+        client: fakeClient(),
+        fetch: async () => new Response(body, { status }),
+      })
+      await expect(connection.send({ type: 'mode', mode: 'strict' })).rejects.toThrow(message)
+    }
+  })
 })
