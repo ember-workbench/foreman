@@ -225,6 +225,69 @@ describe('parseEvent', () => {
     })
   })
 
+  it('applies the size limit to the bytes of the text, and to an object as JSON text', () => {
+    const text = JSON.stringify({ ...delta, text: 'é' })
+    const bytes = new TextEncoder().encode(text).length
+    expect(bytes).toBe(text.length + 1)
+    for (const input of [text, JSON.parse(text) as unknown]) {
+      expect(parseEvent(input, { limits: { maxEventBytes: bytes } }).ok).toBe(true)
+      expect(parseEvent(input, { limits: { maxEventBytes: bytes - 1 } })).toEqual({
+        ok: false,
+        error: {
+          code: 'too-large',
+          path: '',
+          message: `is larger than ${bytes - 1} bytes`,
+        },
+      })
+    }
+    // Only the fields of the protocol count for an object.
+    const wide = { ...(JSON.parse(text) as object), extra: 'x'.repeat(bytes) }
+    expect(parseEvent(wide, { limits: { maxEventBytes: bytes } }).ok).toBe(true)
+    expect(parseEvent(JSON.stringify(wide), { limits: { maxEventBytes: bytes } }).ok).toBe(false)
+  })
+
+  it('keeps each kind of JSON value, and refuses a number that is not finite', () => {
+    const call = (value: unknown) =>
+      parseEvent({
+        ...envelope,
+        type: 'tool.result',
+        toolCall: 'c1',
+        ok: true,
+        result: value,
+      })
+    const result = { a: null, b: true, c: 'x', d: 1.5, e: [false, { f: [] }] }
+    expect(call(result)).toMatchObject({ ok: true, event: { result } })
+    for (const value of [NaN, Infinity, undefined, () => 1, new Date()])
+      expect(call([value])).toMatchObject({
+        ok: false,
+        error: { path: 'result[0]', message: 'must be JSON data' },
+      })
+  })
+
+  it('accepts a value at the depth limit', () => {
+    const nested = (levels: number): unknown => (levels === 0 ? 1 : [nested(levels - 1)])
+    const parse = (levels: number) =>
+      parseEvent(
+        { ...envelope, type: 'tool.result', toolCall: 'c1', ok: true, result: nested(levels) },
+        { limits: { maxDepth: 5 } },
+      )
+    expect(parse(3).ok).toBe(true)
+    expect(parse(4)).toMatchObject({
+      ok: false,
+      error: { message: 'is nested deeper than 5 levels' },
+    })
+  })
+
+  it('throws the error of a getter: it is not a problem of the event', () => {
+    const input = Object.defineProperty({ ...delta }, 'text', {
+      enumerable: true,
+      get: () => {
+        throw new RangeError('broken getter')
+      },
+    })
+    expect(() => parseEvent(input)).toThrow(RangeError)
+  })
+
   it('does not read inherited fields, so a prototype key cannot pass as data', () => {
     const tricky = JSON.parse(
       '{"v":1,"session":"s","seq":0,"at":"2026-12-03T10:00:00Z","type":"tool.result","toolCall":"c","ok":true,"result":{"__proto__":{"admin":true}}}',
