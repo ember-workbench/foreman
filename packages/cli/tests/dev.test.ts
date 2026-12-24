@@ -76,6 +76,19 @@ describe('foreman dev', () => {
     expect(run.closed()).toBe(true)
   })
 
+  it('listens only on localhost, unless --host names a host', async () => {
+    for (const [args, hostname] of [
+      [[], 'localhost'],
+      [['--host', '0.0.0.0'], '0.0.0.0'],
+    ] as const) {
+      const run = dev([...args])
+      await until(() => run.served() !== null)
+      expect(run.served()?.options.hostname).toBe(hostname)
+      run.stop()
+      await run.done
+    }
+  })
+
   it('uses the token "dev" when no token is set', async () => {
     const run = dev([])
     await until(() => run.served() !== null)

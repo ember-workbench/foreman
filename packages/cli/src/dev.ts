@@ -212,10 +212,8 @@ export function devCommand(context: Context, program: Command): void {
         ...extra,
       })
       const serve = context.io.listen ?? listen
-      const listening = await serve(server, {
-        port,
-        ...(options.host === undefined ? {} : { hostname: options.host }),
-      })
+      // With no host, Node listens on each network interface, and the default token is `dev`.
+      const listening = await serve(server, { port, hostname: options.host ?? 'localhost' })
       try {
         await runUntilStopped(context, options.file, { url: listening.url, token, server })
       } finally {
