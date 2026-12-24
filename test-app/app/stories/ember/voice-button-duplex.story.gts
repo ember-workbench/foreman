@@ -42,17 +42,21 @@ export class DuplexDemo extends Component {
   }
 
   accept = () => this.sockets.last?.open()
+  /** Each answer has its own ids, as on the real server. */
+  answers = 0
+
   answer = () => {
-    this.sockets.last?.receive({ type: 'response.created', response: { id: 'r1' } })
+    this.answers += 1
+    this.sockets.last?.receive({ type: 'response.created', response: { id: `r${this.answers}` } })
     this.sockets.last?.receive({
       type: 'response.output_audio.delta',
-      item_id: 'a1',
+      item_id: `a${this.answers}`,
       delta: ANSWER,
     })
   }
   bargeIn = () => this.sockets.last?.receive({ type: 'input_audio_buffer.speech_started' })
   finish = () => {
-    this.sockets.last?.receive({ type: 'response.done', response: { id: 'r1' } })
+    this.sockets.last?.receive({ type: 'response.done', response: { id: `r${this.answers}` } })
     this.player.drain()
   }
 
