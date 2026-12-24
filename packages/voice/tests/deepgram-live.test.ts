@@ -159,6 +159,20 @@ describe('deepgramLive', () => {
     return { microphone, open: () => opens[0]?.(), stops: () => stops }
   }
 
+  it('stops the microphone when the server closed the socket before it opened', async () => {
+    const slow = slowMicrophone()
+    const { sockets, stt } = setup({ microphone: slow.microphone })
+    const pending = stt.listen()
+    sockets.last?.open()
+    await vi.advanceTimersByTimeAsync(0)
+    sockets.last?.close()
+    slow.open()
+    const session = await pending
+    expect(slow.stops()).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(await session.stop()).toBe('')
+  })
+
   it('stops the microphone one time on stop', async () => {
     const slow = slowMicrophone()
     const { sockets, stt } = setup({ microphone: slow.microphone })

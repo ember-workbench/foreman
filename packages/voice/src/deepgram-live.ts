@@ -128,6 +128,7 @@ export function deepgramLive(options: DeepgramLiveOptions): SpeechToText {
       }
       // The server can close the socket while the user speaks (for example after a timeout).
       onClose.add(end)
+      if (closed) end()
       const cancel = () => {
         end()
         listeners.clear()
