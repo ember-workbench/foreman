@@ -19,6 +19,22 @@ interface BranchPoint {
   index: number
 }
 
+function handoffText(session: ChatSession): string {
+  const from = session.holder === null ? 'An agent' : session.nameOf(session.holder)
+  const to = session.handoffTo === null ? 'another agent' : session.nameOf(session.handoffTo)
+  return `${from} gives the turn to ${to}.`
+}
+
+/** The agent that holds the turn, and the agents that come after it. */
+function agentText(session: ChatSession): string {
+  const [first, ...next] = session.queue
+  const holder = session.holder ?? first
+  const text =
+    holder === undefined ? 'An agent holds the turn.' : `${session.nameOf(holder)} holds the turn.`
+  if (next.length === 0) return text
+  return `${text} Next: ${next.map(id => session.nameOf(id)).join(', ')}.`
+}
+
 export default class TurnBar extends Component<TurnBarSignature> {
   /** The cost and the tokens of the session (`session.costUsd`, `session.usage`), or null. */
   get sessionCost(): string | null {
@@ -31,28 +47,19 @@ export default class TurnBar extends Component<TurnBarSignature> {
 
   get holderText(): string {
     const { session } = this.args
-    const name = (id: string) => session.nameOf(id)
     switch (session.state) {
       case 'paused':
         return 'The session is paused.'
       case 'closed':
         return 'The session is closed.'
-      case 'handoff': {
-        const from = session.holder === null ? 'An agent' : name(session.holder)
-        const to = session.handoffTo === null ? 'another agent' : name(session.handoffTo)
-        return `${from} gives the turn to ${to}.`
-      }
-      case 'agentTurn': {
-        const [first, ...next] = session.queue
-        const holder = session.holder ?? first
-        const text =
-          holder === undefined ? 'An agent holds the turn.' : `${name(holder)} holds the turn.`
-        return next.length === 0 ? text : `${text} Next: ${next.map(name).join(', ')}.`
-      }
+      case 'handoff':
+        return handoffText(session)
+      case 'agentTurn':
+        return agentText(session)
       default:
         return session.holder === null
           ? 'Nobody holds the turn.'
-          : `${name(session.holder)} holds the turn.`
+          : `${session.nameOf(session.holder)} holds the turn.`
     }
   }
 

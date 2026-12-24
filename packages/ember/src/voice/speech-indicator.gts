@@ -244,6 +244,10 @@ export default class SpeechIndicator extends Component<SpeechIndicatorSignature>
     return this.args.reducedMotion ?? this.prefersReducedMotion
   }
 
+  get motion(): 'reduced' | 'full' {
+    return this.reduced ? 'reduced' : 'full'
+  }
+
   get frames(): FrameScheduler {
     return this.args.frames ?? browserFrames
   }
@@ -280,7 +284,7 @@ export default class SpeechIndicator extends Component<SpeechIndicatorSignature>
       data-test-speech-indicator
       data-state={{this.state}}
       data-preset={{this.preset}}
-      data-motion={{if this.reduced 'reduced' 'full'}}
+      data-motion={{this.motion}}
       data-level='0.00'
       role='img'
       aria-label={{this.label}}

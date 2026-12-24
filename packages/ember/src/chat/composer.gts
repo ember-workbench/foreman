@@ -71,6 +71,10 @@ export default class Composer extends Component<ComposerSignature> {
     return !session.canSend || session.draft.trim() === ''
   }
 
+  get placeholder(): string {
+    return this.args.placeholder || 'Write a message'
+  }
+
   setDraft = (value: string): void => {
     this.args.session.draft = value
   }
@@ -150,7 +154,7 @@ export default class Composer extends Component<ComposerSignature> {
       <Label for='{{this.id}}-message' class='foreman-visually-hidden'>Message</Label>
       <Textarea
         id='{{this.id}}-message'
-        placeholder={{if @placeholder @placeholder 'Write a message'}}
+        placeholder={{this.placeholder}}
         disabled={{this.isLocked}}
         @value={{@session.draft}}
         @onValueChange={{this.setDraft}}

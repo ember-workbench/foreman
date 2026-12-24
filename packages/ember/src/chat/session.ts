@@ -24,6 +24,8 @@ import type {
   SessionEvent,
   SessionSkills,
   SessionState,
+  TokenDeltaEvent,
+  ToolCallEvent,
   ToolCallState,
   TurnMode,
   TurnState,
@@ -38,6 +40,7 @@ import {
   applyToolCallFields,
   applyTurnFields,
   isObject,
+  isResource,
   noticeOf,
   related,
   restore,
@@ -470,23 +473,15 @@ export class ChatSession {
 
   #apply(event: SessionEvent): void {
     switch (event.type) {
-      case 'token.delta': {
-        const turn = this.#turn(event.turn)
-        turn.startedAt ??= event.at
-        turn.firstTokenAt ??= event.at
-        turn.message(event.message, 'assistant').appendText(event.text)
+      case 'token.delta':
+        this.#applyToken(event)
         return
-      }
       case 'machine':
         this.#applyMachine(event)
         return
-      case 'tool.call': {
-        const call = this.#toolCall(event.toolCall, event.turn)
-        call.name = event.name
-        call.arguments = event.arguments
-        void this.#runTool(call)
+      case 'tool.call':
+        this.#applyToolCall(event)
         return
-      }
       case 'presence':
         this.members = event.members
         return
@@ -499,6 +494,21 @@ export class ChatSession {
       case 'tool.result':
         return
     }
+  }
+
+  #applyToken(event: TokenDeltaEvent): void {
+    const turn = this.#turn(event.turn)
+    turn.startedAt ??= event.at
+    turn.firstTokenAt ??= event.at
+    turn.message(event.message, 'assistant').appendText(event.text)
+  }
+
+  /** Keeps the call, and runs its tool when this client has it. */
+  #applyToolCall(event: ToolCallEvent): void {
+    const call = this.#toolCall(event.toolCall, event.turn)
+    call.name = event.name
+    call.arguments = event.arguments
+    void this.#runTool(call)
   }
 
   /** Applies an event of a machine to the machine of the session, of a turn or of a tool call. */
@@ -524,12 +534,11 @@ export class ChatSession {
 
   /** Puts a resource of the store feed in the session. Other types do not change it. */
   upsert(raw: unknown): void {
-    if (!isObject(raw) || typeof raw['id'] !== 'string' || !isObject(raw['attributes'])) return
-    const id = raw['id']
-    const a = raw['attributes']
+    if (!isResource(raw)) return
+    const { id, attributes: a } = raw
     switch (raw['type']) {
       case 'session':
-        if (id === this.id) this.#upsertSession(a)
+        this.#upsertSession(id, a)
         return
       case 'turn':
         this.#upsertTurn(id, a, related(raw, 'parent'))
@@ -546,7 +555,8 @@ export class ChatSession {
     }
   }
 
-  #upsertSession(a: Record<string, unknown>): void {
+  #upsertSession(id: string, a: Record<string, unknown>): void {
+    if (id !== this.id) return
     if (typeof a['mode'] === 'string' && a['mode'] !== this.machine.mode) {
       setContext(this.machine, { mode: a['mode'] })
     }
@@ -555,6 +565,10 @@ export class ChatSession {
       void this.#sendUnsent()
     }
     if (isObject(a['skills'])) this.#applySkills(a['skills'])
+    this.#applyCost(a)
+  }
+
+  #applyCost(a: Record<string, unknown>): void {
     if (isObject(a['usage'])) this.usage = a['usage'] as unknown as Usage
     if (typeof a['costUsd'] === 'number') this.costUsd = a['costUsd']
   }
