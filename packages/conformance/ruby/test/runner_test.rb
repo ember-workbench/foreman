@@ -100,6 +100,14 @@ class RunnerTest < Minitest::Test
     assert_equal ForemanConformance::POLL_TRIES, requests.length
   end
 
+  def test_a_token_that_the_run_does_not_give_has_its_default
+    call, requests = server([[201, { "content-type" => "application/vnd.api+json" }, '{"data":{"id":"s1"}}'],
+                             [200, {}, '{"data":{"id":"s1"}}']])
+    report = ForemanConformance.run_suite([CASE], call, tokens: { "valid" => "mine" })
+    assert_equal 1, report[:passed]
+    assert_equal ["Bearer mine", "Bearer conformance-limited"], requests.map { |r| r[:headers]["authorization"] }
+  end
+
   def test_run_suite_counts_the_results
     call, = server([[201, { "content-type" => "application/vnd.api+json" }, '{"data":{"id":"s1"}}'],
                     [200, {}, '{"data":{"id":"s1"}}'], [500, {}, ""]])

@@ -81,6 +81,7 @@ module ForemanConformance
   # { method:, path:, headers:, body: } (body is JSON text or nil) and gives
   # [status, headers, body text]. Gives { id:, ok: true } or { id:, ok: false, step:, path:, message: }.
   def run_case(test_case, call, tokens: DEFAULT_TOKENS, sleep: ->(seconds) { Kernel.sleep(seconds) })
+    tokens = DEFAULT_TOKENS.merge(tokens)
     captures = {}
     test_case["steps"].each_with_index do |step, index|
       tries = step["poll"] == true ? POLL_TRIES : 1
