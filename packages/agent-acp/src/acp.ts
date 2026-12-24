@@ -82,7 +82,34 @@ function closeLive(live: Live, graceMs = 0) {
   void live.child.exited.then(() => clearTimeout(timer))
 }
 
-/** Starts the process, then `initialize` and `session/new`. */
+function exitError(child: AgentProcess, code: number | null): Error {
+  const tail = child.stderrTail()
+  return new Error(`The agent process stopped with the code ${code}${tail ? `: ${tail}` : ''}`)
+}
+
+/** Sends `initialize` and `session/new`, and gives the id of the session. */
+async function newSession(live: Live, config: AcpAgentConfig): Promise<string> {
+  const { agent } = live.connection
+  try {
+    await agent.request(methods.agent.initialize, {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: {},
+      clientInfo: { name: 'foreman', version: '0.0.0' },
+    })
+    const session = await agent.request(methods.agent.session.new, {
+      cwd: config.cwd ?? process.cwd(),
+      mcpServers: config.mcpServers ?? [],
+    })
+    return session.sessionId
+  } catch (error) {
+    if (!live.child.child.stdout.readableEnded) throw error
+    // The process stopped. Its exit code and stderr tell more than the closed connection.
+    closeLive(live, config.cancelGraceMs ?? 2000)
+    throw exitError(live.child, await live.child.exited)
+  }
+}
+
+/** Starts the process, then the session. */
 async function openLive(config: AcpAgentConfig, signal: AbortSignal): Promise<Live> {
   const { process: child, started } = startProcess(config)
   const state: LiveState = { queue: null, closed: false }
@@ -107,27 +134,13 @@ async function openLive(config: AcpAgentConfig, signal: AbortSignal): Promise<Li
   }
   void child.exited.then(code => {
     state.closed = true
-    state.queue?.push({
-      kind: 'error',
-      error: new Error(
-        `The agent process stopped with the code ${code}${child.stderrTail() ? `: ${child.stderrTail()}` : ''}`,
-      ),
-    })
+    state.queue?.push({ kind: 'error', error: exitError(child, code) })
   })
   const onAbort = () => closeLive(live)
   signal.addEventListener('abort', onAbort, { once: true })
   try {
     await started
-    await live.connection.agent.request(methods.agent.initialize, {
-      protocolVersion: PROTOCOL_VERSION,
-      clientCapabilities: {},
-      clientInfo: { name: 'foreman', version: '0.0.0' },
-    })
-    const session = await live.connection.agent.request(methods.agent.session.new, {
-      cwd: config.cwd ?? process.cwd(),
-      mcpServers: config.mcpServers ?? [],
-    })
-    live.sessionId = session.sessionId
+    live.sessionId = await newSession(live, config)
     signal.throwIfAborted()
   } catch (error) {
     closeLive(live)

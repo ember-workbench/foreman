@@ -231,6 +231,16 @@ describe('AcpAgent', () => {
     expect(stderr).toContain('permission cancelled')
   })
 
+  it('gives the exit code and stderr of an agent that stops at the start', async () => {
+    const agent = new AcpAgent({
+      name: 'broken',
+      command: process.execPath,
+      args: ['-e', 'console.error("No API key."); process.exitCode = 3'],
+    })
+    const { result } = await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
+    expect(result.error).toBe('The agent process stopped with the code 3: No API key.')
+  })
+
   it('fails the turn when the command does not start', async () => {
     const agent = new AcpAgent({ name: 'missing', command: '/no/such/command' })
     const { result } = await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
