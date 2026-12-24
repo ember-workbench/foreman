@@ -5,6 +5,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { StdioServerParameters } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js'
 import type { FetchLike, Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import type { ElicitRequest, ElicitResult } from '@modelcontextprotocol/sdk/types.js'
@@ -187,34 +188,20 @@ export class McpClient {
     options: { signal?: AbortSignal; onProgress?: (message: string) => void } = {},
   ): Promise<McpToolResult> {
     let result: Record<string, unknown>
-    const onProgress = options.onProgress
     try {
       result = await this.#client.callTool({ name, arguments: args }, undefined, {
         ...optional('signal', options.signal),
-        ...(onProgress
-          ? {
-              onprogress: progress => {
-                if (progress.message) onProgress(progress.message)
-              },
-              // The caller watches the call, and a person can take long to answer.
-              timeout: NO_TIMEOUT,
-            }
-          : {}),
+        ...progressOptions(options.onProgress),
       })
     } catch (error) {
       throw new McpError(`The MCP tool ${name} failed: ${messageOf(error)}`)
     }
     const raw = Array.isArray(result['content']) ? result['content'] : []
     const content = raw.filter(isRecord).map(toContent)
-    const text = content
-      .flatMap(block =>
-        block.type === 'text' && typeof block.text === 'string' ? [block.text] : [],
-      )
-      .join('\n')
     const structured = result['structuredContent']
     return {
       ok: result['isError'] !== true,
-      text,
+      text: textOfContent(content),
       ...(isRecord(structured) ? { structured: toJsonObject(structured) } : {}),
       content,
     }
@@ -314,6 +301,23 @@ export class McpClient {
   }
 }
 
+/** The request options of a call that gives the messages of its progress. */
+function progressOptions(onProgress: ((message: string) => void) | undefined): RequestOptions {
+  if (!onProgress) return {}
+  return {
+    onprogress: progress => {
+      if (progress.message) onProgress(progress.message)
+    },
+    // The caller watches the call, and a person can take long to answer.
+    timeout: NO_TIMEOUT,
+  }
+}
+
+const textOfContent = (content: readonly McpContent[]): string =>
+  content
+    .flatMap(block => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : []))
+    .join('\n')
+
 function toContent(block: Record<string, unknown>): McpContent {
   const type = typeof block['type'] === 'string' ? block['type'] : 'unknown'
   if (type === 'text' && typeof block['text'] === 'string') return { type, text: block['text'] }
@@ -352,6 +356,8 @@ const noStdio: StdioTransportFactory = config => {
   )
 }
 
+const isBlank = (value: string | null): value is null | '' => value === null || value === ''
+
 /** The transport of an MCP server config. Stdio uses `stdio`; the main entry has none. */
 export function createTransport(
   config: McpServerConfig,
@@ -359,12 +365,10 @@ export function createTransport(
   stdio: StdioTransportFactory = noStdio,
 ): Transport {
   if (config.transport === 'stdio') {
-    if (config.command === null || config.command === '')
-      throw new McpError(`The MCP server ${config.name} has no command.`)
+    if (isBlank(config.command)) throw new McpError(`The MCP server ${config.name} has no command.`)
     return stdio({ ...config, command: config.command }, options)
   }
-  if (config.url === null || config.url === '')
-    throw new McpError(`The MCP server ${config.name} has no url.`)
+  if (isBlank(config.url)) throw new McpError(`The MCP server ${config.name} has no url.`)
   return new StreamableHTTPClientTransport(new URL(config.url), {
     ...optional('fetch', options.fetch),
     ...(options.headers === undefined ? {} : { requestInit: { headers: options.headers } }),

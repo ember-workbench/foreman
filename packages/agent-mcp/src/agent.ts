@@ -155,14 +155,19 @@ async function* answerApproval(
   return { action: approved ? 'accept' : 'decline' }
 }
 
+/** The end of the remote turn: a failure throws; an answer that was not streamed is text. */
+function endEvents({ streamed, turn }: TurnContext, end: { ok: boolean; text: string }) {
+  if (!end.ok) throw new Error(end.text || 'The remote agent failed.')
+  return streamed ? [] : turn.text(end.text)
+}
+
 /** Reads one item of the queue. It gives true when the remote turn ended. */
 async function* handleItem(context: TurnContext, item: Item): AsyncGenerator<AgentEvent, boolean> {
   switch (item.kind) {
     case 'error':
       throw new Error(errorText(item.error))
     case 'end':
-      if (!item.ok) throw new Error(item.text || 'The remote agent failed.')
-      if (!context.streamed) yield* context.turn.text(item.text)
+      yield* endEvents(context, item)
       return true
     case 'text':
       context.streamed = true
