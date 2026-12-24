@@ -76,6 +76,32 @@ describe('foreman dev', () => {
     expect(run.closed()).toBe(true)
   })
 
+  it('refuses a port that is not a port', async () => {
+    for (const port of ['-1', '65536', '1.5', 'x']) {
+      const run = dev([`--port=${port}`])
+      expect(await run.done).toBe(1)
+      expect(run.errors()).toContain(`The port must be a whole number from 0 to 65535: ${port}`)
+      expect(run.served()).toBeNull()
+    }
+    const last = dev(['--port', '65535'])
+    await until(() => last.served() !== null)
+    last.stop()
+    expect(await last.done).toBe(0)
+  })
+
+  it('takes the token of --token before the environment', async () => {
+    for (const [args, token] of [
+      [[], 'env'],
+      [['--token', 'flag'], 'flag'],
+    ] as const) {
+      const run = dev([...args], { env: { FOREMAN_TOKEN: 'env' } })
+      await until(() => run.served() !== null)
+      expect(run.out()).toContain(`Token: ${token}.`)
+      run.stop()
+      await run.done
+    }
+  })
+
   it('listens only on localhost, unless --host names a host', async () => {
     for (const [args, hostname] of [
       [[], 'localhost'],
@@ -217,5 +243,43 @@ describe('devModuleOptions', () => {
       'foreman.dev.ts',
     )
     expect(options.webhooks?.allowPrivate).toBe(true)
+  })
+
+  it('keeps each option of a module, and refuses a value of the wrong kind', async () => {
+    const { devModuleOptions } = await import('../src/dev.ts')
+    const { Vault } = await import('@foreman-ts/server')
+    const fn = () => {}
+    const vault = new Vault({ key: new Uint8Array(32) })
+    const good = {
+      agents: fn,
+      runTurn: fn,
+      authorize: fn,
+      tools: { clock: fn },
+      vault,
+      clientToolTimeoutMs: 5,
+    }
+    expect(devModuleOptions({ ...good, other: 1 }, 'm')).toEqual(good)
+    expect(devModuleOptions({}, 'm')).toEqual({})
+    const hook = { allow: ['a', 1], secretRef: 'env:X' }
+    const base = { allow: ['a'], secretRef: 'env:X', allowHttp: false, allowPrivate: false }
+    expect(devModuleOptions({ webhooks: hook }, 'm').webhooks).toEqual(base)
+    expect(
+      devModuleOptions({ webhooks: { ...hook, allowHttp: true, timeoutMs: 9 } }, 'm').webhooks,
+    ).toEqual({ ...base, allowHttp: true, timeoutMs: 9 })
+    expect(devModuleOptions({ webhooks: { ...hook, timeoutMs: '9' } }, 'm').webhooks).toEqual(base)
+    const webhooks = 'The webhooks of the module m must be an object with allow and secretRef.'
+    const bad: [Record<string, unknown>, string][] = [
+      [{ agents: 1 }, 'The agents of the module m must be a function.'],
+      [{ runTurn: 1 }, 'The runTurn of the module m must be a function.'],
+      [{ authorize: 1 }, 'The authorize of the module m must be a function.'],
+      [{ tools: 1 }, 'The tools of the module m must be an object of functions.'],
+      [{ tools: { x: 1 } }, 'The tools.x of the module m must be a function.'],
+      [{ vault: {} }, 'The vault of the module m must be a Vault of @foreman-ts/server.'],
+      [{ clientToolTimeoutMs: '5' }, 'The clientToolTimeoutMs of the module m must be a number.'],
+      [{ webhooks: 1 }, webhooks],
+      [{ webhooks: { secretRef: 'x' } }, webhooks],
+      [{ webhooks: { allow: [] } }, webhooks],
+    ]
+    for (const [value, message] of bad) expect(() => devModuleOptions(value, 'm')).toThrow(message)
   })
 })

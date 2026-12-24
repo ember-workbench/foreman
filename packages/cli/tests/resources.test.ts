@@ -236,6 +236,43 @@ describe('the resource commands', () => {
     ])
   })
 
+  it('shows each kind of value in a cell of the table', async () => {
+    const server = testServer()
+    await run(server, ['skill', 'add', 'writing', '--description', 'Write well.'])
+    await run(server, ['provider', 'add', 'local', '--kind', 'ollama'])
+    expect((await run(server, ['skill', 'list'])).stdout).toMatch(/writing +\S+ +1 +true\n$/)
+    const providers = (await run(server, ['provider', 'list'])).stdout.split('\n')
+    expect(providers[1]).toMatch(/^local +\S+ +ollama +-$/)
+    // The columns line up, and no line ends with a space.
+    expect(providers[0]?.indexOf('KIND')).toBe(providers[1]?.indexOf('ollama'))
+    expect(providers.every(line => line === line.trimEnd())).toBe(true)
+  })
+
+  it('adds each item of a JSON list flag, and refuses a flag that is not JSON', async () => {
+    const dir = folder()
+    writeFileSync(join(dir, 'more.json'), '[{"keyword":"b"},{"keyword":"c"}]')
+    const server = testServer()
+    const args = ['--triggers', '{"keyword":"a"}', '--triggers', '@more.json']
+    const result = await run(server, ['rule', 'add', 'style', ...args], { cwd: dir })
+    expect(result.stderr).toBe('')
+    const [rule] = await server.registry.list('rule')
+    expect(rule?.attributes.triggers).toEqual([
+      { keyword: 'a' },
+      { keyword: 'b' },
+      { keyword: 'c' },
+    ])
+    const bad = await run(testServer(), ['tool', 'add', 'x', '--input-schema', '{'])
+    expect(bad.stderr).toContain('The value of --input-schema is not valid JSON.')
+  })
+
+  it('tells in the help what the file of a kind can hold', async () => {
+    const help = async (kind: string) =>
+      (await run(testServer(), [kind, 'add', '--help'])).stdout.replace(/\s+/g, ' ')
+    expect(await help('skill')).toContain('a SKILL.md, JSON or YAML file.')
+    expect(await help('livery')).toContain('Read the livery file (JSON or YAML)')
+    expect(await help('tool')).toContain('Read the fields from a JSON or YAML file.')
+  })
+
   it('says when a kind has no resources', async () => {
     const result = await run(testServer(), ['rule', 'list'])
     expect(result.stdout).toBe('No rules.\n')

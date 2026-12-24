@@ -203,6 +203,58 @@ describe('foreman apply', () => {
     expect(tool?.attributes).toMatchObject({ description: 'Y.', approval: 'auto' })
   })
 
+  it('tells why a config file does not load', async () => {
+    const dir = folder()
+    const errors: [string, string, string][] = [
+      ['a.txt', '{}', 'The config file must be .ts, .js, .mjs, .json, .yaml or .yml: '],
+      ['a.json', '[]', 'The config must be an object.'],
+      ['b.json', '{"tools":{}}', 'The tools of the config must be a list of objects.'],
+      ['c.json', '{"tools":[1]}', 'The tools of the config must be a list of objects.'],
+      [
+        'a.mjs',
+        'throw new Error("No disk.")',
+        `The CLI cannot load ${join(dir, 'a.mjs')}: No disk.`,
+      ],
+      ['a.mts', 'throw new Error("No disk.")', 'No disk. A .ts file needs Node 22.18 or later.'],
+      ['a.ts', 'throw new Error("No disk.")', 'No disk. A .ts file needs Node 22.18 or later.'],
+    ]
+    for (const [file, text, message] of errors) {
+      writeFileSync(join(dir, file), text)
+      const result = await run(testServer(), ['apply', '-f', file], { cwd: dir })
+      expect(result.code).toBe(1)
+      expect(result.stderr).toContain(message)
+      if (file === 'a.mjs') expect(result.stderr).not.toContain('needs Node')
+    }
+  })
+
+  it('takes the exports of a module that has no default export', async () => {
+    const dir = folder()
+    writeFileSync(join(dir, 'a.mjs'), 'export const rules = [{ name: "style" }]')
+    const server = testServer()
+    const result = await run(server, ['apply', '-f', 'a.mjs'], { cwd: dir })
+    expect(result.stderr).toBe('')
+    expect(await counts(server)).toMatchObject({ rule: 1 })
+  })
+
+  it('updates a resource when only a relationship changed', async () => {
+    const dir = folder()
+    const server = testServer()
+    const apply = (agent: object) => {
+      const providers = [
+        { name: 'one', kind: 'ollama' },
+        { name: 'two', kind: 'ollama' },
+      ]
+      const agents = [{ name: 'Helper', kind: 'loop', ...agent }]
+      writeFileSync(join(dir, 'a.json'), JSON.stringify({ providers, agents }))
+      return run(server, ['apply', '-f', 'a.json'], { cwd: dir })
+    }
+    await apply({})
+    for (const provider of ['one', 'two', null]) {
+      expect((await apply({ provider })).stdout).toContain('updated agent Helper')
+      expect((await apply({ provider })).stdout).toContain('unchanged agent Helper')
+    }
+  })
+
   it('needs a file', async () => {
     const result = await run(testServer(), ['apply'])
     expect(result.code).not.toBe(0)

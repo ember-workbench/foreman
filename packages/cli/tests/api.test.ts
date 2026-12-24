@@ -80,4 +80,96 @@ describe('ForemanApi', () => {
       )
     }
   })
+
+  /** An API whose server gives this one answer. The calls keep each request. */
+  function answering(body: string | null, status = 200) {
+    const calls: { url: string; init: RequestInit | undefined }[] = []
+    const api = new ForemanApi({
+      baseUrl: BASE_URL,
+      fetch: async (url, init) => {
+        calls.push({ url, init })
+        return new Response(body, { status })
+      },
+    })
+    return { api, calls }
+  }
+
+  it('keeps each JSON value of a resource, and only the relationships that have data', async () => {
+    const ref = { type: 'tool', id: 't1' }
+    const attributes = { a: null, b: 'x', c: true, d: 1.5, e: [1, { f: [] }], g: { h: null } }
+    const relationships = {
+      one: { data: ref, links: {} },
+      none: { data: null },
+      many: { data: [ref, { type: 'tool' }, { id: 't2' }, 3] },
+      bad: { data: 'x' },
+      links: { links: { related: '/x' } },
+      text: 'x',
+    }
+    const { api } = answering(
+      JSON.stringify({
+        data: [
+          { type: 'agent', id: 'a1', attributes, relationships },
+          { type: 'agent', id: 'a2', attributes: [1], relationships: [2] },
+          { type: 'agent' },
+          { id: 'a3' },
+          { type: 1, id: 'a4' },
+          null,
+          'x',
+        ],
+      }),
+    )
+    expect(await api.list('agent')).toEqual([
+      {
+        type: 'agent',
+        id: 'a1',
+        attributes,
+        relationships: {
+          one: { data: ref },
+          none: { data: null },
+          many: { data: [ref] },
+          bad: { data: null },
+        },
+      },
+      { type: 'agent', id: 'a2', attributes: {} },
+    ])
+  })
+
+  it('refuses an answer that has no resource, no list or no id', async () => {
+    for (const body of ['', 'not JSON', '[]', '{}', '{"data":{"type":"tool"}}']) {
+      const { api } = answering(body)
+      await expect(api.get('tool', 't1')).rejects.toThrow(/has no resource\.$/)
+      await expect(api.list('tool')).rejects.toThrow(/has no list\.$/)
+      await expect(api.whoami()).rejects.toThrow('The answer to GET /foreman/whoami has no id.')
+    }
+  })
+
+  it('makes the text of an error from what the server sends', async () => {
+    const messages: [unknown, string, string][] = [
+      ['not an object', 'The server answered 500 to GET /foreman/tools', 'error'],
+      [{ errors: 'x' }, 'The server answered 500 to GET /foreman/tools', 'error'],
+      [{ errors: [7] }, 'The server answered 500 to GET /foreman/tools', 'error'],
+      [{ errors: [{ code: 'c', title: 'T', detail: 'D' }] }, 'D', 'c'],
+      [{ errors: [{ title: 'T', detail: 4 }] }, 'T', 'error'],
+      [{ errors: [{}] }, 'Error', 'error'],
+      [{ errors: [{ detail: 'D', source: { pointer: '/p', header: 'H' } }] }, 'D (/p)', 'error'],
+      [{ errors: [{ detail: 'D', source: { header: 'H', pointer: 1 } }] }, 'D (H)', 'error'],
+      [{ errors: [{ detail: 'D', source: 'x' }] }, 'D', 'error'],
+    ]
+    for (const [body, message, code] of messages) {
+      const { api } = answering(JSON.stringify(body), 500)
+      const error = await api.list('tool').catch((caught: unknown) => caught)
+      if (!(error instanceof ApiError)) throw new Error('not an ApiError')
+      expect(error.message.startsWith(message)).toBe(true)
+      expect(error.toString()).toBe(`500 ${code}: ${error.message}`)
+    }
+  })
+
+  it('sends the token and the body only when there is one', async () => {
+    const { api, calls } = answering('{"data":[]}')
+    await api.list('tool')
+    const headers = new Headers(calls[0]?.init?.headers)
+    expect(headers.has('authorization')).toBe(false)
+    expect(headers.has('content-type')).toBe(false)
+    expect(calls[0]?.init).not.toHaveProperty('body')
+  })
 })
