@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "monitor"
 require "securerandom"
 require "erb"
 require "time"
@@ -79,13 +80,16 @@ module Foreman
         end
       end
 
-      attr_reader :store
+      # `lock` is a Monitor. Hold it to read a record and change it in one step. It is for this
+      # process only. The listeners of `on_change` run after a change releases it.
+      attr_reader :store, :lock
 
       def initialize(store: MemoryStore.new, clock: -> { Time.now }, ids: -> { SecureRandom.uuid })
         @store = store
         @clock = clock
         @ids = ids
         @listeners = []
+        @lock = Monitor.new
       end
 
       # The current time, as ISO 8601 with milliseconds.
@@ -117,21 +121,22 @@ module Foreman
       # Creates a resource from a JSON:API body (a client request).
       def create(type, body)
         data = Schema.check_write(type, body)
-        if data.key?("id") && @store.get(type, data["id"])
-          raise ResourceError.new("conflict", "A #{type} with the id #{data['id']} exists.", "/data/id")
-        end
+        record = @lock.synchronize do
+          if data.key?("id") && @store.get(type, data["id"])
+            raise ResourceError.new("conflict", "A #{type} with the id #{data['id']} exists.", "/data/id")
+          end
 
-        insert(type, data)
+          keep(new_record(type, data), nil)
+        end
+        emit(:create, record)
+        record
       end
 
       # Creates a resource from trusted data (the server). It can set the read-only attributes.
       def insert(type, data)
-        attributes = DEFAULTS.fetch(type, {}).merge(CREATED.fetch(type, ->(_) { {} }).call(now))
-                             .merge(data["attributes"] || {})
-        record = { "type" => type, "id" => data["id"] || @ids.call,
-                   "attributes" => Schema.check_attributes(type, attributes),
-                   "relationships" => data["relationships"] || {} }
-        keep(record, nil, :create)
+        record = @lock.synchronize { keep(new_record(type, data), nil) }
+        emit(:create, record)
+        record
       end
 
       # Changes a resource from a JSON:API body (a client request).
@@ -144,23 +149,33 @@ module Foreman
 
       # Changes a resource from trusted data (the server). It can set the read-only attributes.
       def patch(type, id, attributes, relationships = nil)
-        before = find(type, id)
-        updated = UPDATED[type]&.call(now, before["attributes"]) || {}
-        record = { "type" => type, "id" => id,
-                   "attributes" => Schema.check_attributes(type, before["attributes"].merge(attributes).merge(updated)),
-                   "relationships" => before["relationships"].merge(relationships || {}) }
-        keep(record, before, :update)
+        record = @lock.synchronize do
+          before = find(type, id)
+          updated = UPDATED[type]&.call(now, before["attributes"]) || {}
+          changed = { "type" => type, "id" => id,
+                      "attributes" => Schema.check_attributes(type, before["attributes"].merge(attributes).merge(updated)),
+                      "relationships" => before["relationships"].merge(relationships || {}) }
+          keep(changed, before)
+        end
+        emit(:update, record)
+        record
       end
 
       # Deletes a resource. False when no resource has this id.
       def delete(type, id)
-        record = @store.get(type, id)
-        deleted = @store.delete(type, id)
+        record, deleted = @lock.synchronize { [@store.get(type, id), @store.delete(type, id)] }
         emit(:delete, record) if deleted
         deleted
       end
 
       private
+
+      def new_record(type, data)
+        attributes = DEFAULTS.fetch(type, {}).merge(CREATED.fetch(type, ->(_) { {} }).call(now))
+                             .merge(data["attributes"] || {})
+        { "type" => type, "id" => data["id"] || @ids.call, "attributes" => Schema.check_attributes(type, attributes),
+          "relationships" => data["relationships"] || {} }
+      end
 
       def emit(op, record)
         change = { op: op.to_s, type: record["type"], id: record["id"], record: record }
@@ -176,7 +191,8 @@ module Foreman
         end
       end
 
-      def keep(record, before, op)
+      # Checks and keeps a record. The caller holds the lock.
+      def keep(record, before)
         record["relationships"].each do |name, value|
           identifiers(value).each do |identifier|
             next if TYPES.key?(identifier["type"]) && @store.get(identifier["type"], identifier["id"])
@@ -187,7 +203,6 @@ module Foreman
         end
         registry_rules(record, before) if self.class.registry_kind?(record["type"])
         @store.put(record)
-        emit(op, record)
         record
       end
 
