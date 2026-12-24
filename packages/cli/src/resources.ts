@@ -60,7 +60,8 @@ async function jsonFlag(context: Context, flag: string, text: string): Promise<u
 }
 
 /** The items of a repeated JSON flag. A flag that holds a JSON array adds each item of it. */
-async function objectsOfFlag(context: Context, flag: string, value: unknown[]): Promise<unknown[]> {
+async function objectsOfFlag(context: Context, flag: string, value: unknown) {
+  if (!Array.isArray(value)) return undefined
   const items: unknown[] = []
   for (const item of value) {
     const parsed = await jsonFlag(context, flag, String(item))
@@ -71,7 +72,8 @@ async function objectsOfFlag(context: Context, flag: string, value: unknown[]): 
 }
 
 /** The value of a string flag: the text, or the text of the file that `@<path>` names. */
-async function stringOfFlag(context: Context, value: string): Promise<string> {
+async function stringOfFlag(context: Context, value: unknown): Promise<string | undefined> {
+  if (typeof value !== 'string') return undefined
   return value.startsWith('@') ? readText(context.path(value.slice(1))) : value
 }
 
@@ -84,12 +86,12 @@ async function attributeOfFlag(
   const flag = kebab(spec.name)
   switch (spec.value.shape) {
     case 'string':
-      return typeof value === 'string' ? stringOfFlag(context, value) : undefined
+      return stringOfFlag(context, value)
     case 'boolean':
     case 'strings':
       return value
     case 'objects':
-      return Array.isArray(value) ? objectsOfFlag(context, flag, value) : undefined
+      return objectsOfFlag(context, flag, value)
     case 'json':
       return jsonFlag(context, flag, String(value))
   }

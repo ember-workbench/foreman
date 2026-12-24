@@ -3,7 +3,6 @@
 // `tool.call` event in the room of the session. The bridge connects out to the server over
 // Dovetail, joins the rooms of the sessions, runs each call of a tool of its module, and sends
 // the result as a `tool.result` write. The first result wins on the server.
-import { pathToFileURL } from 'node:url'
 import type { Command } from 'commander'
 import type { JsonObject, JsonValue, SessionEvent, ToolCallEvent } from '@foreman-ts/protocol'
 import type { ForemanApi } from './api'
@@ -224,18 +223,6 @@ function pollTimeOf(text: string): number {
   return poll
 }
 
-/** The value that the module at `path` exports: its default export, or what the default gives. */
-async function loadModuleValue(context: Context, path: string): Promise<unknown> {
-  let loaded: unknown
-  try {
-    loaded = await context.importModule(pathToFileURL(path).href)
-  } catch (error) {
-    throw new CliError(`The CLI cannot load ${path}: ${messageOf(error)}`)
-  }
-  const value = isObject(loaded) && 'default' in loaded ? loaded['default'] : loaded
-  return typeof value === 'function' ? await value() : value
-}
-
 /**
  * Joins the sessions that `--session` names. With none named, joins each session and looks for
  * new ones every `poll` ms. Gives the timer of that look, when there is one.
@@ -311,7 +298,7 @@ export function bridgeCommand(context: Context, program: Command): void {
       const options: BridgeOptions = cmd.optsWithGlobals()
       const poll = pollTimeOf(options.poll)
       const path = context.path(options.module)
-      const tools = bridgeTools(await loadModuleValue(context, path), path)
+      const tools = bridgeTools(await context.loadModule(path), path)
       const api = context.api(options)
       if (options.register === true)
         await applyConfig(api, { tools: tools.map(tool => tool.entry) }, context.cwd, change =>

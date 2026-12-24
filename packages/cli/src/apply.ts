@@ -126,22 +126,23 @@ export function sameAsRecord(record: ApiRecord, write: ResourceWrite): boolean {
 /** The entries of a config by kind, with each `file` read. It fails on two names in one kind. */
 async function expandedEntries(config: ForemanConfig, base: string): Promise<Map<Kind, Entry[]>> {
   const entries = new Map<Kind, Entry[]>()
-  for (const kind of KINDS) {
-    const expanded: Entry[] = []
-    const names = new Set<string>()
-    for (const entry of config[keyOf(kind)] ?? []) {
-      const full = await expandEntry(kind, entry, base)
-      const name = full['name']
-      if (typeof name === 'string') {
-        if (names.has(name))
-          throw new CliError(`The config has two ${kind.plural} with the name ${name}.`)
-        names.add(name)
-      }
-      expanded.push(full)
-    }
-    entries.set(kind, expanded)
-  }
+  for (const kind of KINDS)
+    entries.set(kind, await expandKind(kind, config[keyOf(kind)] ?? [], base))
   return entries
+}
+
+async function expandKind(kind: Kind, entries: readonly Entry[], base: string): Promise<Entry[]> {
+  const expanded: Entry[] = []
+  const names = new Set<unknown>()
+  for (const entry of entries) {
+    const full = await expandEntry(kind, entry, base)
+    const name = full['name']
+    if (typeof name === 'string' && names.has(name))
+      throw new CliError(`The config has two ${kind.plural} with the name ${name}.`)
+    names.add(name)
+    expanded.push(full)
+  }
+  return expanded
 }
 
 /** Creates, updates or leaves one resource, and tells what it did. */

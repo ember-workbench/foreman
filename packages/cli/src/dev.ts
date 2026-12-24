@@ -61,6 +61,11 @@ function toolsOf(tools: unknown, fail: Fail): Record<string, ServerTool> {
   return handlers
 }
 
+function vaultOf(vault: unknown, fail: Fail): Vault {
+  if (!(vault instanceof Vault)) throw fail('vault', 'a Vault of @foreman-ts/server')
+  return vault
+}
+
 /** The `webhooks` option: an object with `allow` and `secretRef`, and the optional keys. */
 function webhooksOf(webhooks: unknown, fail: Fail): NonNullable<DevModuleOptions['webhooks']> {
   if (
@@ -83,10 +88,10 @@ function webhooksOf(webhooks: unknown, fail: Fail): NonNullable<DevModuleOptions
 /** The options that are functions: the agents, the turn runner and the authorizer. */
 function addFunctionOptions(
   options: DevModuleOptions,
-  value: Record<string, unknown>,
+  values: Record<string, unknown>,
   fail: Fail,
 ): void {
-  const { agents, runTurn, authorize } = value
+  const { agents, runTurn, authorize } = values
   if (agents !== undefined) options.agents = checkedFunction<AgentFactory>(agents, 'agents', fail)
   if (runTurn !== undefined) options.runTurn = checkedFunction<RunTurn>(runTurn, 'runTurn', fail)
   if (authorize !== undefined)
@@ -96,15 +101,12 @@ function addFunctionOptions(
 /** The options that are data: the tools, the vault, the webhooks and the client tool time limit. */
 function addDataOptions(
   options: DevModuleOptions,
-  value: Record<string, unknown>,
+  values: Record<string, unknown>,
   fail: Fail,
 ): void {
-  const { tools, vault, webhooks, clientToolTimeoutMs } = value
+  const { tools, vault, webhooks, clientToolTimeoutMs } = values
   if (tools !== undefined) options.tools = toolsOf(tools, fail)
-  if (vault !== undefined) {
-    if (!(vault instanceof Vault)) throw fail('vault', 'a Vault of @foreman-ts/server')
-    options.vault = vault
-  }
+  if (vault !== undefined) options.vault = vaultOf(vault, fail)
   if (webhooks !== undefined) options.webhooks = webhooksOf(webhooks, fail)
   if (clientToolTimeoutMs !== undefined) {
     if (typeof clientToolTimeoutMs !== 'number') throw fail('clientToolTimeoutMs', 'a number')
@@ -121,8 +123,9 @@ export function devModuleOptions(value: unknown, path: string): DevModuleOptions
   const options: DevModuleOptions = {}
   const fail: Fail = (key, what) =>
     new CliError(`The ${key} of the module ${path} must be ${what}.`)
-  addFunctionOptions(options, value, fail)
-  addDataOptions(options, value, fail)
+  const { agents, runTurn, tools, authorize, vault, webhooks, clientToolTimeoutMs } = value
+  addFunctionOptions(options, { agents, runTurn, authorize }, fail)
+  addDataOptions(options, { tools, vault, webhooks, clientToolTimeoutMs }, fail)
   return options
 }
 
@@ -150,6 +153,15 @@ async function moduleOptionsOf(
   if (file === undefined) return {}
   const path = context.path(file)
   return devModuleOptions(await context.loadModule(path), path)
+}
+
+/** The server of one user with one token. The echo agent runs the turns when no module does. */
+function devServer(user: string, token: string, extra: DevModuleOptions) {
+  return createForemanServer({
+    authenticate: candidate => (candidate === token ? { id: user } : null),
+    ...(extra.agents === undefined && extra.runTurn === undefined ? { runTurn: echoTurn } : {}),
+    ...extra,
+  })
 }
 
 /** The address, the token and the server that `--file` applies a config to. */
@@ -206,11 +218,7 @@ export function devCommand(context: Context, program: Command): void {
       const port = portOf(options.port)
       const token = options.token ?? context.env['FOREMAN_TOKEN'] ?? 'dev'
       const extra = await moduleOptionsOf(context, options.module)
-      const server = createForemanServer({
-        authenticate: candidate => (candidate === token ? { id: options.user } : null),
-        ...(extra.agents === undefined && extra.runTurn === undefined ? { runTurn: echoTurn } : {}),
-        ...extra,
-      })
+      const server = devServer(options.user, token, extra)
       const serve = context.io.listen ?? listen
       // With no host, Node listens on each network interface, and the default token is `dev`.
       const listening = await serve(server, { port, hostname: options.host ?? 'localhost' })

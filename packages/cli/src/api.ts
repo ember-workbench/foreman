@@ -119,24 +119,34 @@ export function recordOf(value: unknown): ApiRecord | null {
   return record
 }
 
+/** The fields of `keys` that are texts. */
+function textsOf<K extends string>(source: Record<string, unknown>, keys: readonly K[]) {
+  const out: Partial<Record<K, string>> = {}
+  for (const key of keys) {
+    const value = source[key]
+    if (typeof value === 'string') out[key] = value
+  }
+  return out
+}
+
 function errorsOf(body: unknown): ApiErrorObject[] {
   if (!isObject(body) || !Array.isArray(body['errors'])) return []
   return body['errors'].filter(isObject).map(error => {
-    const out: ApiErrorObject = {}
-    for (const key of ['status', 'code', 'title', 'detail'] as const) {
-      const value = error[key]
-      if (typeof value === 'string') out[key] = value
-    }
+    const out: ApiErrorObject = textsOf(error, ['status', 'code', 'title', 'detail'])
     const source = error['source']
-    if (isObject(source)) {
-      out.source = {}
-      for (const key of ['pointer', 'header', 'parameter'] as const) {
-        const value = source[key]
-        if (typeof value === 'string') out.source[key] = value
-      }
-    }
+    if (isObject(source)) out.source = textsOf(source, ['pointer', 'header', 'parameter'])
     return out
   })
+}
+
+/** The value of JSON text. An empty body, or a body that is not JSON, gives null. */
+function parsedOrNull(text: string): unknown {
+  if (text === '') return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
 }
 
 /** The JSON:API client. */
@@ -171,15 +181,7 @@ export class ForemanApi {
     const init: RequestInit = { method, headers: this.headers(body !== undefined) }
     if (body !== undefined) init.body = JSON.stringify(body)
     const response = await this.#send(path, init)
-    const text = await response.text()
-    let parsed: unknown = null
-    if (text !== '') {
-      try {
-        parsed = JSON.parse(text)
-      } catch {
-        parsed = null
-      }
-    }
+    const parsed = parsedOrNull(await response.text())
     if (response.status === 404 && options.notFound === 'null') return undefined
     if (!response.ok) throw new ApiError(response.status, errorsOf(parsed), `${method} ${path}`)
     return parsed
