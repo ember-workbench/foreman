@@ -96,26 +96,28 @@ function userContent(parts: ContentPart[]): string | OpenAIContent[] {
   })
 }
 
+function assistantMessages(message: ProviderMessage): OpenAIMessage[] {
+  const text = message.content.flatMap(part => (part.type === 'text' ? [part.text] : [])).join('')
+  const calls = message.content.flatMap(part =>
+    part.type === 'tool-call'
+      ? [
+          {
+            id: part.id,
+            type: 'function' as const,
+            function: { name: part.name, arguments: JSON.stringify(part.arguments) },
+          },
+        ]
+      : [],
+  )
+  // The API refuses an assistant message with no text and no call.
+  if (text === '' && calls.length === 0) return []
+  return [
+    { role: 'assistant', content: text || null, ...(calls.length ? { tool_calls: calls } : {}) },
+  ]
+}
+
 function toMessages(message: ProviderMessage): OpenAIMessage[] {
-  if (message.role === 'assistant') {
-    const text = message.content.flatMap(part => (part.type === 'text' ? [part.text] : [])).join('')
-    const calls = message.content.flatMap(part =>
-      part.type === 'tool-call'
-        ? [
-            {
-              id: part.id,
-              type: 'function' as const,
-              function: { name: part.name, arguments: JSON.stringify(part.arguments) },
-            },
-          ]
-        : [],
-    )
-    // The API refuses an assistant message with no text and no call.
-    if (text === '' && calls.length === 0) return []
-    return [
-      { role: 'assistant', content: text || null, ...(calls.length ? { tool_calls: calls } : {}) },
-    ]
-  }
+  if (message.role === 'assistant') return assistantMessages(message)
   // A tool message must come just after the assistant message with the calls.
   const out: OpenAIMessage[] = []
   for (const part of message.content)
@@ -130,6 +132,14 @@ function toMessages(message: ProviderMessage): OpenAIMessage[] {
   return out
 }
 
+/** Adds the settings of the request and the provider to the body. */
+function addSettings(body: OpenAIBody, request: ProviderRequest, options: OpenAIBodyOptions): void {
+  if (options.streamUsage !== false) body.stream_options = { include_usage: true }
+  if (request.maxTokens !== undefined)
+    body[options.maxTokensField ?? 'max_tokens'] = request.maxTokens
+  if (request.temperature !== undefined) body.temperature = request.temperature
+}
+
 /** Maps a request of the contract to the body of a chat completions request. */
 export function toOpenAIBody(
   request: ProviderRequest,
@@ -140,10 +150,7 @@ export function toOpenAIBody(
     messages.push({ role: 'system', content: request.system.map(block => block.text).join('\n\n') })
   for (const message of request.messages) messages.push(...toMessages(message))
   const body: OpenAIBody = { model: request.model, stream: true, messages }
-  if (options.streamUsage !== false) body.stream_options = { include_usage: true }
-  if (request.maxTokens !== undefined)
-    body[options.maxTokensField ?? 'max_tokens'] = request.maxTokens
-  if (request.temperature !== undefined) body.temperature = request.temperature
+  addSettings(body, request, options)
   if (request.tools?.length)
     body.tools = request.tools.map(tool => ({
       type: 'function',
@@ -237,13 +244,16 @@ function addToolCalls(calls: Map<string, PartialCall>, items: JsonValue[]): void
     if (isObject(item)) addToolCall(calls, item, position)
 }
 
+/** The text that can go out now. The scanner holds back text that can be a tool call. */
+const visibleText = (text: string, scanner: TextToolCallScanner | null): string =>
+  text && scanner ? scanner.push(text) : text
+
 /** Reads one event that is not an error. Gives the text that can go out now. */
 function readChoice(data: JsonObject, state: StreamState): string {
   const choice = Array.isArray(data.choices) ? data.choices[0] : undefined
   if (!isObject(choice)) return ''
   const delta = isObject(choice.delta) ? choice.delta : {}
-  const text = str(delta.content)
-  const out = text && state.scanner ? state.scanner.push(text) : text
+  const out = visibleText(str(delta.content), state.scanner)
   if (Array.isArray(delta.tool_calls)) addToolCalls(state.calls, delta.tool_calls)
   if (typeof choice.finish_reason === 'string') state.finish = choice.finish_reason
   return out
@@ -317,17 +327,32 @@ function* endChunks(state: StreamState, options: ParseOptions): Generator<Provid
   yield { type: 'finish', reason: finishReason(state.finish, count) }
 }
 
+/** Reads one event. It gives true when the event is an error, which ends the stream. */
+function* readEvent(data: JsonObject, state: StreamState): Generator<ProviderChunk, boolean> {
+  const failure = errorMessage(data)
+  if (failure !== null) {
+    yield* streamError(failure, 0)
+    return true
+  }
+  state.usage = eventUsage(data, state.usage)
+  const out = readChoice(data, state)
+  if (out) yield { type: 'text-delta', text: out }
+  return false
+}
+
+const newStreamState = ({ repairTools }: ParseOptions): StreamState => ({
+  calls: new Map(),
+  scanner: repairTools ? new TextToolCallScanner(repairTools) : null,
+  finish: null,
+  usage: null,
+})
+
 /** Maps the server-sent events of a chat completions stream to chunks. */
 export async function* parseOpenAIStream(
   body: ReadableStream<Uint8Array>,
   options: ParseOptions,
 ): AsyncGenerator<ProviderChunk> {
-  const state: StreamState = {
-    calls: new Map(),
-    scanner: options.repairTools ? new TextToolCallScanner(options.repairTools) : null,
-    finish: null,
-    usage: null,
-  }
+  const state = newStreamState(options)
   let done = false
 
   for await (const event of readSse(body)) {
@@ -336,15 +361,7 @@ export async function* parseOpenAIStream(
       break
     }
     const data = parseEvent(event.data)
-    if (!data) continue
-    const failure = errorMessage(data)
-    if (failure !== null) {
-      yield* streamError(failure, 0)
-      return
-    }
-    state.usage = eventUsage(data, state.usage)
-    const out = readChoice(data, state)
-    if (out) yield { type: 'text-delta', text: out }
+    if (data && (yield* readEvent(data, state))) return
   }
 
   if (!done && state.finish === null) {
@@ -362,6 +379,12 @@ function strictArguments(text: string): JsonObject | undefined {
   } catch {
     return undefined
   }
+}
+
+/** The vectors of an embeddings answer, in the order of the texts. */
+function vectorsOf(data: JsonValue): (JsonValue | undefined)[] {
+  const items = isObject(data) && Array.isArray(data.data) ? data.data.filter(isObject) : []
+  return [...items].sort((a, b) => num(a.index) - num(b.index)).map(item => item.embedding)
 }
 
 export class OpenAIProvider implements Provider, EmbeddingProvider {
@@ -387,6 +410,15 @@ export class OpenAIProvider implements Provider, EmbeddingProvider {
     return headers
   }
 
+  #post(accept: string, body: object, signal: AbortSignal | undefined): RequestInit {
+    return {
+      method: 'POST',
+      headers: this.#headers(accept),
+      body: JSON.stringify(body),
+      ...(signal ? { signal } : {}),
+    }
+  }
+
   /** The vectors of the texts, from `POST /embeddings`. Throws when the request fails. */
   async embed(request: EmbeddingRequest, options: StreamOptions = {}): Promise<number[][]> {
     const body = {
@@ -395,43 +427,32 @@ export class OpenAIProvider implements Provider, EmbeddingProvider {
       encoding_format: 'float',
       ...(request.dimensions === undefined ? {} : { dimensions: request.dimensions }),
     }
-    const response = await (this.#options.fetch ?? globalThis.fetch)(`${this.#base}/embeddings`, {
-      method: 'POST',
-      headers: this.#headers('application/json'),
-      body: JSON.stringify(body),
-      ...(options.signal ? { signal: options.signal } : {}),
-    })
-    if (!response.ok) throw await HttpError.from(response)
-    const data: JsonValue = await response.json()
-    const items = isObject(data) && Array.isArray(data.data) ? data.data.filter(isObject) : []
-    const sorted = [...items].sort((a, b) => num(a.index) - num(b.index))
-    return checkEmbeddings(
-      sorted.map(item => item.embedding),
-      request.input.length,
+    const response = await (this.#options.fetch ?? globalThis.fetch)(
+      `${this.#base}/embeddings`,
+      this.#post('application/json', body, options.signal),
     )
+    if (!response.ok) throw await HttpError.from(response)
+    return checkEmbeddings(vectorsOf(await response.json()), request.input.length)
   }
 
   stream(request: ProviderRequest, options: StreamOptions = {}): AsyncGenerator<ProviderChunk> {
     const settings = this.#options
-    const base = this.#base
-    const headers = this.#headers('text/event-stream')
-    const init: RequestInit = {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(toOpenAIBody(request, settings)),
-      ...(options.signal ? { signal: options.signal } : {}),
-    }
-    const repair = settings.repairToolCalls !== false && (request.tools?.length ?? 0) > 0
-    const parse: ParseOptions = {
-      repairTools: repair ? new Set(request.tools?.map(tool => tool.name)) : null,
-      newToolCallId: settings.newToolCallId ?? randomId,
-    }
+    const parse = parseOptions(request, settings)
     return streamHttp(
       settings.fetch ?? globalThis.fetch,
-      `${base}/chat/completions`,
-      init,
+      `${this.#base}/chat/completions`,
+      this.#post('text/event-stream', toOpenAIBody(request, settings), options.signal),
       response => (response.body ? parseOpenAIStream(response.body, parse) : noBody()),
     )
+  }
+}
+
+function parseOptions(request: ProviderRequest, settings: OpenAIProviderOptions): ParseOptions {
+  const tools = request.tools ?? []
+  const repair = settings.repairToolCalls !== false && tools.length > 0
+  return {
+    repairTools: repair ? new Set(tools.map(tool => tool.name)) : null,
+    newToolCallId: settings.newToolCallId ?? randomId,
   }
 }
 
