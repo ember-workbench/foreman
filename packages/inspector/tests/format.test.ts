@@ -18,6 +18,13 @@ describe('formatDuration', () => {
     expect(formatDuration(65_000)).toBe('1 min 5 s')
   })
 
+  it('goes to the next unit when a duration rounds up to it', () => {
+    expect(formatDuration(999.6)).toBe('1.0 s')
+    expect(formatDuration(59_960)).toBe('1 min 0 s')
+    expect(formatDuration(119_600)).toBe('2 min 0 s')
+    expect(formatDuration(59_940)).toBe('59.9 s')
+  })
+
   it('says when the duration is not known', () => {
     expect(formatDuration(null)).toBe('Not known')
   })
