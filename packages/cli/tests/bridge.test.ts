@@ -205,6 +205,27 @@ describe('foreman bridge', () => {
     server.close()
   })
 
+  it('tries again to join a session, and tells one time that it cannot', async () => {
+    const outcomes: ToolOutcome[] = []
+    let allowed = false
+    const server = testServer({
+      runTurn: caller('read_file', outcomes),
+      authorize: (_principal, action) => action !== 'join' || allowed,
+    })
+    await tool(server, 'read_file')
+    const { session } = await agentTurn(server)
+    const running = bridge(server, bridgeModule(READ_FILE))
+    await until(() => running.out().includes('The bridge is ready: 2 tools, 0 sessions'))
+    await new Promise(resolve => setTimeout(resolve, 60))
+    expect(running.errors().split(`cannot join the session ${session}`)).toHaveLength(2)
+    allowed = true
+    await until(() => outcomes.length > 0, 5000)
+    expect(outcomes[0]).toMatchObject({ ok: true })
+    running.stop()
+    await running.done
+    server.close()
+  })
+
   it('joins only the sessions of --session', async () => {
     const outcomes: ToolOutcome[] = []
     const server = testServer({ runTurn: caller('read_file', outcomes), clientToolTimeoutMs: 300 })

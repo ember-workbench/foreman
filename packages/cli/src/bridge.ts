@@ -91,6 +91,8 @@ class Bridge {
   readonly #tools: Map<string, LoadedTool>
   readonly #seen = new Set<string>()
   readonly #joined = new Set<string>()
+  /** The sessions that refused a join. The next look for sessions tries them again. */
+  readonly #refused = new Set<string>()
   readonly #running = new Set<Promise<void>>()
   readonly #abort = new AbortController()
 
@@ -125,6 +127,9 @@ class Bridge {
     try {
       await this.#link.join(`session:${session}`, 'c0')
     } catch (error) {
+      this.#joined.delete(session)
+      if (this.#refused.has(session)) return
+      this.#refused.add(session)
       this.#context.err(
         `foreman: The bridge cannot join the session ${session}: ${messageOf(error)}\n`,
       )
