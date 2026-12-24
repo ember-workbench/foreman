@@ -192,6 +192,25 @@ class RuntimeFailureTest(ServerCase):
         self.foreman.runtime.wait(5)
         self.assertEqual(["The database is down"] * 2, [str(error) for error in self.errors])
 
+    def test_a_failure_to_list_the_hooks_does_not_stop_the_turn(self):
+        class Client:
+            def call(self, url, payload):
+                pass
+
+        self.serve(lambda cancel, on_text: [{"type": "text", "text": "ok"}], webhooks=Client())
+        listed = self.resources.list
+
+        def list_(type_, filter=None):
+            if type_ == "hook":
+                raise OSError("The database is down")
+            return listed(type_, filter)
+
+        self.resources.list = list_
+        _, turn_id = self.turn()
+        self.foreman.runtime.wait(5)
+        self.assertEqual("done", self.attributes("turn", turn_id)["state"])
+        self.assertEqual({"The database is down"}, {str(error) for error in self.errors})
+
 
 class ApiRaceTest(ServerCase):
     def wait_chat(self, cancel, on_text):

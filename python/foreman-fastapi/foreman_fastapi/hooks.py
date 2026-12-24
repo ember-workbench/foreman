@@ -48,14 +48,22 @@ class Hooks:
         bridge.on_event(self.dispatch)
 
     def dispatch(self, event):
-        for hook in self._cached():
+        try:
+            hooks = self._cached()
+        except Exception as error:  # A store that fails must not stop the session.
+            return self._report(error)
+        for hook in hooks:
             attributes = hook["attributes"]
             if attributes["enabled"] and hook_matches(attributes["event"], event):
                 self._spawn(lambda attributes=attributes: self._send(attributes, event))
+        return None
+
+    def _report(self, error):
+        if self._on_error:
+            self._on_error(error)
 
     def _send(self, attributes, event):
         try:
             self._webhooks.call(attributes["url"], {"hook": attributes["name"], "event": event})
         except Exception as error:  # A hook that fails must not stop the session.
-            if self._on_error:
-                self._on_error(error)
+            self._report(error)
