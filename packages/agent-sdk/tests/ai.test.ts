@@ -264,6 +264,16 @@ describe('the parts of the stream', () => {
   const outcomes = (events: AgentEvent[]) =>
     events.flatMap(e => (e.type === 'tool-result' ? [e.outcome] : []))
 
+  it('gives the last result of a tool that streams its results', async () => {
+    const result = { type: 'tool-result', toolCallId: 'c1' }
+    const { events } = await play(
+      call,
+      { ...result, output: 'Half', preliminary: true },
+      { ...result, output: 'Whole' },
+    )
+    expect(outcomes(events)).toMatchObject([{ ok: true, value: 'Whole' }])
+  })
+
   it('gives a denied call as a failed call, and an input that is not an object as {}', async () => {
     const { events } = await play(
       { ...call, input: 'q' },

@@ -172,6 +172,8 @@ function partEvents(turn: AgentTurn, part: TextStreamPart<ToolSet>): AgentEvent[
     case 'tool-call':
       return toolCallEvents(turn, part)
     case 'tool-result':
+      // A tool that streams its results gives the last one with no `preliminary`.
+      if (part.preliminary) return []
       return turn.toolResult(part.toolCallId, { ok: true, value: toJson(part.output) })
     case 'tool-error':
       return turn.toolResult(part.toolCallId, { ok: false, error: errorText(part.error) })
