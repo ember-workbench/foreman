@@ -4,8 +4,9 @@ The optional Benchdog Authz adapter of the Foreman `authorize` hook (Decision 24
 It gives the `authorize(principal, action, resource)` hook of `@foreman-ts/server` from a
 Benchdog Authz object.
 
-`@benchdog-ts/authz` is not on npm yet. **The shape of the Benchdog Authz object in this
-adapter is a guess.** When the package is on npm, the adapter will change to fit it.
+`@benchdog-ts/authz` 0.9.0 is on npm now, but no one has checked this adapter against it.
+**The shape of the Benchdog Authz object in this adapter is still a guess.** A later change
+will check the adapter against the real package, and change it to fit.
 
 ```ts
 import { createForemanServer } from '@foreman-ts/server'

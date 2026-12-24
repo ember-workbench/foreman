@@ -134,7 +134,8 @@ files in `docs/wave7/` have the details of each scope.
 - Wave 5: `@benchdog-ts/authz` and `@scribe-ts/*` are still not on npm, and their repos were not
   available. The Benchdog adapter (`can(actor, action, subject)`) and the Scribe adapter
   (`index`, `search`, `delete`) use guessed structural types (ADRs 0060, 0073, 0074). Please
-  check them against the real APIs.
+  check them against the real APIs. Update, 2026-12-24: `@benchdog-ts/authz` 0.9.0 and
+  `@scribe-ts/*` 1.1.0 are on npm now. No one has checked the adapters against them yet.
 - Wave 5: PGlite 0.6 has no `vector` extension, so the gate tests the pgvector memory store with
   a SQL stand-in. The memory agent asks for `@electric-sql/pglite-pgvector` 0.1.1 as a dev
   dependency of `@foreman-ts/memory`, so that the gate loads the real extension. The coordinator

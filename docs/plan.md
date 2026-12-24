@@ -90,6 +90,11 @@ On 2026-12-03, `npm view` showed these versions: `@ember-marquetry/*` 1.0.0,
 - **Scribe.** Retrieval memory uses pgvector directly. A Scribe adapter is optional and comes
   last, the same way.
 
+On 2026-12-24, `npm view` showed `@benchdog-ts/authz` 0.9.0 (and the other `@benchdog-ts/*`
+packages at 0.9.0) and `@scribe-ts/*` 1.1.0. Thus these two are on npm now. The two adapters
+still use guessed structural types (ADRs 0073 and 0074). A later change must check them against
+the real packages.
+
 Do not add a git URL dependency. pnpm cannot install a monorepo package from git when the
 package must build first.
 

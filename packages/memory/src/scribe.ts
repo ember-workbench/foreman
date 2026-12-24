@@ -1,7 +1,8 @@
-// The Scribe adapter of the retrieval memory (ADR 0073). Scribe (`@scribe-ts/*`) is not on npm,
-// so this module does not import it. The host gives a Scribe client by injection, on the small
-// structural type `ScribeClient` below. THE SHAPE OF `ScribeClient` IS A GUESS until Scribe is on
-// npm. Then this file checks the type against the real client, and changes to fit it.
+// The Scribe adapter of the retrieval memory (ADR 0073). This module does not import Scribe
+// (`@scribe-ts/*`). The host gives a Scribe client by injection, on the small structural type
+// `ScribeClient` below. Scribe 1.1.0 is on npm now, but no one has checked this adapter against
+// it. Thus THE SHAPE OF `ScribeClient` IS STILL A GUESS. A later change checks the type against
+// the real client, and changes it to fit.
 //
 // Scribe embeds the texts itself, so this store needs no `Embedder`.
 import type { JsonObject, JsonValue } from '@foreman-ts/protocol'
