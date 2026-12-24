@@ -427,4 +427,15 @@ class ApiTest < Minitest::Test
     assert_nil contents.get(ids[1])
     assert_empty @resources.list("attachment")
   end
+
+  def test_a_body_that_is_not_utf8_does_not_go_into_the_store
+    %w[POST PATCH].each do |method|
+      status, _, json = request(method, method == "POST" ? "/foreman/rules" : "/foreman/rules/x",
+                                body: %({"data":{"type":"rule","attributes":{"name":"caf\xE9"}}}))
+      assert_equal [400, "bad-request"], [status, json["errors"][0]["code"]]
+    end
+    assert_equal [200, []], request("GET", "/foreman/rules").values_at(0, 2).then { |code, json| [code, json["data"]] }
+    status, _, json = request("POST", "/foreman/rules", body: %({"data":{"type":"rule","attributes":{"name":"caf\u00e9"}}}).b)
+    assert_equal [201, "caf\u00e9"], [status, json["data"]["attributes"]["name"]]
+  end
 end

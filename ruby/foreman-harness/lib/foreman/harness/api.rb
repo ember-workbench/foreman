@@ -540,7 +540,8 @@ module Foreman
 
       def read_body(env)
         input = env["rack.input"]
-        JSON.parse(input ? input.read.to_s : "")
+        text = (input ? input.read.to_s : "").dup.force_encoding(Encoding::UTF_8)
+        text.valid_encoding? ? JSON.parse(text) : :invalid
       rescue JSON::ParserError
         :invalid
       end
