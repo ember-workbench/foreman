@@ -319,6 +319,21 @@ describe('WebLLMProvider', () => {
     })
   })
 
+  it('starts no generation when the signal aborts while the engine loads', async () => {
+    const engine = new FakeEngine(['text'])
+    const controller = new AbortController()
+    const provider = new WebLLMProvider({
+      engine: async () => {
+        controller.abort()
+        return engine
+      },
+    })
+    await expect(
+      collect(provider.stream(request, { signal: controller.signal })),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(engine.requests).toHaveLength(0)
+  })
+
   const choice = (delta: object, finish_reason: string | null = null) => ({
     choices: [{ index: 0, delta, finish_reason }],
   })

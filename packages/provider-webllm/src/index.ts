@@ -284,6 +284,8 @@ export class WebLLMProvider implements Provider {
     const state = newStreamState(request, this.#config.repairToolCalls)
     try {
       engine = await this.engine()
+      // An abort during the load has no engine to stop.
+      if (signal?.aborted) throw abortError()
       const chunks = await engine.chat.completions.create(toWebLLMRequest(request))
       yield* readStream(chunks, state, signal)
     } catch (error) {
