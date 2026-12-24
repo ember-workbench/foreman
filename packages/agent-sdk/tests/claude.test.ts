@@ -275,6 +275,36 @@ describe('ClaudeAgent', () => {
       expect(await errorOf(messages)).toBe('The Claude agent stopped: error_max_turns.')
     })
 
+    const assistant = (...content: object[]) => ({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      message: { id: 'm1', role: 'assistant', content },
+    })
+
+    it('gives a foreman tool that the turn does not have as a remote call', async () => {
+      const agent = new ClaudeAgent({
+        name: 'claude',
+        query: playing([
+          assistant(
+            { type: 'thinking', thinking: 'Hm.' },
+            { type: 'text', text: 'Look.' },
+            { type: 'tool_use', id: 'u1', name: 'mcp__foreman__gone', input: null },
+            { type: 'tool_use', id: 'u2', name: 'lookup', input: {} },
+          ),
+          { type: 'system', subtype: 'init' },
+          resultOf({ subtype: 'success', is_error: false }),
+        ]),
+        tools: [contractTool()],
+      })
+      const { events } = await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
+      const calls = events.flatMap(e => (e.type === 'tool-call' ? [[e.name, e.arguments]] : []))
+      expect(calls).toEqual([
+        ['mcp__foreman__gone', {}],
+        ['lookup', {}],
+      ])
+      expect(events).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'Look.' }))
+    })
+
     it('gives a failed tool result and an own tool call, and skips a text result', async () => {
       const agent = new ClaudeAgent({
         name: 'claude',
