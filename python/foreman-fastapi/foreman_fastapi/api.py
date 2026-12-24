@@ -196,6 +196,12 @@ class Api:
         self._on_error = on_error
         self._bridge = bridge
 
+    def body_limit(self, path):
+        """The largest body of a request, in bytes, or None. Only an upload has a limit."""
+        segments = path.split("/")[1:]
+        upload = len(segments) == 3 and type_of_plural(segments[0]) == "attachment" and segments[2] == "content"
+        return self._max_attachment_bytes if upload else None
+
     def handle(self, method, path, query, headers, body):
         """Answers one request. `path` is the path below /foreman, as /sessions/1. `headers` is a
         mapping with lower-case names. `body` is bytes."""

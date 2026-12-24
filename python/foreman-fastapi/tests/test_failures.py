@@ -10,6 +10,7 @@ import unittest
 from fastapi.testclient import TestClient
 
 from foreman_fastapi import Foreman, RateLimiter, Resources
+from foreman_fastapi.app import read_body
 from foreman_fastapi.events import loads, parse_event
 from foreman_fastapi.memory_store import MemoryStore
 from foreman_fastapi.providers import ProviderError
@@ -376,6 +377,25 @@ class Upload:
         for chunk in self._chunks:
             self.read += 1
             yield chunk
+
+
+class ReadBodyTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_read_of_a_large_upload_stops_after_the_limit(self):
+        upload = Upload([b"12345"] * 100)
+        self.assertEqual(b"1234512345", await read_body(upload, 9))
+        self.assertEqual(2, upload.read)
+        self.assertEqual(b"1234512345", await read_body(Upload([b"12345"] * 2), 10))
+        self.assertEqual(500, len(await read_body(Upload([b"12345"] * 100), None)))
+
+
+class UploadLimitTest(ServerCase):
+    def test_a_large_upload_gets_422_and_other_bodies_have_no_limit(self):
+        self.serve(max_attachment_bytes=10)
+        attachment = self.resources.insert("attachment", {"attributes": {"name": "a", "mediaType": "text/plain"}})["id"]
+        status, body = self.request("POST", f"/attachments/{attachment}/content", b"x" * 11, {"content-type": "text/plain"})
+        self.assertEqual((422, "The file is larger than 10 bytes."), (status, body["errors"][0]["detail"]))
+        title = {"data": {"type": "session", "attributes": {"mode": "strict", "title": "a title of many characters"}}}
+        self.assertEqual(201, self.request("POST", "/sessions", title)[0])
 
 
 if __name__ == "__main__":

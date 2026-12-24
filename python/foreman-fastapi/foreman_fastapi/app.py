@@ -28,6 +28,18 @@ DOVETAIL_PATH = "/foreman/dovetail"
 METHODS = ["GET", "POST", "PATCH", "DELETE", "PUT", "HEAD", "OPTIONS"]
 
 
+async def read_body(request, limit):
+    """The body of a request. With a `limit`, the read stops after the first chunk above it, so a
+    large upload fills no memory. The API then refuses it, because it is larger than the limit."""
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        chunks.append(chunk)
+        size += len(chunk)
+        if limit is not None and size > limit:
+            break
+    return b"".join(chunks)
+
+
 class Foreman:
     """The server of Foreman for a FastAPI app.
 
@@ -130,7 +142,7 @@ class Foreman:
         async def foreman_api(request: Request):
             raw = request.scope.get("raw_path")
             path = raw.decode("latin-1") if raw else request.url.path
-            body = await request.body()
+            body = await read_body(request, self.api.body_limit(path[len("/foreman") :]))
             headers = {name.lower(): value for name, value in request.headers.items()}
             answer = await run_in_threadpool(
                 self.api.handle,
