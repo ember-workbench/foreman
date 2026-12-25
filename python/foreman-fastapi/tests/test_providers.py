@@ -182,6 +182,41 @@ class CutAnswerTest(unittest.TestCase):
         self.assertEqual({"a": 1}, part["arguments"])
         self.assertEqual({}, self.openai(self.choice("tool_calls", **self.call("")))["parts"][0]["arguments"])
 
+    def test_a_call_with_no_arguments_in_an_answer_that_can_be_cut_is_an_error(self):
+        message = "The answer stopped before the arguments of the tool remove."
+        block_stop = {"type": "content_block_stop", "index": 0}
+        end = {"type": "message_stop"}
+
+        def stop_for(reason):
+            return {"type": "message_delta", "delta": {"stop_reason": reason}}
+
+        for reason in ("max_tokens", "model_context_window_exceeded", "refusal", "stop_sequence", "new", None):
+            for pieces in ([], [self.json_delta("")]):
+                with self.subTest(provider="anthropic", reason=reason, pieces=len(pieces)):
+                    with self.assertRaises(ProviderError) as raised:
+                        self.anthropic(self.TOOL, *pieces, block_stop, stop_for(reason), end)
+                    self.assertEqual(message, str(raised.exception))
+        for reason in ("length", "content_filter", "error", "abort", "new", None):
+            with self.subTest(provider="openai", reason=reason):
+                with self.assertRaises(ProviderError) as raised:
+                    self.openai(self.choice(**self.call("")), self.choice(reason), "[DONE]")
+                self.assertEqual(message, str(raised.exception))
+        for reason in ("tool_use", "end_turn", "pause_turn"):
+            self.assertEqual({}, self.anthropic(self.TOOL, block_stop, stop_for(reason), end)["parts"][0]["arguments"])
+        for reason in ("stop", "tool_calls", "function_call", "eos"):
+            self.assertEqual({}, self.openai(self.choice(reason, **self.call("")))["parts"][0]["arguments"])
+
+    def test_the_arguments_of_a_cut_answer_that_are_complete_stay(self):
+        text = {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": "Then"}}
+        cut = {"type": "message_delta", "delta": {"stop_reason": "max_tokens"}}
+        self.assertEqual({}, self.anthropic(self.TOOL, text, cut)["parts"][0]["arguments"])
+        self.assertEqual({"a": 1}, self.anthropic(self.TOOL, self.json_delta('{"a": 1}'), cut)["parts"][0]["arguments"])
+        self.assertEqual({"a": 1}, self.openai(self.choice("length", **self.call('{"a": 1}')))["parts"][0]["arguments"])
+
+    def test_cut_arguments_with_no_stop_of_their_block_are_an_error(self):
+        with self.assertRaisesRegex(ProviderError, "are not a JSON object"):
+            self.anthropic(self.TOOL, self.json_delta('{"path"'), self.STOP)
+
     def test_the_lines_of_an_event_can_end_with_crlf(self):
         answer = self.openai(self.choice(content="a"), self.choice("stop", content="b"), "[DONE]", end="\r\n\r\n")
         self.assertEqual("ab", answer["parts"][0]["text"])

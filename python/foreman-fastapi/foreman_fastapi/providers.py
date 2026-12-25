@@ -75,6 +75,16 @@ def _arguments(name, text):
     return arguments
 
 
+# The stop reasons of a whole answer. With another reason, or with none, the answer can be cut.
+_WHOLE = ("tool_use", "end_turn", "pause_turn", "stop", "tool_calls", "function_call", "eos")
+
+
+def _check_not_cut(name, text, stop):
+    """A call with no arguments looks the same as a call that the end of the answer cut."""
+    if not text.strip() and stop not in _WHOLE:
+        raise ProviderError(f"The answer stopped before the arguments of the tool {name}.")
+
+
 def _read(chunks, cancel, stream):
     """Gives each event to the stream, and the answer that the stream made of them."""
     for event in _events(chunks, cancel):
@@ -168,6 +178,11 @@ class _AnthropicStream:
             handler(event)
 
     def result(self):
+        for index, text in self.json_text.items():
+            block = self.blocks[index]
+            if index == max(self.blocks):  # A block that has another one after it is whole.
+                _check_not_cut(block["name"], text, self.stop)
+            block["arguments"] = _arguments(block["name"], text)
         return {"parts": [self.blocks[i] for i in sorted(self.blocks)], "stopReason": self.stop, "usage": self.usage}
 
     def _on_message_start(self, event):
@@ -197,11 +212,6 @@ class _AnthropicStream:
             part["signature"] += delta["signature"]
         elif delta["type"] == "input_json_delta":
             self.json_text[index] += delta["partial_json"]
-
-    def _on_content_block_stop(self, event):
-        index = event["index"]
-        if self.json_text.get(index):
-            self.blocks[index]["arguments"] = _arguments(self.blocks[index]["name"], self.json_text[index])
 
     def _on_message_delta(self, event):
         self.stop = event["delta"].get("stop_reason")
@@ -316,6 +326,8 @@ class _OpenAIStream:
         entry["arguments"] += function.get("arguments") or ""
 
     def result(self):
+        for call in self.calls.values():
+            _check_not_cut(call["name"], call["arguments"], self.stop)
         parts = [{"type": "text", "text": self.text}] if self.text else []
         parts += [
             {"type": "tool-use", "id": c["id"], "name": c["name"], "arguments": _arguments(c["name"], c["arguments"])}
