@@ -83,15 +83,47 @@ describe('a store that fails', () => {
 })
 
 describe('a stop at a bad time', () => {
-  it('stops while the approval goes to the clients', async () => {
-    const snapshots = new MemorySnapshotStore()
-    const server = testServer({
-      snapshots,
-      tools: { search: () => 'found' },
-      runTurn: async run => {
-        await run.callTool({ name: 'search', arguments: {} })
+  const searching: Provider = {
+    name: 'searching',
+    async *stream() {
+      yield { type: 'tool-call', id: 'c1', name: 'search', arguments: {} }
+      yield { type: 'finish', reason: 'tool-use' }
+    },
+  }
+  const runners: [string, Parameters<typeof testServer>[0]][] = [
+    [
+      'the runTurn seam',
+      {
+        runTurn: async run => {
+          await run.callTool({ name: 'search', arguments: {} })
+        },
       },
-    })
+    ],
+    [
+      'a core agent',
+      {
+        agents: agent =>
+          new LoopAgent({
+            name: agent.attributes.name,
+            provider: searching,
+            model: 'm',
+            tools: [
+              {
+                name: 'search',
+                description: 'Finds.',
+                inputSchema: { type: 'object' },
+                approval: 'ask',
+                run: () => 'found',
+              },
+            ],
+          }),
+      },
+    ],
+  ]
+
+  it.each(runners)('stops while the approval goes to the clients, with %s', async (_, runner) => {
+    const snapshots = new MemorySnapshotStore()
+    const server = testServer({ snapshots, tools: { search: () => 'found' }, ...runner })
     // The turn machine goes to `awaitingHuman`, and its snapshot takes a long time.
     let release = () => {}
     let waits = false
@@ -162,6 +194,31 @@ describe('a stop at a bad time', () => {
         attributes: { role: 'assistant', parts: [{ type: 'text', text: 'Half of an answer' }] },
       },
     ])
+  })
+
+  it('keeps the tool call of a complete message, not only its text', async () => {
+    let step = 0
+    const provider: Provider = {
+      name: 'steps',
+      async *stream() {
+        step += 1
+        yield { type: 'text-delta', text: `Step ${step}` }
+        if (step === 1) yield { type: 'tool-call', id: 'c1', name: 'gone', arguments: {} }
+        yield { type: 'finish', reason: step === 1 ? 'tool-use' : 'stop' }
+      },
+    }
+    const server = testServer({
+      agents: agent => new LoopAgent({ name: agent.attributes.name, provider, model: 'm' }),
+    })
+    const { turn } = await agentTurn(server)
+    await server.runtime.settled(turn)
+    const messages = await listOf(server, '/foreman/messages')
+    expect(messages.find(message => message.id === `${turn}-m1`)?.attributes).toMatchObject({
+      parts: [
+        { type: 'text', text: 'Step 1' },
+        { type: 'tool-call', toolCall: `${turn}-c1` },
+      ],
+    })
   })
 
   it('does not change a cancelled tool call when its approval gets an answer', async () => {

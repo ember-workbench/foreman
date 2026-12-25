@@ -207,6 +207,15 @@ export interface AgentTurnOptions {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+/**
+ * The same promise, for a wait that a stop can reject when nobody awaits it: the runtime still
+ * sends an event, or the core left the wait. That is not an unhandled error.
+ */
+function handled<T>(wait: Promise<T>): Promise<T> {
+  wait.catch(() => undefined)
+  return wait
+}
+
 export class SessionRuntime {
   readonly #options: RuntimeOptions
   readonly #resources: Resources
@@ -906,11 +915,10 @@ export class SessionRuntime {
         signal,
         turn: machine,
         tracer: context.tracer,
-        form: (request, formSignal) => this.#waitForForm(sessionId, request, formSignal),
-        approve: async (request, approvalSignal) => {
+        form: (request, formSignal) => handled(this.#waitForForm(sessionId, request, formSignal)),
+        approve: (request, approvalSignal) => {
           const ref = { sessionId, turnId: turn.id, toolCallId: callId(request.toolCall) }
-          const answer = await this.#waitForApproval(ref, request.name, approvalSignal)
-          return answer.approved ? { approved: true } : { approved: false, reason: 'denied' }
+          return handled(this.#approveForCore(ref, request.name, approvalSignal))
         },
       },
     )
@@ -919,6 +927,12 @@ export class SessionRuntime {
     } finally {
       await this.#keepTexts(context, texts)
     }
+  }
+
+  /** The answer of a person, as the core takes it. */
+  async #approveForCore(ref: ToolRef, name: string, signal: AbortSignal) {
+    const { approved } = await this.#waitForApproval(ref, name, signal)
+    return approved ? { approved } : { approved, reason: 'denied' }
   }
 
   /** Keeps the text so far of each message that a stop or an error cut. */
@@ -1274,9 +1288,7 @@ export class SessionRuntime {
     context: RunContext,
   ): Promise<{ approved: boolean; reason?: string }> {
     const kind: HumanKind = 'approval'
-    const answer = this.#waitForApproval(ref, tool.attributes.name, context.signal)
-    // A stop can reject the wait before the `await` below. That is not an unhandled error.
-    answer.catch(() => undefined)
+    const answer = handled(this.#waitForApproval(ref, tool.attributes.name, context.signal))
     await this.#turnEvent(context, 'requestHuman', [kind])
     const result = await answer
     await this.#turnEvent(context, 'answerHuman')
