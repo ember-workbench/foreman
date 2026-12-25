@@ -244,9 +244,18 @@ async function* readStream(
   if (signal?.aborted) throw abortError()
 }
 
+/**
+ * The arguments of a call. The token limit can cut them (`cut`). A repair would close them, and
+ * empty arguments would be an empty object: the tool would run with a part of its input.
+ */
+function callArguments(args: string, repair: boolean, cut: boolean): JsonObject | undefined {
+  if (cut && args.trim() === '') return undefined
+  return repair && !cut ? repairArguments(args) : strictArguments(args)
+}
+
 /** The tool-call chunk of an open call, or null when its arguments are not a JSON object. */
-function callChunk(call: OpenCall, repair: boolean): ProviderChunk | null {
-  const args = repair ? repairArguments(call.args) : strictArguments(call.args)
+function callChunk(call: OpenCall, repair: boolean, cut: boolean): ProviderChunk | null {
+  const args = callArguments(call.args, repair, cut)
   if (!args) return null
   return { type: 'tool-call', id: call.id || newToolCallId(), name: call.name, arguments: args }
 }
@@ -258,11 +267,8 @@ const failure = (message: string): ProviderChunk[] => [
 
 /** The chunks of the open calls. It gives false when it ended the stream with an error. */
 function* openCallChunks(state: StreamState): Generator<ProviderChunk, boolean> {
-  // The token limit can cut the arguments. A repair would close them, and the tool would run with
-  // a part of its input.
-  const repair = state.repair && state.finish !== 'max-tokens'
   for (const call of state.calls.values()) {
-    const chunk = callChunk(call, repair)
+    const chunk = callChunk(call, state.repair, state.finish === 'max-tokens')
     if (!chunk) {
       yield* failure(`The model gave arguments for ${call.name} that are not a JSON object.`)
       return false
@@ -296,7 +302,7 @@ export class WebLLMProvider implements Provider {
   engine(): Promise<WebLLMEngine> {
     if (this.#engine) return this.#engine
     const engine = this.#config.engine
-    const loaded = typeof engine === 'function' ? engine() : Promise.resolve(engine)
+    const loaded = Promise.resolve(typeof engine === 'function' ? engine() : engine)
     this.#engine = loaded
     loaded.catch(() => {
       if (this.#engine === loaded) this.#engine = null

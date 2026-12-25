@@ -381,6 +381,37 @@ describe('WebLLMProvider', () => {
     ])
   })
 
+  it('runs no call when the token limit came before its arguments', async () => {
+    const call = { index: 0, id: 'c1', function: { name: 'lookup' } }
+    const chunks = [choice({ tool_calls: [call] }), choice({}, 'length')]
+    for (const repairToolCalls of [true, false]) {
+      const provider = new WebLLMProvider({ engine: scripted(chunks), repairToolCalls })
+      expect(await collect(provider.stream(toolRequest))).toEqual([
+        {
+          type: 'error',
+          message: 'The model gave arguments for lookup that are not a JSON object.',
+        },
+        { type: 'finish', reason: 'error' },
+      ])
+    }
+  })
+
+  it('runs a call with complete arguments when the token limit came after them', async () => {
+    const call = { index: 0, id: 'c1', function: { name: 'lookup', arguments: '{"query":"a"}' } }
+    const chunks = [choice({ tool_calls: [call] }), choice({}, 'length')]
+    const provider = new WebLLMProvider({ engine: scripted(chunks) })
+    expect(await collect(provider.stream(toolRequest))).toEqual([
+      { type: 'tool-call', id: 'c1', name: 'lookup', arguments: { query: 'a' } },
+      { type: 'finish', reason: 'tool-use' },
+    ])
+  })
+
+  it('takes an engine from a loader that gives no promise', async () => {
+    const loader = (() => new FakeEngine(['text'])) as unknown as () => Promise<WebLLMEngine>
+    const chunks = await collect(new WebLLMProvider({ engine: loader }).stream(request))
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: 'stop' })
+  })
+
   it('gives the text that the scanner held when the stream ends', async () => {
     const provider = new WebLLMProvider({
       engine: scripted([choice({ content: 'See <tool' }), choice({}, 'stop')]),
