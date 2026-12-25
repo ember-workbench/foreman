@@ -9,6 +9,11 @@ export class AsyncQueue<T> {
     this.#wake = null
   }
 
+  /** Takes the items that no one has read. */
+  drain(): T[] {
+    return this.#items.splice(0)
+  }
+
   /** The next item. It waits until an item comes. */
   async next(): Promise<T> {
     for (;;) {

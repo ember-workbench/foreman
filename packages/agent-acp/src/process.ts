@@ -66,11 +66,16 @@ export function startProcess(config: CommandConfig): {
   }
 }
 
-/** The stdin and stdout of the process as web streams of bytes (for `ndJsonStream`). */
+/**
+ * The stdin and stdout of the process as web streams of bytes (for `ndJsonStream`). `written`
+ * resolves when stdin has each message that the caller sent before.
+ */
 export function webStreams(child: ChildProcessWithoutNullStreams): {
   input: WritableStream<Uint8Array>
   output: ReadableStream<Uint8Array>
+  written(): Promise<void>
 } {
+  let writing = false
   const output = new ReadableStream<Uint8Array>({
     start(controller) {
       child.stdout.on('data', (chunk: Buffer) => controller.enqueue(new Uint8Array(chunk)))
@@ -82,13 +87,25 @@ export function webStreams(child: ChildProcessWithoutNullStreams): {
     },
   })
   const input = new WritableStream<Uint8Array>({
-    write: chunk =>
-      new Promise((resolve, reject) =>
-        child.stdin.write(chunk, error => (error ? reject(error) : resolve())),
-      ),
+    write: chunk => {
+      writing = true
+      return new Promise((resolve, reject) =>
+        child.stdin.write(chunk, error => {
+          writing = false
+          if (error) reject(error)
+          else resolve()
+        }),
+      )
+    },
     close: () => {
       child.stdin.end()
     },
   })
-  return { input, output }
+  // The stream gives the next message to `write` just after the one before it, so a turn of the
+  // event loop with no write means that none waits.
+  const written = async () => {
+    do await new Promise(resolve => setImmediate(resolve))
+    while (writing)
+  }
+  return { input, output, written }
 }
