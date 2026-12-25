@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ForemanFeed } from '../../src/chat/dovetail.ts'
 import type { FeedOp, SyncClientLike, SyncStateLike } from '../../src/chat/dovetail.ts'
+import { MessageKeptError } from '../../src/chat/connection.ts'
 import type { ChatSink } from '../../src/chat/connection.ts'
 
 /** A sink that keeps what the feed gives to one session. */
@@ -308,6 +309,27 @@ describe('ForemanFeed.connection', () => {
       fetch: fakeFetch(422).fetch,
     })
     await expect(connection.send({ type: 'mode', mode: 'strict' })).rejects.toThrow('No.')
+  })
+
+  it('tells that the session has the message when only the agent turn is refused', async () => {
+    const send = async (refused: number) => {
+      let count = 0
+      const connection = new ForemanFeed().connection({
+        session: 's1',
+        user: 'ana',
+        client: fakeClient(),
+        fetch: (url, init) => fakeFetch(++count === refused ? 429 : 201).fetch(String(url), init),
+      })
+      const command = { text: 'Hi', parent: null, agents: ['planner'], attachments: [] }
+      return connection.send({ type: 'message', ...command }).catch((error: unknown) => error)
+    }
+    for (const step of [1, 2]) {
+      const error = await send(step)
+      expect(error).toBeInstanceOf(Error)
+      expect(error).not.toBeInstanceOf(MessageKeptError)
+    }
+    expect(await send(3)).toBeInstanceOf(MessageKeptError)
+    expect(await send(3)).toMatchObject({ message: 'No.' })
   })
 
   it('stops the running agent turn with POST /foreman/turns/{id}/stop', async () => {

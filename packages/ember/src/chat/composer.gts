@@ -96,10 +96,10 @@ export default class Composer extends Component<ComposerSignature> {
     const edited = session.turns.find(turn => turn.id === session.editOf)
     const waits = session.isOffline && edited === undefined
     await session.send(text, attachments)
-    if (waits || session.commandError === null || session.draft !== '') return
+    if (waits || !session.messageRefused || session.draft !== '') return
     if (edited !== undefined) session.edit(edited)
     session.draft = text
-    this.attachments = attachments
+    this.attachments = [...attachments, ...this.attachments]
   }
 
   /** Enter sends; Shift and Enter add a new line. */

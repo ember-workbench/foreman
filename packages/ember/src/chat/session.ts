@@ -31,6 +31,7 @@ import type {
   TurnState,
   Usage,
 } from '@foreman-ts/protocol'
+import { MessageKeptError } from './connection.ts'
 import type { ChatAttachment, ChatCommand, ChatConnection, ChatSink } from './connection.ts'
 import { ApprovalMachine, ComposerMachine, OutboxMachine, OutboxStates } from './machines.ts'
 import type { QueuedMessage } from './machines.ts'
@@ -299,6 +300,8 @@ export class ChatSession {
   /** The cost of the session in US dollars (`session.costUsd`), or null. */
   @tracked costUsd: number | null = null
 
+  /** True when the session does not have the last message or edit, because the server refused it. */
+  messageRefused = false
   /** The messages of the offline queue that wait for their turn after the connection opened. */
   @tracked private unsent: readonly QueuedMessage[] = []
 
@@ -709,7 +712,7 @@ export class ChatSession {
       const [message] = this.unsent
       if (message === undefined || !this.canSend || this.isOffline) break
       await this.#sendMessage(message.text, [...message.attachments])
-      if (this.commandError !== null) break
+      if (this.messageRefused) break
       this.unsent = this.unsent.slice(1)
     }
     this.#sendsUnsent = false
@@ -719,11 +722,14 @@ export class ChatSession {
 
   /** Sends a command. A refusal goes in `commandError`, so the chat shows it. */
   async #command(command: ChatCommand): Promise<void> {
+    const hasText = command.type === 'message' || command.type === 'edit'
     try {
       await this.#connection.send(command)
       this.commandError = null
+      if (hasText) this.messageRefused = false
     } catch (error) {
       this.commandError = error instanceof Error ? error.message : String(error)
+      if (hasText) this.messageRefused = !(error instanceof MessageKeptError)
     }
   }
 

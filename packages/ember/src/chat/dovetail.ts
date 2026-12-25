@@ -15,6 +15,7 @@
 // @dovetail-ts/core.
 import { API_BASE, MEDIA_TYPE, PROTOCOL_VERSION, VERSION_HEADER } from '@foreman-ts/protocol'
 import type { JsonValue, TurnMode } from '@foreman-ts/protocol'
+import { MessageKeptError } from './connection.ts'
 import type { ChatAttachment, ChatCommand, ChatConnection, ChatSink } from './connection.ts'
 
 /** A JSON:API document of the store feed. */
@@ -289,7 +290,13 @@ class ForemanConnection implements ChatConnection {
       },
     )
     await this.#create('message', { role: 'user', parts }, { turn: ref('turn', turn) })
-    if (command.agents.length > 0) await this.#agentTurn(command.agents, turn, command.mode)
+    if (command.agents.length === 0) return
+    try {
+      await this.#agentTurn(command.agents, turn, command.mode)
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error)
+      throw new MessageKeptError(text, { cause: error })
+    }
   }
 
   /** Writes the result of a client tool as a `foreman-event` resource. */

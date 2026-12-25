@@ -1,8 +1,8 @@
 import { module, test } from 'qunit'
 import { setupRenderingTest } from 'ember-qunit'
-import { render } from '@ember/test-helpers'
+import { render, waitUntil } from '@ember/test-helpers'
 import { ember } from '@harnessed-ts/ember'
-import { Composer } from '@foreman-ts/ember'
+import { Composer, MessageKeptError } from '@foreman-ts/ember'
 import { ComposerHarness } from '@foreman-ts/test-support'
 import { setupSession } from './setup.ts'
 import type { Setup } from './setup.ts'
@@ -179,6 +179,50 @@ module('Chat | Composer', function (hooks) {
     await s.server.uploads.should.eql(['data.csv'])
   })
 
+  test('does not send a message again when the session has it already', async function () {
+    s.session.stop()
+    s = setupSession(
+      {},
+      {
+        // The server keeps each message, and refuses the agent turn after it.
+        respond: command =>
+          command.type === 'message'
+            ? Promise.reject(new MessageKeptError('The budget of the session is spent.'))
+            : undefined,
+      },
+    )
+    const session = s.session
+    await render(<template><Composer @session={{session}} /></template>)
+    const composer = new ComposerHarness(ember())
+    await composer.write('First')
+    await composer.value.should.equal('')
+    await s.fake.online(false)
+    await composer.write('Second')
+    await s.fake.online(true)
+    await composer.queued.should.eql([])
+    await s.fake.session$('setMode', ['round-robin'])
+    await s.server.commandTypes.should.eql(['message', 'message'])
+  })
+
+  test('keeps the files that the user attached while a message was refused', async function () {
+    let refuse = () => {}
+    s.session.stop()
+    s = setupSession(
+      {},
+      { respond: () => new Promise((_, reject) => (refuse = () => reject(new Error('No.')))) },
+    )
+    const session = s.session
+    await render(<template><Composer @session={{session}} /></template>)
+    const composer = new ComposerHarness(ember())
+    await composer.attach(new File(['a'], 'first.csv', { type: 'text/csv' }))
+    await composer.write('First')
+    await composer.attach(new File(['b'], 'second.csv', { type: 'text/csv' }))
+    refuse()
+    await waitUntil(() => session.commandError !== null)
+    await composer.value.should.equal('First')
+    await composer.attachments.should.eql(['first.csv', 'second.csv'])
+  })
+
   test('stays in the edit mode when the server refuses the edit', async function () {
     const session = s.session
     await render(<template><Composer @session={{session}} /></template>)
@@ -207,6 +251,7 @@ module('Chat | Composer', function (hooks) {
     await composer.write('First')
     await composer.type('Second')
     refuse()
+    await waitUntil(() => session.commandError !== null)
     await composer.value.should.equal('Second')
   })
 
