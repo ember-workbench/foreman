@@ -179,6 +179,12 @@ const STOP_REASONS: Record<string, FinishReason> = {
   model_context_window_exceeded: 'max-tokens',
 }
 
+/**
+ * The stop reasons that come after a whole block. With another reason, or with none, the answer
+ * can be cut (`max_tokens`, `refusal`).
+ */
+const WHOLE = new Set(['tool_use', 'end_turn', 'pause_turn'])
+
 /** The error types of the stream that the runner can try again. */
 const RETRYABLE = new Set(['overloaded_error', 'rate_limit_error', 'api_error'])
 
@@ -197,6 +203,17 @@ interface StreamState {
   tools: Map<number, ToolBlock>
   usage: { input: number; output: number; read: number; write: number }
   stopReason: string | null
+  /**
+   * The last tool call, when it has no input. Only the stop reason tells if the tool takes no
+   * input or if the answer stopped before the input.
+   */
+  held: Extract<ProviderChunk, { type: 'tool-call' }> | null
+}
+
+/** Gives the held call. */
+function* releaseHeld(state: StreamState): Generator<ProviderChunk> {
+  if (state.held) yield state.held
+  state.held = null
 }
 
 function readUsage(state: StreamState, value: unknown): void {
@@ -250,7 +267,8 @@ function* stopBlock(state: StreamState, data: Record<string, unknown>): Generato
   const input: JsonValue = tool.json.trim() ? JSON.parse(tool.json) : {}
   if (input === null || typeof input !== 'object' || Array.isArray(input))
     throw new Error(`The input of the tool ${tool.name} is not an object.`)
-  yield { type: 'tool-call', id: tool.id, name: tool.name, arguments: input }
+  state.held = { type: 'tool-call', id: tool.id, name: tool.name, arguments: input }
+  if (tool.json.trim()) yield* releaseHeld(state)
 }
 
 function readMessageDelta(state: StreamState, data: Record<string, unknown>): void {
@@ -261,12 +279,19 @@ function readMessageDelta(state: StreamState, data: Record<string, unknown>): vo
 
 function* endMessage(state: StreamState): Generator<ProviderChunk> {
   const { usage, stopReason } = state
+  if (WHOLE.has(stopReason ?? '')) yield* releaseHeld(state)
   yield {
     type: 'usage',
     inputTokens: usage.input + usage.read + usage.write,
     outputTokens: usage.output,
     cacheReadTokens: usage.read,
     cacheWriteTokens: usage.write,
+  }
+  if (state.held) {
+    const message = `The answer stopped before the input of the tool ${state.held.name}.`
+    yield { type: 'error', message }
+    yield { type: 'finish', reason: 'error' }
+    return
   }
   yield { type: 'finish', reason: (stopReason && STOP_REASONS[stopReason]) || 'stop' }
 }
@@ -283,6 +308,8 @@ function* failMessage(data: Record<string, unknown>): Generator<ProviderChunk> {
 
 /** Handles an event of a message that goes on. */
 function* readPart(state: StreamState, data: Record<string, unknown>): Generator<ProviderChunk> {
+  // Another block comes after the held call, so its block is whole.
+  if (str(data.type).startsWith('content_block_')) yield* releaseHeld(state)
   switch (data.type) {
     case 'message_start':
       if (isObject(data.message)) readUsage(state, data.message.usage)
@@ -328,6 +355,7 @@ export async function* parseAnthropicStream(
     tools: new Map(),
     usage: { input: 0, output: 0, read: 0, write: 0 },
     stopReason: null,
+    held: null,
   }
   for await (const event of readSse(body)) {
     const data: unknown = JSON.parse(event.data)
