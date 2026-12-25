@@ -540,14 +540,31 @@ module Foreman
       def delete_session(id)
         return false if @resources.get("session", id).nil?
 
-        @resources.list("turn", { "session" => id }).each do |turn|
-          @runtime.stop(turn["id"])
-          delete_turn(turn["id"])
-        end
-        @resources.list("attachment", { "session" => id }).each do |attachment|
+        delete_parts(id)
+        deleted = @resources.delete("session", id)
+        delete_parts(id) # A request can add a turn or an attachment until the session is gone.
+        deleted
+      end
+
+      # Deletes the attachments and the turns of a session.
+      def delete_parts(session_id)
+        @resources.list("attachment", { "session" => session_id }).each do |attachment|
           delete_record("attachment", attachment["id"])
         end
-        @resources.delete("session", id)
+        # A run makes the turns of its next agents until it stops, so the list can be old.
+        until (turns = @resources.list("turn", { "session" => session_id })).empty?
+          turns.each do |turn|
+            stop_turn(turn["id"])
+            delete_turn(turn["id"])
+          end
+        end
+      end
+
+      # Stops a turn. Another request can delete the turn at the same time.
+      def stop_turn(id)
+        @runtime.stop(id)
+      rescue ResourceError => e
+        raise unless e.code == "not-found"
       end
 
       def attributes_of(body)

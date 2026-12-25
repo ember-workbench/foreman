@@ -433,6 +433,95 @@ class ApiTest < Minitest::Test
     assert_empty @errors
   end
 
+  def insert_turn(author: "user", state: "done", relationships: {})
+    @resources.insert("turn", { "attributes" => { "author" => author, "authorId" => "u1", "state" => state },
+                                "relationships" => { "session" => ref("session", @session) }.merge(relationships) })
+  end
+
+  def insert_message(turn_id)
+    @resources.insert("message", { "attributes" => { "role" => "user", "parts" => [{ "type" => "text", "text" => "Hi" }] },
+                                   "relationships" => { "turn" => ref("turn", turn_id) } })
+  end
+
+  # The number of records of each type that a deleted session must not leave.
+  def left
+    %w[session turn message tool-call approval attachment].to_h { |type| [type, @resources.list(type).size] }.select { |_, size| size.positive? }
+  end
+
+  def test_the_delete_of_a_session_removes_the_turns_that_its_run_makes_during_the_delete
+    [1, 2, 3].product([0, 2]).each do |count, earlier|
+      @resources = H::Resources.new
+      started = Queue.new
+      go = Queue.new
+      run_agents do
+        started << true
+        go.pop
+      end
+      earlier.times { insert_turn }
+      agents = { "data" => [{ "type" => "agent", "id" => @agent }] * count }
+      create("turn", { "author" => "agent", "authorId" => @agent },
+             relationships: { "session" => ref("session", @session), "agents" => agents })
+      started.pop
+      list = @resources.method(:list)
+      runtime = @runtime
+      @resources.define_singleton_method(:list) do |type, filter = {}|
+        list.call(type, filter).tap do
+          next if type != "turn" || go.closed?
+
+          go.close # The run makes the turns of its next agents now.
+          runtime.wait
+        end
+      end
+      assert_equal 204, request("DELETE", "/foreman/sessions/#{@session}")[0]
+      assert_equal({}, left, "#{count} agents, #{earlier} earlier turns")
+      assert_empty @errors
+    end
+  end
+
+  def test_the_delete_of_a_session_removes_what_a_request_adds_during_the_delete
+    run_agents
+    insert_message(insert_turn["id"])
+    delete = @resources.method(:delete)
+    test = self
+    session = ref("session", @session)
+    @resources.define_singleton_method(:delete) do |type, id|
+      if type == "session"
+        test.insert_message(test.insert_turn["id"])
+        insert("attachment", { "attributes" => { "name" => "a.txt", "mediaType" => "text/plain" }, "relationships" => { "session" => session } })
+      end
+      delete.call(type, id)
+    end
+    assert_equal 204, request("DELETE", "/foreman/sessions/#{@session}")[0]
+    assert_equal({}, left)
+  end
+
+  def test_the_delete_of_a_session_goes_on_when_a_turn_is_gone_already
+    run_agents
+    turns = [insert_turn, insert_turn(author: "agent", state: "pending")].map { |turn| turn["id"] }
+    resources = @resources
+    list = resources.method(:list)
+    resources.define_singleton_method(:list) do |type, filter = {}|
+      # Another request deletes the turns after this list.
+      list.call(type, filter).tap { turns.shift(2).each { |id| resources.delete("turn", id) } if type == "turn" }
+    end
+    assert_equal 204, request("DELETE", "/foreman/sessions/#{@session}")[0]
+    assert_equal({}, left)
+    assert_empty @errors
+  end
+
+  def test_the_delete_of_a_session_tells_the_clients_of_each_record
+    run_agents
+    insert_message(insert_turn["id"])
+    rooms = []
+    @resources.on_change do |change|
+      # The bridge finds the room of a message through its turn.
+      turn = change[:record].dig("relationships", "turn", "data", "id")
+      rooms << [change[:type], turn.nil? || !@resources.get("turn", turn).nil?] if change[:op] == "delete"
+    end
+    assert_equal 204, request("DELETE", "/foreman/sessions/#{@session}")[0]
+    assert_equal [["message", true], ["turn", true], ["session", true]], rooms
+  end
+
   def test_the_delete_of_an_unknown_attachment_does_not_call_the_content_store
     contents = H::MemoryContents.new
     deleted = []
