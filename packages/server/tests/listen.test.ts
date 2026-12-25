@@ -16,6 +16,16 @@ describe('listen', () => {
       await listening.close()
     }
   })
+
+  it('rejects when the port is in use', async () => {
+    const listening = await listen(testServer(), { port: 0, hostname: '127.0.0.1' })
+    try {
+      const second = listen(testServer(), { port: listening.port, hostname: '127.0.0.1' })
+      await expect(second).rejects.toThrow('EADDRINUSE')
+    } finally {
+      await listening.close()
+    }
+  })
 })
 
 describe('listen with WebSocket', () => {

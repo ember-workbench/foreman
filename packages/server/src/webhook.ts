@@ -7,6 +7,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { BlockList, isIP } from 'node:net'
 import type { JsonValue } from '@foreman-ts/protocol'
+import { pick } from './pick'
 
 export class WebhookError extends Error {
   override readonly name = 'WebhookError'
@@ -169,7 +170,7 @@ export async function callWebhook(call: WebhookCall): Promise<JsonValue> {
   const response = await postWebhook(call, url, JSON.stringify(call.body))
   if (response.status < 200 || response.status > 299)
     throw new WebhookError(`The webhook answered with the status ${response.status}.`)
-  return parseAnswer(await response.text(), call.maxResponseBytes ?? 1024 * 1024)
+  return parseAnswer(await readAnswer(response, call.maxResponseBytes ?? 1024 * 1024))
 }
 
 /** Sends the signed POST. A failure of the call is a `WebhookError`. */
@@ -195,10 +196,21 @@ async function postWebhook(call: WebhookCall, url: URL, body: string): Promise<R
   }
 }
 
-/** Reads the JSON answer of a webhook, with a limit on its size. */
-function parseAnswer(text: string, limit: number): JsonValue {
-  if (Buffer.byteLength(text, 'utf8') > limit)
-    throw new WebhookError(`The webhook answer is too large: more than ${limit} bytes.`)
+/** Reads the text of an answer. It stops at the limit, so a large answer fills no memory. */
+async function readAnswer(response: Response, limit: number): Promise<string> {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of response.body ?? []) {
+    size += chunk.byteLength
+    if (size > limit)
+      throw new WebhookError(`The webhook answer is too large: more than ${limit} bytes.`)
+    chunks.push(chunk)
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks))
+}
+
+/** The JSON of a webhook answer. */
+function parseAnswer(text: string): JsonValue {
   try {
     const value: JsonValue = JSON.parse(text)
     return value
@@ -226,6 +238,9 @@ interface SecretSource {
   resolve(ref: string): Promise<string | null>
 }
 
+/** The settings that go to each call. */
+const CALL_KEYS = ['allow', 'allowHttp', 'allowPrivate', 'fetch', 'lookup', 'timeoutMs'] as const
+
 /** Sends a signed POST with the settings of the server and the secret of the vault. */
 export async function callConfiguredWebhook(
   settings: WebhookSettings | undefined,
@@ -237,15 +252,5 @@ export async function callConfiguredWebhook(
   const secret = await vault?.resolve(settings.secretRef)
   if (secret === undefined || secret === null)
     throw new WebhookError('The server has no secret for webhook signatures.')
-  return callWebhook({
-    url,
-    body,
-    secret,
-    allow: settings.allow,
-    ...(settings.allowHttp === undefined ? {} : { allowHttp: settings.allowHttp }),
-    ...(settings.allowPrivate === undefined ? {} : { allowPrivate: settings.allowPrivate }),
-    ...(settings.fetch === undefined ? {} : { fetch: settings.fetch }),
-    ...(settings.lookup === undefined ? {} : { lookup: settings.lookup }),
-    ...(settings.timeoutMs === undefined ? {} : { timeoutMs: settings.timeoutMs }),
-  })
+  return callWebhook({ url, body, secret, ...pick(settings, CALL_KEYS) })
 }

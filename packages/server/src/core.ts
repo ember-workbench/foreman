@@ -35,14 +35,22 @@ export interface LoopAgentsOptions {
   config?(agent: RecordOf<'agent'>): Partial<LoopAgentConfig>
 }
 
+/** The secret of the credential reference of a provider, or null. */
+async function secretOf(
+  provider: RecordOf<'provider'>,
+  vault: Vault | undefined,
+): Promise<string | null> {
+  const ref = provider.attributes.credentialRef
+  return ref === null ? null : ((await vault?.resolve(ref)) ?? null)
+}
+
 /** An agent factory of LoopAgents. An agent with no provider fails its turn. */
 export function loopAgents(options: LoopAgentsOptions): AgentFactory {
   return async (agent, { tools, registry, session }) => {
     const providerId = agent.relationships?.provider?.data?.id
     const provider = providerId === undefined ? null : await registry.get('provider', providerId)
     if (provider === null) throw new Error(`The agent ${agent.attributes.name} has no provider.`)
-    const ref = provider.attributes.credentialRef
-    const secret = ref === null ? null : ((await options.vault?.resolve(ref)) ?? null)
+    const secret = await secretOf(provider, options.vault)
     const instructions = agent.attributes.instructions
     const records = await skillsOf(agent, registry, session)
     const skills = records.map(skill => ({
