@@ -637,19 +637,34 @@ class Api:
         calls, approvals and attachments."""
         if self.resources.get("session", id) is None:
             return False
-        for attachment in self.resources.list("attachment", {"session": id}):
+        self._delete_parts(id)
+        deleted = self.resources.delete("session", id)
+        self._delete_parts(id)  # A request can add a turn or an attachment until the session is gone.
+        return deleted
+
+    def _delete_parts(self, session_id):
+        """Deletes the attachments and the turns of a session."""
+        for attachment in self.resources.list("attachment", {"session": session_id}):
             self._delete_attachment(attachment["id"])
-        for turn in self.resources.list("turn", {"session": id}):
-            if self.runtime is None:
-                self._delete_turn(turn["id"])
-                continue
-            with self.runtime.lock:  # The run that stops can write no message between the deletes.
-                self.runtime.stop(turn["id"])
-                self._delete_turn(turn["id"])
-        return self.resources.delete("session", id)
+        # A run makes the turns of its next agents until it stops, so the list can be old.
+        while turns := self.resources.list("turn", {"session": session_id}):
+            for turn in turns:
+                self._stop_and_delete_turn(turn["id"])
+
+    def _stop_and_delete_turn(self, id):
+        if self.runtime is None:
+            self._delete_turn(id)
+            return
+        with self.runtime.lock:  # The run that stops can write no message between the deletes.
+            self.runtime.stop(id)
+            self._delete_turn(id)
 
     def _delete_turn(self, id):
-        for type_ in ("message", "tool-call", "approval"):
-            for record in self.resources.list(type_, {"turn": id}):
-                self.resources.delete(type_, record["id"])
+        self._delete_turn_records(id)  # Before the turn: the room of a message comes from its turn.
         self.resources.delete("turn", id)
+        self._delete_turn_records(id)  # A request can add a message until the turn is gone.
+
+    def _delete_turn_records(self, turn_id):
+        for type_ in ("message", "tool-call", "approval"):
+            for record in self.resources.list(type_, {"turn": turn_id}):
+                self.resources.delete(type_, record["id"])

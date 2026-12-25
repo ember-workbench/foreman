@@ -336,6 +336,86 @@ class DeleteTest(ServerCase):
         self.assertEqual([], listed("message"))
         self.assertEqual([], self.errors)
 
+    def turn_of(self, session_id, count):
+        """Posts a turn with `count` agents."""
+        body = self.turn_body(session_id)
+        agents = [self.turn_body(session_id)["data"]["attributes"]["authorId"] for _ in range(count - 1)]
+        agents.insert(0, body["data"]["attributes"]["authorId"])
+        body["data"]["relationships"]["agents"] = {"data": [{"type": "agent", "id": id} for id in agents]}
+        self.assertEqual(201, self.request("POST", "/turns", body)[0])
+
+    def left(self):
+        """The number of records of each type that a deleted session must not leave."""
+        types = ("session", "turn", "message", "tool-call", "approval", "attachment")
+        return {type_: len(records) for type_ in types if (records := self.resources.list(type_))}
+
+    def test_the_delete_of_a_session_removes_the_turns_that_its_run_makes_during_the_delete(self):
+        for count in (1, 2, 3):
+            for earlier in (0, 2):
+                with self.subTest(agents=count, earlier=earlier):
+                    started, go = threading.Event(), threading.Event()
+
+                    def chat(cancel, on_text):
+                        started.set()
+                        go.wait(5)
+                        return [{"type": "text", "text": "Done."}]
+
+                    self.serve(chat)
+                    session_id = self.session()
+                    for _ in range(earlier):
+                        user = {"author": "user", "authorId": "u1", "state": "done"}
+                        self.resources.insert("turn", {"attributes": user, "relationships": {"session": _ref("session", session_id)}})
+                    self.turn_of(session_id, count)
+                    self.assertTrue(started.wait(5))
+                    listed = self.resources.list
+
+                    def slow_list(type_, filter=None):
+                        found = listed(type_, filter)
+                        if type_ == "turn" and not go.is_set():
+                            go.set()  # The run makes the turns of its next agents now.
+                            self.foreman.runtime.wait(5)
+                        return found
+
+                    self.resources.list = slow_list
+                    self.assertEqual(204, self.request("DELETE", f"/sessions/{session_id}")[0])
+                    self.assertEqual({}, self.left())
+                    self.assertEqual([], self.errors)
+
+    def test_the_delete_of_a_session_removes_what_a_request_adds_during_the_delete(self):
+        self.serve()
+        session_id = self.session()
+        relationships = {"session": _ref("session", session_id)}
+        user = {"attributes": {"author": "user", "authorId": "u1", "state": "done"}, "relationships": relationships}
+
+        def add_message(turn_id):
+            text = {"role": "user", "parts": [{"type": "text", "text": "Hi"}]}
+            self.resources.insert("message", {"attributes": text, "relationships": {"turn": _ref("turn", turn_id)}})
+
+        self.resources.insert("turn", user)
+        delete, attachments = self.resources.delete, []
+
+        def late_delete(type_, id):
+            if type_ == "turn":
+                add_message(id)
+            if type_ == "session":
+                add_message(self.resources.insert("turn", user)["id"])
+                attachments.append(self.upload(session_id))
+            return delete(type_, id)
+
+        self.resources.delete = late_delete
+        self.assertEqual(204, self.request("DELETE", f"/sessions/{session_id}")[0])
+        self.assertEqual({}, self.left())
+        self.assertIsNone(self.foreman.api._contents.get(attachments[0]))
+
+    def test_the_delete_of_a_session_tells_the_clients_of_each_record(self):
+        self.serve(lambda cancel, on_text: [{"type": "text", "text": "Done."}])
+        session_id, _ = self.turn()
+        self.foreman.runtime.wait(5)
+        removed = []
+        self.foreman.bridge.server.remove = lambda room, ref: removed.append(ref["type"])
+        self.assertEqual(204, self.request("DELETE", f"/sessions/{session_id}")[0])
+        self.assertEqual(["message", "turn", "session"], removed)
+
     def test_the_delete_of_an_unknown_attachment_does_not_call_the_content_store(self):
         self.serve()
         deleted = []
