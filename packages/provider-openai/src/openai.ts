@@ -185,6 +185,12 @@ const FINISH: Record<string, FinishReason> = {
   content_filter: 'stop',
 }
 
+/** The finish reasons of a whole answer (`eos` is from Together). */
+const WHOLE = new Set(['stop', 'tool_calls', 'function_call', 'eos'])
+
+/** With another finish reason, or with none, the answer can be cut (`length`, `content_filter`). */
+const canBeCut = ({ finish }: StreamState) => finish === null || !WHOLE.has(finish)
+
 const randomId = () => `call_${crypto.randomUUID().replaceAll('-', '').slice(0, 24)}`
 
 interface StreamState {
@@ -260,9 +266,9 @@ function readChoice(data: JsonObject, state: StreamState): string {
 }
 
 /**
- * The arguments of a partial call, or undefined when they are not a JSON object. The token limit
- * can cut them (`cut`). A repair would close them, and empty arguments would be an empty object:
- * the tool would run with a part of its input.
+ * The arguments of a partial call, or undefined when they are not a JSON object. The end of the
+ * answer can cut them (`cut`). A repair would close them, and empty arguments would be an empty
+ * object: the tool would run with a part of its input.
  */
 function callArguments(call: PartialCall, repair: boolean, cut: boolean): JsonObject | undefined {
   if (typeof call.args !== 'string') return call.args
@@ -276,9 +282,10 @@ function* callChunks(
   ended: { calls: TextToolCall[] },
   options: ParseOptions,
 ): Generator<ProviderChunk, number> {
+  const cut = canBeCut(state)
   let count = 0
   for (const call of state.calls.values()) {
-    const args = callArguments(call, Boolean(options.repairTools), state.finish === 'length')
+    const args = callArguments(call, Boolean(options.repairTools), cut)
     if (!args) {
       yield* streamError(`The arguments of the tool call ${call.name} are not JSON: ${call.args}`)
       return -1
@@ -290,6 +297,12 @@ function* callChunks(
       name: call.name,
       arguments: args,
     }
+  }
+  // The scanner repaired the calls in the text, so a cut call looks like a whole one.
+  const last = ended.calls.at(-1)
+  if (cut && last) {
+    yield* streamError(`The answer can be cut in the tool call ${last.name} of its text.`)
+    return -1
   }
   for (const call of ended.calls) {
     count += 1

@@ -86,6 +86,61 @@ describe('the edges of the stream parser', () => {
     expect(none[0]).toMatchObject({ type: 'tool-call', arguments: {} })
   })
 
+  // Each reason that is not a normal end, and no reason (the stream ends with [DONE]).
+  const cutReasons = [
+    'length',
+    'content_filter',
+    'error',
+    'abort',
+    'repetition',
+    'insufficient_system_resource',
+    'a_new_reason',
+    'constructor',
+    null,
+  ]
+  const wholeReasons = ['stop', 'tool_calls', 'function_call', 'eos']
+
+  it.each(cutReasons)('runs no call that can be cut with the finish reason %s', async finish => {
+    for (const asked of [withTools, request])
+      for (const args of ['{"path":"a","text":"hal', '{"path":"a"', '{', ' ', ''])
+        expect(await run([write(args), choice({}, finish)], undefined, asked)).toEqual([
+          { type: 'error', message: `The arguments of the tool call write are not JSON: ${args}` },
+          { type: 'finish', reason: 'error' },
+        ])
+    const whole = await run([write('{"path":"a"}'), choice({}, finish)], undefined, withTools)
+    expect(whole[0]).toMatchObject({ type: 'tool-call', arguments: { path: 'a' } })
+  })
+
+  const cutTexts = [
+    '<tool_call>{"name":"write","arguments":{"path":"a","text":"hal',
+    '<tool_call>{"name":"write","arguments":{}}</tool_call><tool_call>{"name":"write"',
+    '[TOOL_CALLS][{"name":"write","arguments":{"path":"a"',
+    '<|python_tag|>{"name":"write","parameters":{"path":"a',
+    '```json\n{"name":"write","input":{"path":"a',
+    '[{"name":"write","arguments":{"path":"a',
+    '{"name":"write"',
+  ]
+
+  it.each(cutReasons)(
+    'runs no call in the text that can be cut with the finish reason %s',
+    async finish => {
+      for (const content of cutTexts)
+        expect(await run([choice({ content }), choice({}, finish)], undefined, withTools)).toEqual([
+          { type: 'error', message: 'The answer can be cut in the tool call write of its text.' },
+          { type: 'finish', reason: 'error' },
+        ])
+    },
+  )
+
+  it.each(wholeReasons)('repairs the calls with the finish reason %s', async finish => {
+    const almost = await run([write("{'path':'a'"), choice({}, finish)], undefined, withTools)
+    expect(almost[0]).toMatchObject({ type: 'tool-call', arguments: { path: 'a' } })
+    for (const content of cutTexts) {
+      const chunks = await run([choice({ content }), choice({}, finish)], undefined, withTools)
+      expect(chunks.at(-1)).toEqual({ type: 'finish', reason: 'tool-use' })
+    }
+  })
+
   it('reads an event with an empty error text', async () => {
     expect(await run([{ ...choice({ content: 'a' }, 'stop'), error: '' }])).toEqual([
       { type: 'text-delta', text: 'a' },
@@ -106,6 +161,7 @@ describe('the edges of the stream parser', () => {
       { choices: [{ finish_reason: 3 }], usage: null, x_groq: {}, error: null },
       choice({ content: null, tool_calls: [{ index: 0, id: 'c1', function: null }] }),
       { choices: [], usage: { prompt_tokens: 'x', completion_tokens: 2 } },
+      choice({}, 'stop'),
     ])
     expect(chunks).toEqual([
       { type: 'tool-call', id: 'c1', name: '', arguments: {} },
