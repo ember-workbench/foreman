@@ -60,17 +60,34 @@ function parseVerdict(json: string): Verdict | null {
   return { pass: value.pass, reason: typeof value.reason === 'string' ? value.reason : '' }
 }
 
+/** The index after the brace that closes the brace at `start`, or -1. Strings can have braces. */
+function endOfObject(text: string, start: number): number {
+  const token = /"(?:[^"\\]|\\.)*"|[{}]/gs
+  token.lastIndex = start
+  let depth = 0
+  for (let match = token.exec(text); match; match = token.exec(text)) {
+    if (match[0] === '{') depth += 1
+    if (match[0] === '}') depth -= 1
+    if (depth === 0) return token.lastIndex
+  }
+  return -1
+}
+
 /**
- * The verdict in the text of the judge: the text from the first to the last brace, or the first
- * object with no braces in it when the judge wrote other braces around it.
+ * The verdict in the text of the judge, which can have other braces around it. The judge can also
+ * quote a verdict from the answer, so two verdicts that differ are no verdict.
  */
 function verdictOf(text: string): Verdict | null {
-  const texts = [...(/\{[\s\S]*\}/.exec(text) ?? []), ...(text.match(/\{[^{}]*\}/g) ?? [])]
-  for (const json of texts) {
-    const verdict = parseVerdict(json)
-    if (verdict) return verdict
+  let found: Verdict | null = null
+  let start = text.indexOf('{')
+  while (start !== -1) {
+    const end = endOfObject(text, start)
+    const verdict = end === -1 ? null : parseVerdict(text.slice(start, end))
+    if (verdict && found && verdict.pass !== found.pass) return null
+    found ??= verdict
+    start = text.indexOf('{', verdict ? end : start + 1)
   }
-  return null
+  return found
 }
 
 interface JudgeAnswer {

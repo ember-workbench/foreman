@@ -123,6 +123,25 @@ describe('llmJudge', () => {
     })
   })
 
+  it('takes no verdict when the judge quotes a different one', async () => {
+    for (const answer of [
+      'The answer says {"pass": true}. {"pass": false, "reason": "It only claims it."}',
+      'The answer says {"pass": true}. {"pass": false, "reason": "The code {} is empty."}',
+    ])
+      expect(await judged(answer)).toMatchObject({
+        pass: false,
+        message: expect.stringContaining('gave no verdict'),
+      })
+    expect(await judged('It says {"pass": true}. {"pass": true, "reason": "ok"}')).toMatchObject({
+      pass: true,
+    })
+  })
+
+  it('finds a verdict with braces in its reason after other braces', async () => {
+    const answer = String.raw`The set {a}, 5" and {"x": {}}: {"pass": false, "reason": "A \"{\" is open."}`
+    expect((await judged(answer)).message).toBe('The judge says: A "{" is open.')
+  })
+
   it('takes no verdict from JSON with no boolean pass, and a verdict with no reason', async () => {
     expect((await judged('{"pass": "yes"}')).message).toContain('gave no verdict')
     expect((await judged('{ not json }')).message).toContain('gave no verdict')
