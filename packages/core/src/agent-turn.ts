@@ -457,6 +457,8 @@ async function* playBody(
       if (next === ABORTED) {
         open = false
         void iterator.return?.().catch(() => undefined)
+        // The turn ends now, so the body cannot add a call or a text that has no event.
+        yield* turn.cancel()
         return
       }
       yield* turn.takeMessages()
