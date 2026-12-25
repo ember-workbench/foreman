@@ -346,6 +346,7 @@ describe('WebLLMProvider', () => {
         piece(1, { id: 'c2', function: { name: 'two', arguments: '{"a":' } }),
         piece(0, {}),
         piece(1, { function: { arguments: '[1,null,true,"x",{"b":2}]}' } }),
+        choice({}, 'stop'),
       ]),
     })
     expect(await collect(provider.stream(request))).toEqual([
@@ -404,6 +405,48 @@ describe('WebLLMProvider', () => {
       { type: 'tool-call', id: 'c1', name: 'lookup', arguments: { query: 'a' } },
       { type: 'finish', reason: 'tool-use' },
     ])
+  })
+
+  // Each reason of WebLLM that is not a normal end, a reason that WebLLM can add, and no reason.
+  const cutReasons = ['length', 'abort', 'content_filter', 'constructor', null]
+  const cutTexts = [
+    '[{"name":"lookup","arguments":{"query":"for',
+    '[{"name":"lookup"',
+    '[{"name":"lookup","arguments":{}},{"name":"lookup","arguments":{"query":"for',
+    '{"name":"lookup","parameters":{"query":"for',
+    '<tool_call>{"name":"lookup","arguments":{"query":"for',
+    '[TOOL_CALLS][{"name":"lookup","arguments":{"query":"for',
+    '<|python_tag|>{"name":"lookup","arguments":{"query":"for',
+    '```json\n{"name":"lookup","arguments":{"query":"for',
+  ]
+  const kindsOf = async (chunks: object[], repairToolCalls: boolean) => {
+    const provider = new WebLLMProvider({ engine: scripted(chunks), repairToolCalls })
+    return (await collect(provider.stream(toolRequest))).map(chunk => chunk.type)
+  }
+
+  it.each(cutReasons)('runs no call that can be cut with the finish reason %s', async finish => {
+    for (const args of ['{"query":"for', '{"query":"a"', '{', ' ', '', undefined]) {
+      const call = { index: 0, id: 'c1', function: { name: 'lookup', arguments: args } }
+      const chunks = [choice({ tool_calls: [call] }), choice({}, finish)]
+      for (const repair of [true, false])
+        expect(await kindsOf(chunks, repair)).toEqual(['error', 'finish'])
+    }
+    for (const content of cutTexts)
+      expect(await kindsOf([choice({ content }), choice({}, finish)], true)).toEqual([
+        'error',
+        'finish',
+      ])
+  })
+
+  it('runs no call, also a complete one, when the app interrupts the engine', async () => {
+    const call = { index: 0, id: 'c1', function: { name: 'lookup', arguments: '{"query":"a"}' } }
+    const chunks = [choice({ tool_calls: [call] }), choice({}, 'abort')]
+    expect(await kindsOf(chunks, true)).toEqual(['error', 'finish'])
+  })
+
+  it.each(['stop', 'tool_calls'])('repairs the calls with the finish reason %s', async finish => {
+    for (const content of cutTexts)
+      expect(await kindsOf([choice({ content }), choice({}, finish)], true)).toContain('tool-call')
   })
 
   it('takes an engine from a loader that gives no promise', async () => {

@@ -183,8 +183,15 @@ interface StreamState {
   calls: Map<number, OpenCall>
   scanner: TextToolCallScanner | null
   repair: boolean
-  finish: FinishReason | null
+  /** The finish reason of WebLLM. */
+  finish: string | null
 }
+
+/** The finish reasons of a whole answer. */
+const WHOLE = new Set(['stop', 'tool_calls'])
+
+/** With another finish reason, or with none, the answer can be cut (`length`, `abort`). */
+const canBeCut = ({ finish }: StreamState) => finish === null || !WHOLE.has(finish)
 
 function newStreamState(request: ProviderRequest, repairToolCalls: boolean | undefined) {
   const repair = repairToolCalls !== false && (request.tools?.length ?? 0) > 0
@@ -217,7 +224,7 @@ function* readChoice(
   const text = visibleText(delta.content, state)
   if (text) yield { type: 'text-delta', text }
   for (const call of delta.tool_calls ?? []) mergeCall(state.calls, call)
-  if (choice.finish_reason) state.finish = FINISH[choice.finish_reason] ?? 'stop'
+  if (choice.finish_reason) state.finish = choice.finish_reason
 }
 
 function* readChunk(chunk: ChatCompletionChunk, state: StreamState): Generator<ProviderChunk> {
@@ -245,8 +252,8 @@ async function* readStream(
 }
 
 /**
- * The arguments of a call. The token limit can cut them (`cut`). A repair would close them, and
- * empty arguments would be an empty object: the tool would run with a part of its input.
+ * The arguments of a call. The end of the answer can cut them (`cut`). A repair would close them,
+ * and empty arguments would be an empty object: the tool would run with a part of its input.
  */
 function callArguments(args: string, repair: boolean, cut: boolean): JsonObject | undefined {
   if (cut && args.trim() === '') return undefined
@@ -268,7 +275,7 @@ const failure = (message: string): ProviderChunk[] => [
 /** The chunks of the open calls. It gives false when it ended the stream with an error. */
 function* openCallChunks(state: StreamState): Generator<ProviderChunk, boolean> {
   for (const call of state.calls.values()) {
-    const chunk = callChunk(call, state.repair, state.finish === 'max-tokens')
+    const chunk = callChunk(call, state.repair, canBeCut(state))
     if (!chunk) {
       yield* failure(`The model gave arguments for ${call.name} that are not a JSON object.`)
       return false
@@ -278,13 +285,25 @@ function* openCallChunks(state: StreamState): Generator<ProviderChunk, boolean> 
   return true
 }
 
+/**
+ * The scanner repaired the calls in the text, so a cut call looks like a whole one. After an
+ * `abort`, the person stopped the model, so a complete call does not run.
+ */
+const mustNotRun = (state: StreamState, textCalls: number) =>
+  textCalls > 0 ? canBeCut(state) : state.calls.size > 0 && state.finish === 'abort'
+
 function* finishChunks(state: StreamState): Generator<ProviderChunk> {
   const ended = state.scanner?.end() ?? { text: '', calls: [] }
   if (ended.text) yield { type: 'text-delta', text: ended.text }
+  if (mustNotRun(state, ended.calls.length)) {
+    yield* failure('The answer did not come to its end, so its tool calls do not run.')
+    return
+  }
   if (!(yield* openCallChunks(state))) return
   for (const call of ended.calls) yield { type: 'tool-call', id: newToolCallId(), ...call }
   const count = state.calls.size + ended.calls.length
-  yield { type: 'finish', reason: count > 0 ? 'tool-use' : (state.finish ?? 'stop') }
+  const reason = FINISH[state.finish ?? 'stop'] ?? 'stop'
+  yield { type: 'finish', reason: count > 0 ? 'tool-use' : reason }
 }
 
 /** A Foreman provider on a WebLLM engine. */
