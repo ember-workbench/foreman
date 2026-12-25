@@ -39,6 +39,8 @@ function is<K extends ResourceType>(record: { type: string }, kind: K): record i
   return record.type === kind
 }
 
+type AnyNamed = { id: string; attributes: object }
+
 function nameOf(record: { attributes: object }): string | null {
   const attributes: Record<string, unknown> = { ...record.attributes }
   const name = attributes['name']
@@ -47,6 +49,50 @@ function nameOf(record: { attributes: object }): string | null {
 
 const invalid = (field: string, message: string) =>
   new ResourceError('invalid', message, `/data/attributes/${field}`)
+
+/** Refuses a new name that another resource of the kind has. */
+async function checkName(
+  resources: Resources,
+  kind: RegistryKind,
+  next: AnyNamed,
+  before: AnyNamed | null,
+): Promise<void> {
+  const name = nameOf(next)
+  if (name === null || (before !== null && nameOf(before) === name)) return
+  const others = await resources.list(kind)
+  if (others.some(other => other.id !== next.id && nameOf(other) === name))
+    throw new ResourceError(
+      'conflict',
+      `A ${kind} with the name ${name} exists.`,
+      '/data/attributes/name',
+    )
+}
+
+function checkTool({ attributes }: RecordOf<'tool'>): void {
+  if (attributes.execution === 'webhook' && !attributes.webhookUrl)
+    throw invalid('webhookUrl', 'A webhook tool needs a webhookUrl.')
+}
+
+function checkProvider({ attributes }: RecordOf<'provider'>): void {
+  const ref = attributes.credentialRef
+  if (ref !== null && !CREDENTIAL_REF.test(ref))
+    throw invalid(
+      'credentialRef',
+      'A credentialRef names a secret, as vault:<name>. It is never the secret.',
+    )
+}
+
+function checkMcpServer({ attributes }: RecordOf<'mcp-server'>): void {
+  if (attributes.transport === 'stdio' && !attributes.command)
+    throw invalid('command', 'A stdio MCP server needs a command.')
+  if (attributes.transport === 'streamable-http' && !attributes.url)
+    throw invalid('url', 'A Streamable HTTP MCP server needs a url.')
+}
+
+function checkLivery({ attributes }: RecordOf<'livery'>): void {
+  const problem = liveryProblem(attributes.document)
+  if (problem !== null) throw invalid('document', `The livery is not valid: ${problem}`)
+}
 
 export type RegistryOptions = ResourcesOptions
 
@@ -65,40 +111,11 @@ export class Registry {
   #rule(resources: () => Resources): ResourceRule {
     return async (type, next, before) => {
       if (!isRegistryKind(type)) return
-      const name = nameOf(next)
-      if (name !== null && (before === null || nameOf(before) !== name)) {
-        const others = await resources().list(type)
-        if (others.some(other => other.id !== next.id && nameOf(other) === name))
-          throw new ResourceError(
-            'conflict',
-            `A ${type} with the name ${name} exists.`,
-            '/data/attributes/name',
-          )
-      }
-      if (
-        is(next, 'tool') &&
-        next.attributes.execution === 'webhook' &&
-        !next.attributes.webhookUrl
-      )
-        throw invalid('webhookUrl', 'A webhook tool needs a webhookUrl.')
-      if (is(next, 'provider')) {
-        const ref = next.attributes.credentialRef
-        if (ref !== null && !CREDENTIAL_REF.test(ref))
-          throw invalid(
-            'credentialRef',
-            'A credentialRef names a secret, as vault:<name>. It is never the secret.',
-          )
-      }
-      if (is(next, 'mcp-server')) {
-        if (next.attributes.transport === 'stdio' && !next.attributes.command)
-          throw invalid('command', 'A stdio MCP server needs a command.')
-        if (next.attributes.transport === 'streamable-http' && !next.attributes.url)
-          throw invalid('url', 'A Streamable HTTP MCP server needs a url.')
-      }
-      if (is(next, 'livery')) {
-        const problem = liveryProblem(next.attributes.document)
-        if (problem !== null) throw invalid('document', `The livery is not valid: ${problem}`)
-      }
+      await checkName(resources(), type, next, before)
+      if (is(next, 'tool')) checkTool(next)
+      if (is(next, 'provider')) checkProvider(next)
+      if (is(next, 'mcp-server')) checkMcpServer(next)
+      if (is(next, 'livery')) checkLivery(next)
     }
   }
 

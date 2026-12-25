@@ -112,6 +112,10 @@ describe('Registry', () => {
       }),
     )
     expect(raw.pointer).toBe('/data/attributes/credentialRef')
+    const local = await r.create('provider', {
+      data: { type: 'provider', attributes: { name: 'Local', kind: 'ollama' } },
+    })
+    expect(local.attributes.credentialRef).toBeNull()
   })
 
   it('needs a command for a stdio MCP server and a URL for a Streamable HTTP one', async () => {
@@ -128,6 +132,43 @@ describe('Registry', () => {
       }),
     )
     expect(http.pointer).toBe('/data/attributes/url')
+    for (const [name, fields] of [
+      ['fs', { transport: 'stdio', command: 'mcp-fs' }],
+      ['web', { transport: 'streamable-http', url: 'https://mcp.test' }],
+    ] as const)
+      expect(
+        await r.create('mcp-server', {
+          data: { type: 'mcp-server', attributes: { name, ...fields } },
+        }),
+      ).toMatchObject({ attributes: { name, ...fields } })
+  })
+
+  it('takes a webhook tool with a URL, and a server tool with none', async () => {
+    const r = registry()
+    const hook = { name: 'a', execution: 'webhook', webhookUrl: 'https://hook.test' }
+    expect((await r.create('tool', tool(hook))).attributes.webhookUrl).toBe('https://hook.test')
+    expect((await r.create('tool', tool({ name: 'b' }))).attributes.webhookUrl).toBeNull()
+  })
+
+  it('checks the name of a kind of the registry only, and only when it changes', async () => {
+    const r = registry()
+    // The trusted `insert` skips no rule, so two records get the same name in the store.
+    const one = await r.create('tool', tool({ name: 'one' }))
+    await r.resources.store.put({ ...one, id: 'copy' })
+    const changed = await r.update('tool', one.id, tool({ name: 'one', approval: 'auto' }))
+    expect(changed.attributes.approval).toBe('auto')
+    const file = { name: 'a.txt', mediaType: 'text/plain' }
+    const body = { data: { type: 'attachment', attributes: file } }
+    await r.resources.create('attachment', body)
+    expect((await r.resources.create('attachment', body)).attributes.name).toBe('a.txt')
+  })
+
+  it('runs the rules of the options after its own rules', async () => {
+    const seen: string[] = []
+    const r = new Registry({ rules: [(type, next) => void seen.push(`${type} ${next.id}`)] })
+    const created = await r.create('tool', tool({ name: 'a' }))
+    await failure(r.create('tool', tool({ name: 'a' })))
+    expect(seen).toEqual([`tool ${created.id}`])
   })
 
   it('gives version 1 to a new skill, and a new version on each change', async () => {
@@ -159,6 +200,14 @@ describe('Registry', () => {
       }),
     )
     expect(error.pointer).toBe('/data/attributes/document')
+    expect(error.message).toMatch(/^The livery is not valid: \/ must have required property/)
+    const nested = { name: 'bench', tokens: 1, launcher: { mode: 'bubble' } }
+    const inner = await failure(
+      r.create('livery', {
+        data: { type: 'livery', attributes: { name: 'bench', document: nested } },
+      }),
+    )
+    expect(inner.message).toMatch(/^The livery is not valid: \/tokens must be/)
     const created = await r.create('livery', {
       data: {
         type: 'livery',
@@ -195,6 +244,7 @@ describe('Registry', () => {
     const created = await r.create('tool', tool({ name: 'search' }))
     await r.update('tool', created.id, { data: { type: 'tool', attributes: { approval: 'auto' } } })
     await r.delete('tool', created.id)
+    expect(await r.delete('tool', created.id)).toBe(false)
     stop()
     await r.create('tool', tool({ name: 'other' }))
     expect(changes).toEqual(['create tool r1', 'update tool r1', 'delete tool r1'])
