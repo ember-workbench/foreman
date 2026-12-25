@@ -161,7 +161,7 @@ module Foreman
         return whoami(principal) if path == "/whoami" && method == "GET"
 
         target = [type, item_id(segments), segments[2]].first(segments.length)
-        answered = answer_route(env, method, target, principal) unless target.include?(nil)
+        answered = answer_route(env, method, target, principal) unless segments.length > 3 || target.include?(nil)
         answered || no_route(method, path)
       end
 
@@ -518,9 +518,20 @@ module Foreman
         case type
         when "session" then delete_session(id)
         when "attachment"
-          @contents.delete(id)
+          @contents.delete(id) if @resources.get(type, id)
           @resources.delete(type, id)
         else @resources.delete(type, id)
+        end
+      end
+
+      # Deletes a turn with its messages, tool calls and approvals. The lock lets the run that
+      # stops add no message between the deletes.
+      def delete_turn(id)
+        @resources.lock.synchronize do
+          %w[message tool-call approval].each do |type|
+            @resources.list(type, { "turn" => id }).each { |record| @resources.delete(type, record["id"]) }
+          end
+          @resources.delete("turn", id)
         end
       end
 
@@ -531,10 +542,7 @@ module Foreman
 
         @resources.list("turn", { "session" => id }).each do |turn|
           @runtime.stop(turn["id"])
-          %w[message tool-call approval].each do |type|
-            @resources.list(type, { "turn" => turn["id"] }).each { |record| @resources.delete(type, record["id"]) }
-          end
-          @resources.delete("turn", turn["id"])
+          delete_turn(turn["id"])
         end
         @resources.list("attachment", { "session" => id }).each do |attachment|
           delete_record("attachment", attachment["id"])

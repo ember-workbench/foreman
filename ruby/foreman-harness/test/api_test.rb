@@ -409,6 +409,40 @@ class ApiTest < Minitest::Test
     assert_empty @errors
   end
 
+  def test_the_delete_of_a_session_leaves_no_text_of_its_run
+    started = Queue.new
+    provider = Object.new
+    provider.define_singleton_method(:chat) do |_request, cancel, &on_text|
+      on_text.call("Half")
+      started << true
+      cancel.wait(5)
+      cancel.check!
+    end
+    run_agents
+    @runtime.instance_variable_set(:@provider_for, ->(*) { provider })
+    agent_turn
+    started.pop
+    list = @resources.method(:list)
+    @resources.define_singleton_method(:list) do |type, filter = nil|
+      # The run can keep its text after the list of the messages.
+      list.call(type, filter).tap { sleep 0.1 if type == "message" }
+    end
+    assert_equal 204, request("DELETE", "/foreman/sessions/#{@session}")[0]
+    @runtime.wait
+    assert_empty list.call("message")
+    assert_empty @errors
+  end
+
+  def test_the_delete_of_an_unknown_attachment_does_not_call_the_content_store
+    contents = H::MemoryContents.new
+    deleted = []
+    contents.define_singleton_method(:delete) { |id| deleted << id }
+    api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } }, contents: contents)
+    @app = Rack::URLMap.new("/foreman" => api)
+    assert_equal 404, request("DELETE", "/foreman/attachments/none")[0]
+    assert_empty deleted
+  end
+
   def test_the_delete_of_an_attachment_removes_its_bytes
     contents = H::MemoryContents.new
     api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } }, contents: contents)
@@ -494,6 +528,16 @@ class ApiTest < Minitest::Test
                                        "relationships" => { "session" => ref("session", session) } })
     status, _, json = request("POST", "/foreman/turns/#{turn['id']}/stop")
     assert_equal [200, "cancelled"], [status, json["data"]["attributes"]["state"]]
+  end
+
+  def test_a_path_below_the_stop_route_is_no_route
+    session = create("session", { "mode" => "strict" })[2]["data"]["id"]
+    turn = @resources.insert("turn", { "attributes" => { "author" => "agent", "authorId" => "a1" },
+                                       "relationships" => { "session" => ref("session", session) } })
+    status, _, json = request("POST", "/foreman/turns/#{turn['id']}/stop/now", body: {})
+    assert_equal [404, "No route for POST /foreman/turns/#{turn['id']}/stop/now."],
+                 [status, json["errors"][0]["detail"]]
+    assert_equal "pending", @resources.get("turn", turn["id"])["attributes"]["state"]
   end
 
   def attachment
