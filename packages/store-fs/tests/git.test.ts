@@ -119,6 +119,23 @@ describe('gitSkillStore', () => {
     expect(gitLog(dir)).toHaveLength(1)
   })
 
+  it('gives a skill that did not change when a different process holds the index', async () => {
+    const dir = await fresh()
+    const store = await gitSkillStore({ dir })
+    const first = await store.put(skillA)
+    await writeFile(join(dir, '.git', 'index.lock'), '')
+    expect(await store.put(skillA)).toEqual(first)
+  })
+
+  it('gives a skill that did not change when git ignores its folder', async () => {
+    const dir = await fresh()
+    const store = await gitSkillStore({ dir })
+    const first = await store.put(skillA)
+    await writeFile(join(dir, '.gitignore'), 'a/\n')
+    expect(await store.put(skillA)).toEqual(first)
+    expect(gitLog(dir)).toHaveLength(1)
+  })
+
   it('leaves a symbolic link out of an old version, as it does for the current one', async () => {
     const dir = await fresh()
     const store = await gitSkillStore({ dir })

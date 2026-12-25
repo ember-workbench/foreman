@@ -156,13 +156,17 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
     return { skill, version: 1, updatedAt: mtime.toISOString() }
   }
 
-  /** Commits the folder of one skill. It gives false when the folder has no change. */
-  async function commit(name: string, message: string): Promise<boolean> {
+  /** True when a file of the skill is not in the last commit. It takes no lock in the repository. */
+  async function isDirty(name: string): Promise<boolean> {
+    const args = ['status', '--porcelain', '--untracked-files=all', '--', rel(name)]
+    return (await git(args, ['--no-optional-locks'])).trim() !== ''
+  }
+
+  async function commit(name: string, message: string): Promise<void> {
     await git(['add', '-A', '--', rel(name)])
     const staged = await git(['diff', '--cached', '--name-only', '--', rel(name)])
-    if (staged.trim() === '') return false
+    if (staged.trim() === '') return
     await git(['commit', '-q', '-m', message, '--', rel(name)], identity)
-    return true
   }
 
   return {
@@ -197,14 +201,14 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
       return queue(async () => {
         const skill = parseSkill(input, 'git store')
         const now = await current(skill.name)
-        const same = now !== undefined && sameSkill(now.skill, skill)
-        if (!same) {
+        if (now && sameSkill(now.skill, skill)) {
+          // The files can be the same with no commit: the commit of an earlier put failed.
+          if (!(await isDirty(skill.name))) return now
+        } else {
           await mkdir(root, { recursive: true })
           await writeSkillFolder(join(root, skill.name), skill)
         }
-        // The files can be the same with no commit: the commit of an earlier put failed.
-        const changed = await commit(skill.name, `${now ? 'Update' : 'Add'} skill ${skill.name}`)
-        if (same && !changed) return now
+        await commit(skill.name, `${now ? 'Update' : 'Add'} skill ${skill.name}`)
         return (await current(skill.name)) as StoredSkill
       })
     },
