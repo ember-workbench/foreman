@@ -15,6 +15,12 @@ export class McpError extends Error {
   override readonly name = 'McpError'
 }
 
+/**
+ * The error of a call on a connection that is closed. Only this package uses it. A tool can give
+ * the same text as a closed connection, so the text does not tell.
+ */
+export class ClosedError extends McpError {}
+
 /** A tool of an MCP server. */
 export interface McpTool {
   name: string
@@ -194,7 +200,9 @@ export class McpClient {
         ...progressOptions(options.onProgress),
       })
     } catch (error) {
-      throw new McpError(`The MCP tool ${name} failed: ${messageOf(error)}`)
+      // The SDK takes its transport away when the connection closes.
+      const Failure = this.#client.transport ? McpError : ClosedError
+      throw new Failure(`The MCP tool ${name} failed: ${messageOf(error)}`)
     }
     const raw = Array.isArray(result['content']) ? result['content'] : []
     const content = raw.filter(isRecord).map(toContent)

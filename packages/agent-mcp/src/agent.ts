@@ -14,6 +14,7 @@ import type {
   TurnInput,
   TurnResult,
 } from '@foreman-ts/core'
+import { ClosedError } from './client'
 import type { McpClient, McpClientOptions, McpElicitHandler, McpElicitation } from './client'
 import { AsyncQueue } from './queue'
 
@@ -101,9 +102,6 @@ interface TurnContext {
   /** The number of forms that the turn asked for. */
   forms: number
 }
-
-/** The errors of the SDK for a connection that is closed. */
-const CLOSED = /: (?:Not connected|MCP error -32000: Connection closed)$/
 
 /** A remote call that runs. */
 interface RemoteCall {
@@ -230,7 +228,7 @@ export class McpAgent implements Agent {
 
   /** Drops a connection that is closed, so the next turn connects again. */
   #dropClosed(client: Promise<McpClient>, error: unknown): void {
-    if (this.#client !== client || !CLOSED.test(errorText(error))) return
+    if (this.#client !== client || !(error instanceof ClosedError)) return
     this.#client = null
     client.then(open => open.close()).catch(() => undefined)
   }

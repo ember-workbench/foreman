@@ -594,13 +594,31 @@ describe('McpAgent', () => {
     await agent.close()
   })
 
-  it('keeps the connection after an error of the tool', async () => {
+  // The texts of a closed connection, with and without the code of the SDK, from the tool.
+  const closed = 'Connection closed'
+  it.each([
+    [-32000, closed],
+    [-32000, `MCP error -32000: ${closed}`],
+    [-32000, `The printer: ${closed}`],
+    [-32603, closed],
+    [-32603, `MCP error -32000: ${closed}`],
+    [-32603, `The MCP tool ask failed: MCP error -32000: ${closed}`],
+    [-32603, 'Not connected'],
+    [-32603, 'The MCP tool ask failed: Not connected'],
+    [-32000, 'Not connected'],
+    [-32603, 'The printer: Not connected'],
+    [-32603, 'Connection closed by the database.'],
+    [-32603, ''],
+  ])('keeps the connection after the tool error %s "%s"', async (code, message) => {
     let connections = 0
     let calls = 0
+    let finish = () => {}
     const server = toolServer(() => {
       calls += 1
-      if (calls === 1) throw new Error('Connection closed by the database.')
-      return { content: [{ type: 'text', text: 'Done.' }] }
+      if (calls === 2) throw Object.assign(new Error(message), { code })
+      return new Promise(resolve => {
+        finish = () => resolve({ content: [{ type: 'text', text: 'Done.' }] })
+      })
     })
     const agent = new McpAgent({
       name: 'remote',
@@ -612,11 +630,47 @@ describe('McpAgent', () => {
         return McpClient.connect(clientSide, undefined, options)
       },
     })
-    const states: string[] = []
-    for (const turnId of ['t1', 't2'])
-      states.push((await collect(agent.run({ turnId, history: [prompt] }))).result.state)
-    expect(states).toEqual(['error', 'done'])
+    const run = async (turnId: string) =>
+      (await collect(agent.run({ turnId, history: [prompt] }))).result
+    const other = run('t1')
+    await expect.poll(() => calls).toBe(1)
+    const failed = await run('t2')
+    expect(failed.state).toBe('error')
+    expect(failed.error).toContain(`The MCP tool ask failed: MCP error ${code}: ${message}`)
+    finish()
+    expect((await other).state).toBe('done')
+    const next = run('t3')
+    await expect.poll(() => calls).toBe(3)
+    finish()
+    expect((await next).state).toBe('done')
     expect(connections).toBe(1)
+    await agent.close()
+  })
+
+  it('connects again after the connection closed during a call', async () => {
+    const servers: ReturnType<typeof toolServer>[] = []
+    const agent = new McpAgent({
+      name: 'remote',
+      tool: 'ask',
+      connect: async options => {
+        const first = servers.length === 0
+        const server = toolServer(() =>
+          first ? new Promise(() => {}) : { content: [{ type: 'text', text: 'Done.' }] },
+        )
+        servers.push(server)
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+        await server.connect(serverSide)
+        return McpClient.connect(clientSide, undefined, options)
+      },
+    })
+    const turns = ['t1', 't2'].map(turnId => collect(agent.run({ turnId, history: [prompt] })))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    await servers[0].close()
+    for (const { result } of await Promise.all(turns))
+      expect(result.error).toBe(`The MCP tool ask failed: MCP error -32000: ${closed}`)
+    const { result } = await collect(agent.run({ turnId: 't3', history: [prompt] }))
+    expect(result.state).toBe('done')
+    expect(servers.length).toBe(2)
     await agent.close()
   })
 })
