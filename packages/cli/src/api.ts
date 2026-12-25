@@ -149,6 +149,15 @@ function parsedOrNull(text: string): unknown {
   }
 }
 
+/** Why a request did not reach the server. */
+function reasonOf(error: unknown): string {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error
+  // A host name with two addresses gives one error for each, in an error with no message.
+  if (cause instanceof AggregateError && cause.message === '')
+    return cause.errors.map(reasonOf).join(', ')
+  return cause instanceof Error ? cause.message : String(cause)
+}
+
 /** The JSON:API client. */
 export class ForemanApi {
   readonly baseUrl: string
@@ -192,9 +201,7 @@ export class ForemanApi {
     try {
       return await this.fetch(`${this.baseUrl}${path}`, init)
     } catch (error) {
-      const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error
-      const reason = cause instanceof Error ? cause.message : String(cause)
-      throw new Error(`The CLI cannot reach the server ${this.baseUrl}: ${reason}`, {
+      throw new Error(`The CLI cannot reach the server ${this.baseUrl}: ${reasonOf(error)}`, {
         cause: error,
       })
     }

@@ -69,6 +69,16 @@ describe('ForemanApi', () => {
       [new TypeError('fetch failed', { cause }), 'connect ECONNREFUSED 127.0.0.1:4000'],
       [new TypeError('Failed to parse URL'), 'Failed to parse URL'],
       ['gone', 'gone'],
+      // `localhost` with two addresses, as on most computers.
+      [
+        new TypeError('fetch failed', {
+          cause: new AggregateError([
+            new Error('connect ECONNREFUSED ::1:4000'),
+            new Error('connect ECONNREFUSED 127.0.0.1:4000'),
+          ]),
+        }),
+        'connect ECONNREFUSED ::1:4000, connect ECONNREFUSED 127.0.0.1:4000',
+      ],
     ]
     for (const [failure, reason] of failures) {
       const api = new ForemanApi({
