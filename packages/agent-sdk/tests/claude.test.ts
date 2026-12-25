@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type {
   McpSdkServerConfigWithInstance,
   Options,
@@ -273,6 +273,74 @@ describe('ClaudeAgent', () => {
     it('fails the turn with the subtype of a failed result that has no errors', async () => {
       const messages = [resultOf({ subtype: 'error_max_turns', is_error: true, errors: [] })]
       expect(await errorOf(messages)).toBe('The Claude agent stopped: error_max_turns.')
+    })
+
+    const assistant = (...content: object[]) => ({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      message: { id: 'm1', role: 'assistant', content },
+    })
+
+    it('closes the query when a message fails the turn', async () => {
+      let closed = false
+      const query: ClaudeQuery = () =>
+        (async function* (): AsyncGenerator<SDKMessage> {
+          try {
+            yield line(
+              resultOf({ subtype: 'error_max_turns', is_error: true, errors: [] }),
+            ) as unknown as SDKMessage
+            yield line(assistant()) as unknown as SDKMessage
+          } finally {
+            closed = true
+          }
+        })()
+      const agent = new ClaudeAgent({ name: 'claude', query })
+      await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
+      expect(closed).toBe(true)
+    })
+
+    it('closes the query when a call of a Foreman tool fails the turn', async () => {
+      const fake = bridgedQuery('approval')
+      let closed = false
+      const query: ClaudeQuery = params =>
+        (async function* () {
+          try {
+            yield* fake.query(params)
+          } finally {
+            closed = true
+          }
+        })()
+      const agent = new ClaudeAgent({ name: 'claude', query, tools: [contractTool('ask')] })
+      const approve = () => Promise.reject(new Error('No store.'))
+      const { result } = await collect(
+        agent.run({ turnId: 't1', history: [user('Hi')] }, { approve }),
+      )
+      expect(result).toMatchObject({ state: 'error', error: 'No store.' })
+      await vi.waitFor(() => expect(closed).toBe(true))
+    })
+
+    it('gives a foreman tool that the turn does not have as a remote call', async () => {
+      const agent = new ClaudeAgent({
+        name: 'claude',
+        query: playing([
+          assistant(
+            { type: 'thinking', thinking: 'Hm.' },
+            { type: 'text', text: 'Look.' },
+            { type: 'tool_use', id: 'u1', name: 'mcp__foreman__gone', input: null },
+            { type: 'tool_use', id: 'u2', name: 'lookup', input: {} },
+          ),
+          { type: 'system', subtype: 'init' },
+          resultOf({ subtype: 'success', is_error: false }),
+        ]),
+        tools: [contractTool()],
+      })
+      const { events } = await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
+      const calls = events.flatMap(e => (e.type === 'tool-call' ? [[e.name, e.arguments]] : []))
+      expect(calls).toEqual([
+        ['mcp__foreman__gone', {}],
+        ['lookup', {}],
+      ])
+      expect(events).toContainEqual(expect.objectContaining({ type: 'text-delta', text: 'Look.' }))
     })
 
     it('gives a failed tool result and an own tool call, and skips a text result', async () => {

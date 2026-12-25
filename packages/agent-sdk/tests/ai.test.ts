@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ToolLoopAgent, jsonSchema, tool } from 'ai'
+import type { TextStreamPart, ToolSet } from 'ai'
 import { MockLanguageModelV4, convertArrayToReadableStream } from 'ai/test'
 import type { ProviderMessage } from '@foreman-ts/protocol'
 import type { AgentEvent, TurnResult } from '@foreman-ts/core'
@@ -244,7 +245,86 @@ describe('AiSdkAgent', () => {
   })
 })
 
+describe('the parts of the stream', () => {
+  /** Runs one turn on an agent that streams these parts. */
+  async function play(...parts: object[]) {
+    const agent = new AiSdkAgent({
+      name: 'ai',
+      agent: {
+        stream: async () => ({
+          fullStream: (async function* () {
+            for (const part of parts) yield part as TextStreamPart<ToolSet>
+          })(),
+        }),
+      },
+    })
+    return collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
+  }
+  const call = { type: 'tool-call', toolCallId: 'c1', toolName: 'search', input: { q: 1 } }
+  const outcomes = (events: AgentEvent[]) =>
+    events.flatMap(e => (e.type === 'tool-result' ? [e.outcome] : []))
+
+  it('gives the last result of a tool that streams its results', async () => {
+    const result = { type: 'tool-result', toolCallId: 'c1' }
+    const { events } = await play(
+      call,
+      { ...result, output: 'Half', preliminary: true },
+      { ...result, output: 'Whole' },
+    )
+    expect(outcomes(events)).toMatchObject([{ ok: true, value: 'Whole' }])
+  })
+
+  it('gives a denied call as a failed call, and an input that is not an object as {}', async () => {
+    const { events } = await play(
+      { ...call, input: 'q' },
+      { type: 'tool-output-denied', toolCallId: 'c1' },
+      { type: 'start-step' },
+    )
+    expect(events).toContainEqual(expect.objectContaining({ type: 'tool-call', arguments: {} }))
+    expect(outcomes(events)).toEqual([{ ok: false, error: 'The call was denied.' }])
+  })
+
+  it('fails the turn for an error part', async () => {
+    const { result } = await play({ type: 'error', error: 'Down.' })
+    expect(result).toMatchObject({ state: 'error', error: 'Down.' })
+  })
+})
+
 describe('toModelMessages', () => {
+  it('maps an image, a failed result and a result of an unknown call', () => {
+    expect(
+      toModelMessages([
+        {
+          role: 'user',
+          content: [
+            { type: 'image', mediaType: 'image/png', data: 'AA' },
+            { type: 'tool-result', id: 'c9', result: 'No.', isError: true },
+          ],
+        },
+      ]),
+    ).toEqual([
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'c9',
+            toolName: 'unknown',
+            output: { type: 'error-text', value: 'No.' },
+          },
+        ],
+      },
+      { role: 'user', content: [{ type: 'file', data: 'AA', mediaType: 'image/png' }] },
+    ])
+  })
+
+  it('leaves out an assistant message with no text and no call', () => {
+    const thinking = { type: 'thinking' as const, text: 'Hm.', signature: 's' }
+    expect(toModelMessages([{ role: 'assistant', content: [thinking] }, user('Hi')])).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+    ])
+  })
+
   it('maps text, tool calls and tool results', () => {
     expect(
       toModelMessages([

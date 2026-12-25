@@ -4,7 +4,7 @@
 // give the results of the tools that the graph ran. Without a thread, the run is stateless and
 // gets the full history. With a thread, the graph keeps the history and gets the new message.
 import type { Client } from '@langchain/langgraph-sdk'
-import type { JsonObject, ProviderMessage } from '@foreman-ts/protocol'
+import type { ContentPart, JsonObject, ProviderMessage } from '@foreman-ts/protocol'
 import { runAgentTurn } from '@foreman-ts/core'
 import type {
   Agent,
@@ -55,28 +55,39 @@ export type LangGraphMessage =
 /** The Foreman history as LangGraph messages. */
 export function toLangGraphMessages(history: readonly ProviderMessage[]): LangGraphMessage[] {
   const names = toolNames(history)
-  const messages: LangGraphMessage[] = []
-  for (const message of history) {
+  return history.flatMap(message => {
+    if (message.role === 'assistant') return [aiMessage(message)]
     const text = textOf(message)
-    if (message.role === 'assistant') {
-      const calls = message.content.flatMap(part =>
-        part.type === 'tool-call' ? [{ id: part.id, name: part.name, args: part.arguments }] : [],
-      )
-      messages.push({ type: 'ai', content: text, ...(calls.length ? { tool_calls: calls } : {}) })
-      continue
-    }
-    for (const part of message.content)
-      if (part.type === 'tool-result')
-        messages.push({
-          type: 'tool',
-          content: part.result,
-          tool_call_id: part.id,
-          name: names.get(part.id) ?? 'unknown',
-          ...(part.isError ? { status: 'error' as const } : {}),
-        })
-    if (text !== '') messages.push({ type: 'human', content: text })
-  }
-  return messages
+    const results = toolMessages(message.content, names)
+    return text === '' ? results : [...results, { type: 'human' as const, content: text }]
+  })
+}
+
+function aiMessage(message: ProviderMessage): LangGraphMessage {
+  const calls = message.content.flatMap(part =>
+    part.type === 'tool-call' ? [{ id: part.id, name: part.name, args: part.arguments }] : [],
+  )
+  return { type: 'ai', content: textOf(message), ...(calls.length ? { tool_calls: calls } : {}) }
+}
+
+/** The tool messages of the tool results in `parts`. `names` has the tool of each call. */
+function toolMessages(
+  parts: readonly ContentPart[],
+  names: ReadonlyMap<string, string>,
+): LangGraphMessage[] {
+  return parts.flatMap(part =>
+    part.type === 'tool-result'
+      ? [
+          {
+            type: 'tool' as const,
+            content: part.result,
+            tool_call_id: part.id,
+            name: names.get(part.id) ?? 'unknown',
+            ...(part.isError ? { status: 'error' as const } : {}),
+          },
+        ]
+      : [],
+  )
 }
 
 async function makeClient(config: LangGraphAgentConfig): Promise<LangGraphClient> {
@@ -123,10 +134,7 @@ export class LangGraphAgent implements Agent {
     const tools = { tools: config.tools ?? [] }
     return runAgentTurn(input, options, tools, async function* (turn: AgentTurn) {
       const client = await getClient()
-      const definitions: JsonObject[] = turn.definitions.map(tool => ({
-        type: 'function',
-        function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
-      }))
+      const definitions = definitionsOf(turn)
       const maxRuns = config.maxRuns ?? 8
       let next = messages
       for (let run = 1; ; run++) {
@@ -134,14 +142,7 @@ export class LangGraphAgent implements Agent {
         const local: LocalCall[] = []
         let text = ''
         const hooks: RunHooks = { text: piece => (text += piece), local: call => local.push(call) }
-        const payload = {
-          input:
-            definitions.length > 0 ? { messages: next, tools: definitions } : { messages: next },
-          streamMode: ['messages-tuple' as const],
-          signal: turn.signal,
-          // The server stops the run when the stream closes, so a stop ends the remote work.
-          onDisconnect: 'cancel' as const,
-        }
+        const payload = payloadOf(next, definitions, turn.signal)
         const stream =
           threadId === null
             ? client.runs.stream(null, config.assistantId, payload)
@@ -149,19 +150,7 @@ export class LangGraphAgent implements Agent {
         yield* runEvents(stream, turn, hooks)
         if (local.length === 0 || turn.signal.aborted) return
         const results = yield* turn.runTools()
-        const answers: LangGraphMessage[] = results.flatMap(part =>
-          part.type === 'tool-result'
-            ? [
-                {
-                  type: 'tool' as const,
-                  content: part.result,
-                  tool_call_id: part.id,
-                  name: local.find(call => call.id === part.id)?.name ?? 'unknown',
-                  ...(part.isError ? { status: 'error' as const } : {}),
-                },
-              ]
-            : [],
-        )
+        const answers = toolMessages(results, new Map(local.map(call => [call.id, call.name])))
         // A thread keeps the AI message of the run; a stateless run needs it again.
         next =
           threadId === null
@@ -171,6 +160,22 @@ export class LangGraphAgent implements Agent {
     })
   }
 }
+
+/** The Foreman tools of the turn, as OpenAI function definitions. */
+const definitionsOf = (turn: AgentTurn): JsonObject[] =>
+  turn.definitions.map(tool => ({
+    type: 'function',
+    function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
+  }))
+
+/** The payload of one run. */
+const payloadOf = (messages: LangGraphMessage[], tools: JsonObject[], signal: AbortSignal) => ({
+  input: tools.length > 0 ? { messages, tools } : { messages },
+  streamMode: ['messages-tuple' as const],
+  signal,
+  // The server stops the run when the stream closes, so a stop ends the remote work.
+  onDisconnect: 'cancel' as const,
+})
 
 interface LocalCall {
   id: string
