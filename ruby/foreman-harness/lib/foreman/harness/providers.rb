@@ -63,6 +63,10 @@ module Foreman
 
       OLLAMA_URL = "http://localhost:11434/v1"
 
+      # The stop reasons of a whole answer. With another reason, or with none, the answer can be cut.
+      WHOLE = %w[tool_use end_turn pause_turn stop tool_calls function_call eos].freeze
+      private_constant :WHOLE
+
       # A `provider_for` for the Runtime: it builds the provider of an agent from its `provider`
       # resource, with the key from the vault (`credentialRef`).
       def self.provider_for(vault, transport: HTTP)
@@ -137,6 +141,13 @@ module Foreman
 
       def result_text(part) = part["error"] ? "Error: #{part['error']}" : JSON.generate(part["result"])
 
+      # A call with no arguments looks the same as a call that the end of the answer cut.
+      def check_not_cut(name, text, stop_reason)
+        return if WHOLE.include?(stop_reason) || !text.strip.empty?
+
+        raise ProviderError, "The answer stopped before the arguments of the tool #{name}."
+      end
+
       # The arguments of a tool call. A cut answer has a part of the JSON.
       def parse_arguments(name, text)
         value = text.to_s.strip.empty? ? {} : JSON.parse(text)
@@ -193,7 +204,10 @@ module Foreman
       # The answer of the provider from the data that the stream gave.
       def answer(state)
         usage = state[:usage]
-        { "parts" => state[:blocks].compact.filter_map { |block| part_of(block) }, "stopReason" => state[:stop_reason],
+        blocks = state[:blocks].compact
+        last = blocks.last # A block that has another one after it is whole.
+        check_not_cut(last["name"], last["json"], state[:stop_reason]) if last && last["type"] == "tool_use" && last["input"].to_h.empty?
+        { "parts" => blocks.filter_map { |block| part_of(block) }, "stopReason" => state[:stop_reason],
           "usage" => { "inputTokens" => usage["input"] + usage["cacheRead"] + usage["cacheWrite"],
                        "outputTokens" => usage["output"], "cacheReadTokens" => usage["cacheRead"],
                        "cacheWriteTokens" => usage["cacheWrite"] } }
@@ -297,6 +311,7 @@ module Foreman
         usage = state[:usage]
         parts = text.empty? ? [] : [{ "type" => "text", "text" => text }]
         state[:calls].compact.each do |call|
+          check_not_cut(call["name"], call["arguments"], state[:stop_reason])
           parts << { "type" => "tool-use", "id" => call["id"], "name" => call["name"],
                      "arguments" => parse_arguments(call["name"], call["arguments"]) }
         end

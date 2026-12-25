@@ -160,6 +160,48 @@ class ProvidersTest < Minitest::Test
     end
   end
 
+  # The answer of the Anthropic provider for the pieces of the input of a tool call, and its stop reason.
+  def anthropic_call(pieces, reason, more: [])
+    start = { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "t", name: "time", input: {} } }
+    deltas = pieces.map { |piece| { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: piece } } }
+    stop = [{ type: "content_block_stop", index: 0 }, *more, { type: "message_delta", delta: { stop_reason: reason } }, { type: "message_stop" }]
+    transport = events(*[start, *deltas, *stop].map { |event| JSON.generate(event) })
+    H::AnthropicProvider.new(api_key: "k", transport: transport).chat(REQUEST, H::CancelSignal.new)["parts"][0]["arguments"]
+  end
+
+  def openai_call(arguments, reason)
+    call = { index: 0, id: "c", function: { name: "time", arguments: arguments } }
+    chunks = [{ choices: [{ delta: { tool_calls: [call] } }] }, { choices: [{ delta: {}, finish_reason: reason }] }]
+    transport = events(*chunks.map { |chunk| JSON.generate(chunk) }, "[DONE]")
+    H::OpenAIProvider.new(api_key: "k", transport: transport).chat(REQUEST, H::CancelSignal.new)["parts"][0]["arguments"]
+  end
+
+  def test_a_call_with_no_arguments_in_an_answer_that_can_be_cut_is_an_error
+    message = "The answer stopped before the arguments of the tool time."
+    ["max_tokens", "model_context_window_exceeded", "refusal", "stop_sequence", "new", nil].each do |reason|
+      [[], [""], [" "]].each do |pieces|
+        error = assert_raises(H::ProviderError, "anthropic #{reason.inspect} #{pieces}") { anthropic_call(pieces, reason) }
+        assert_equal message, error.message
+      end
+    end
+    ["length", "content_filter", "error", "abort", "new", nil].each do |reason|
+      ["", " "].each do |arguments|
+        error = assert_raises(H::ProviderError, "openai #{reason.inspect}") { openai_call(arguments, reason) }
+        assert_equal message, error.message
+      end
+    end
+  end
+
+  def test_the_arguments_of_a_whole_call_stay
+    %w[tool_use end_turn pause_turn].each { |reason| assert_equal({}, anthropic_call([], reason)) }
+    %w[stop tool_calls function_call eos].each { |reason| assert_equal({}, openai_call("", reason)) }
+    assert_equal({ "a" => 1 }, anthropic_call(['{"a"', ": 1}"], "max_tokens"))
+    assert_equal({ "a" => 1 }, openai_call('{"a": 1}', "length"))
+    # A block that has another one after it is whole.
+    more = [{ type: "content_block_start", index: 1, content_block: { type: "text", text: +"" } }]
+    assert_equal({}, anthropic_call([], "max_tokens", more: more))
+  end
+
   def failing(body)
     lambda do |*_, &block|
       block.call(body)
