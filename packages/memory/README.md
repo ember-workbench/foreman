@@ -75,8 +75,9 @@ Client or PGlite. The package has no runtime dependency on a driver.
 
 ### Scribe
 
-Scribe is not on npm yet. **The shape of the Scribe client in this adapter is a guess** (ADR
-0073). When Scribe is on npm, the adapter will change to fit the real client.
+Scribe (`@scribe-ts/*` 1.1.0) is on npm now, but no one has checked this adapter against it.
+**The shape of the Scribe client in this adapter is still a guess** (ADR 0073). A later change
+will check the adapter against the real client, and change it to fit.
 
 ```ts
 import { scribeMemoryStore } from '@foreman-ts/memory/scribe'

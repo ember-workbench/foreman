@@ -29,3 +29,10 @@ injection on a structural type.
 
 When Scribe is on npm, the adapter must be checked against the real client, and this ADR and
 `src/scribe.ts` must change to fit it.
+
+## Change, 2026-12-24
+
+Scribe is on npm now: `npm view` shows the `@scribe-ts/*` packages at 1.1.0 (for example
+`@scribe-ts/core`, `@scribe-ts/server` and `@scribe-ts/postgres`). No one has checked the
+adapter against them yet. The shape of `ScribeClient` is still a guess. The consequence above
+stays: a later change must check the adapter and change this ADR and `src/scribe.ts` to fit.
