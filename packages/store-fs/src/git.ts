@@ -8,10 +8,13 @@ import { promisify } from 'node:util'
 import { SkillStoreError, byName, isSkillName, parseSkill, sameSkill } from '@foreman-ts/skills'
 import type { SkillStore, SkillVersion, StoredSkill } from '@foreman-ts/skills'
 import { fromFolder } from '@foreman-ts/skills/skill-md'
-import { readSkillFolder, skillFolderNames, writeSkillFolder } from './folder'
+import { hasSkill, readSkillFolder, skillFolderNames, writeSkillFolder } from './folder'
 import { serial } from './serial'
 
 const run = promisify(execFile)
+
+/** An entry of `git ls-tree` for a file, not for a symbolic link (mode 120000) or a submodule. */
+const PLAIN_FILE = /^100\d{3} blob [0-9a-f]+\t([^]+)$/
 
 export interface GitSkillStoreOptions {
   /** The folder of the repository (or a folder in it). The git commands run here. */
@@ -27,22 +30,53 @@ export interface GitSkillStoreOptions {
 }
 
 export interface GitSkillStore extends SkillStore {
-  versions(name: string): Promise<(SkillVersion & { commit: string })[]>
+  versions(name: string): Promise<GitSkillVersion[]>
+}
+
+type GitSkillVersion = SkillVersion & { commit: string }
+
+interface LogCommit {
+  commit: string
+  updatedAt: string
+  deleted: boolean
+}
+
+/** The commits in the output of `git log --name-status`. `deleted`: the commit deletes `skillMd`. */
+function commitsIn(log: string, skillMd: string): LogCommit[] {
+  const commits: LogCommit[] = []
+  for (const line of log.split('\n')) {
+    const head = /^commit ([0-9a-f]+) (\S+)$/.exec(line)
+    if (head) commits.push({ commit: head[1] ?? '', updatedAt: head[2] ?? '', deleted: false })
+    const last = commits.at(-1)
+    if (last && line === `D\t${skillMd}`) last.deleted = true
+  }
+  return commits
+}
+
+/** The versions of a skill: its commits, without the commits that delete `SKILL.md`. */
+function versionsIn(log: string, skillMd: string): GitSkillVersion[] {
+  return commitsIn(log, skillMd)
+    .filter(item => !item.deleted)
+    .map((item, index) => ({
+      version: index + 1,
+      commit: item.commit,
+      updatedAt: new Date(item.updatedAt).toISOString(),
+    }))
 }
 
 /** Makes a store on a git repository. It throws `SkillStoreError` when `dir` is not in one. */
 export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitSkillStore> {
   const program = options.git ?? 'git'
-  const folder = posix.normalize(options.folder ?? '.')
+  const folder = posix.join(options.folder ?? '.', '.').replace(/(?<=.)\/$/, '')
   const root = join(options.dir, folder)
   const queue = serial()
   const identity = options.author
     ? ['-c', `user.name=${options.author.name}`, '-c', `user.email=${options.author.email}`]
     : []
 
-  async function git(args: string[]): Promise<string> {
+  async function git(args: string[], config: string[] = []): Promise<string> {
     try {
-      const { stdout } = await run(program, args, {
+      const { stdout } = await run(program, [...config, ...args], {
         cwd: options.dir,
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
@@ -69,61 +103,52 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
   const prefix = (await git(['rev-parse', '--show-prefix'])).trim()
   const rel = (name: string) => (folder === '.' ? name : `${folder}/${name}`)
 
-  async function versionsOf(name: string): Promise<(SkillVersion & { commit: string })[]> {
+  const hasCommit = () =>
+    git(['rev-parse', '--verify', '-q', 'HEAD']).then(
+      () => true,
+      () => false,
+    )
+
+  async function versionsOf(name: string): Promise<GitSkillVersion[]> {
     if (!isSkillName(name)) return []
     let out: string
     try {
-      out = await git([
-        'log',
-        '--reverse',
-        '--no-renames',
-        '--name-status',
-        '--format=commit %H %cI',
-        '--',
-        `${rel(name)}/`,
-      ])
-    } catch {
+      out = await git(
+        [
+          'log',
+          '--reverse',
+          '--no-renames',
+          '--name-status',
+          '--format=commit %H %cI',
+          '--',
+          `${rel(name)}/`,
+        ],
+        // Without this, git writes a path that is not ASCII with quotes and escapes.
+        ['-c', 'core.quotePath=false'],
+      )
+    } catch (error) {
       // A repository with no commit has no log.
+      if (await hasCommit()) throw error
       return []
     }
-    const skillMd = posix.join(prefix, rel(name), 'SKILL.md')
-    const commits: { commit: string; updatedAt: string; deleted: boolean }[] = []
-    for (const line of out.split('\n')) {
-      const head = /^commit ([0-9a-f]+) (\S+)$/.exec(line)
-      if (head) {
-        commits.push({ commit: head[1] ?? '', updatedAt: head[2] ?? '', deleted: false })
-        continue
-      }
-      const last = commits.at(-1)
-      if (last && line === `D\t${skillMd}`) last.deleted = true
-    }
-    return commits
-      .filter(item => !item.deleted)
-      .map((item, index) => ({
-        version: index + 1,
-        commit: item.commit,
-        updatedAt: new Date(item.updatedAt).toISOString(),
-      }))
+    return versionsIn(out, posix.join(prefix, rel(name), 'SKILL.md'))
   }
 
   async function readAt(commit: string, name: string) {
-    const list = await git(['ls-tree', '-r', '-z', '--name-only', commit, '--', `${rel(name)}/`])
+    const list = await git(['ls-tree', '-r', '-z', commit, '--', `${rel(name)}/`])
     const files: Record<string, string> = {}
     const base = `${rel(name)}/`
-    for (const path of list.split('\0').filter(item => item !== '')) {
+    for (const entry of list.split('\0')) {
+      const [, path] = PLAIN_FILE.exec(entry) ?? []
+      if (path === undefined) continue
       files[path.slice(base.length)] = await git(['cat-file', 'blob', `${commit}:./${path}`])
     }
     return fromFolder(files, { path: `${rel(name)}/SKILL.md` })
   }
 
   async function current(name: string): Promise<StoredSkill | undefined> {
-    if (!isSkillName(name)) return undefined
+    if (!(await hasSkill(root, name))) return undefined
     const path = join(root, name)
-    try {
-      await stat(join(path, 'SKILL.md'))
-    } catch {
-      return undefined
-    }
     const skill = await readSkillFolder(path)
     const last = (await versionsOf(name)).at(-1)
     if (last) return { skill, version: last.version, updatedAt: last.updatedAt }
@@ -131,11 +156,17 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
     return { skill, version: 1, updatedAt: mtime.toISOString() }
   }
 
+  /** True when a file of the skill is not in the last commit. It takes no lock in the repository. */
+  async function isDirty(name: string): Promise<boolean> {
+    const args = ['status', '--porcelain', '--untracked-files=all', '--', rel(name)]
+    return (await git(args, ['--no-optional-locks'])).trim() !== ''
+  }
+
   async function commit(name: string, message: string): Promise<void> {
     await git(['add', '-A', '--', rel(name)])
     const staged = await git(['diff', '--cached', '--name-only', '--', rel(name)])
     if (staged.trim() === '') return
-    await git([...identity, 'commit', '-q', '-m', message, '--', rel(name)])
+    await git(['commit', '-q', '-m', message, '--', rel(name)], identity)
   }
 
   return {
@@ -170,9 +201,13 @@ export async function gitSkillStore(options: GitSkillStoreOptions): Promise<GitS
       return queue(async () => {
         const skill = parseSkill(input, 'git store')
         const now = await current(skill.name)
-        if (now && sameSkill(now.skill, skill)) return now
-        await mkdir(root, { recursive: true })
-        await writeSkillFolder(join(root, skill.name), skill)
+        if (now && sameSkill(now.skill, skill)) {
+          // The files can be the same with no commit: the commit of an earlier put failed.
+          if (!(await isDirty(skill.name))) return now
+        } else {
+          await mkdir(root, { recursive: true })
+          await writeSkillFolder(join(root, skill.name), skill)
+        }
         await commit(skill.name, `${now ? 'Update' : 'Add'} skill ${skill.name}`)
         return (await current(skill.name)) as StoredSkill
       })
