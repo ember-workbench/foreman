@@ -82,12 +82,28 @@ function jsonOf(value: unknown): JsonValue {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number') return value
   if (Array.isArray(value)) return value.map(jsonOf)
-  if (isObject(value)) {
-    const out: Record<string, JsonValue> = {}
-    for (const [key, item] of Object.entries(value)) out[key] = jsonOf(item)
-    return out
+  if (!isObject(value)) return null
+  const out: Record<string, JsonValue> = {}
+  for (const [key, item] of Object.entries(value)) out[key] = jsonOf(item)
+  return out
+}
+
+/** The relationship of a JSON:API value, or null when it has no `data`. */
+function relationshipOf(relationship: unknown): ApiRelationship | null {
+  if (!isObject(relationship) || !('data' in relationship)) return null
+  const data = relationship['data']
+  if (Array.isArray(data)) return { data: data.flatMap(item => refOf(item) ?? []) }
+  return { data: data === null ? null : refOf(data) }
+}
+
+/** The relationships of a resource object. */
+function relationshipsOf(source: Record<string, unknown>): Record<string, ApiRelationship> {
+  const relationships: Record<string, ApiRelationship> = {}
+  for (const [name, relationship] of Object.entries(source)) {
+    const parsed = relationshipOf(relationship)
+    if (parsed !== null) relationships[name] = parsed
   }
-  return null
+  return relationships
 }
 
 /** The resource object of a value, or null when it is not one. */
@@ -98,42 +114,48 @@ export function recordOf(value: unknown): ApiRecord | null {
   if (isObject(value['attributes']))
     for (const [key, item] of Object.entries(value['attributes'])) attributes[key] = jsonOf(item)
   const record: ApiRecord = { ...ref, attributes }
-  if (isObject(value['relationships'])) {
-    const relationships: Record<string, ApiRelationship> = {}
-    for (const [name, relationship] of Object.entries(value['relationships'])) {
-      if (!isObject(relationship) || !('data' in relationship)) continue
-      const data = relationship['data']
-      relationships[name] = {
-        data: Array.isArray(data)
-          ? data.flatMap(item => refOf(item) ?? [])
-          : data === null
-            ? null
-            : refOf(data),
-      }
-    }
-    record.relationships = relationships
-  }
+  if (isObject(value['relationships']))
+    record.relationships = relationshipsOf(value['relationships'])
   return record
+}
+
+/** The fields of `keys` that are texts. */
+function textsOf<K extends string>(source: Record<string, unknown>, keys: readonly K[]) {
+  const out: Partial<Record<K, string>> = {}
+  for (const key of keys) {
+    const value = source[key]
+    if (typeof value === 'string') out[key] = value
+  }
+  return out
 }
 
 function errorsOf(body: unknown): ApiErrorObject[] {
   if (!isObject(body) || !Array.isArray(body['errors'])) return []
   return body['errors'].filter(isObject).map(error => {
-    const out: ApiErrorObject = {}
-    for (const key of ['status', 'code', 'title', 'detail'] as const) {
-      const value = error[key]
-      if (typeof value === 'string') out[key] = value
-    }
+    const out: ApiErrorObject = textsOf(error, ['status', 'code', 'title', 'detail'])
     const source = error['source']
-    if (isObject(source)) {
-      out.source = {}
-      for (const key of ['pointer', 'header', 'parameter'] as const) {
-        const value = source[key]
-        if (typeof value === 'string') out.source[key] = value
-      }
-    }
+    if (isObject(source)) out.source = textsOf(source, ['pointer', 'header', 'parameter'])
     return out
   })
+}
+
+/** The value of JSON text. An empty body, or a body that is not JSON, gives null. */
+function parsedOrNull(text: string): unknown {
+  if (text === '') return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+/** Why a request did not reach the server. */
+function reasonOf(error: unknown): string {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error
+  // A host name with two addresses gives one error for each, in an error with no message.
+  if (cause instanceof AggregateError && cause.message === '')
+    return cause.errors.map(reasonOf).join(', ')
+  return cause instanceof Error ? cause.message : String(cause)
 }
 
 /** The JSON:API client. */
@@ -167,19 +189,22 @@ export class ForemanApi {
   ): Promise<unknown> {
     const init: RequestInit = { method, headers: this.headers(body !== undefined) }
     if (body !== undefined) init.body = JSON.stringify(body)
-    const response = await this.fetch(`${this.baseUrl}${path}`, init)
-    const text = await response.text()
-    let parsed: unknown = null
-    if (text !== '') {
-      try {
-        parsed = JSON.parse(text)
-      } catch {
-        parsed = null
-      }
-    }
+    const response = await this.#send(path, init)
+    const parsed = parsedOrNull(await response.text())
     if (response.status === 404 && options.notFound === 'null') return undefined
     if (!response.ok) throw new ApiError(response.status, errorsOf(parsed), `${method} ${path}`)
     return parsed
+  }
+
+  /** Sends a request. A server that does not answer gives an error with its URL and the cause. */
+  async #send(path: string, init: RequestInit): Promise<Response> {
+    try {
+      return await this.fetch(`${this.baseUrl}${path}`, init)
+    } catch (error) {
+      throw new Error(`The CLI cannot reach the server ${this.baseUrl}: ${reasonOf(error)}`, {
+        cause: error,
+      })
+    }
   }
 
   #record(body: unknown, request: string): ApiRecord {
