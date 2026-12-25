@@ -126,15 +126,22 @@ function callEvent(message: Json): RealtimeEvent | null {
   }
 }
 
-/** Makes the peer connection. When the browser has no WebRTC, it stops the microphone. */
+/**
+ * Makes the peer connection and the level of the microphone. When one of them fails (no WebRTC,
+ * no audio context), it stops the microphone and closes the connection.
+ */
 function connectionFor(
   microphone: MediaStreamLike,
   make: () => PeerConnectionLike,
-): PeerConnectionLike {
+  analyse: (stream: MediaStreamLike) => ClosableAmplitude,
+): { pc: PeerConnectionLike; input: ClosableAmplitude } {
+  let pc: PeerConnectionLike | null = null
   try {
-    return make()
+    pc = make()
+    return { pc, input: analyse(microphone) }
   } catch (error) {
     for (const track of microphone.getTracks()) track.stop()
+    pc?.close()
     throw error
   }
 }
@@ -210,9 +217,8 @@ export function openAIRealtimeWebRTC(options: OpenAIRealtimeWebRTCOptions): Real
   return {
     async connect({ signal } = {}) {
       const microphone = await getUserMedia({ audio: true })
-      const pc = connectionFor(microphone, makeConnection)
+      const { pc, input } = connectionFor(microphone, makeConnection, analyse)
       const events = new Listeners<RealtimeEvent>()
-      const input = analyse(microphone)
       const remote = remoteAudio(pc, analyse, play)
       let closed = false
       /** The answer that the server makes now, between response.created and response.done. */

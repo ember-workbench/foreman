@@ -237,6 +237,22 @@ describe('openAIRealtimeWebRTC', () => {
     expect(microphone.stopped).toBe(true)
   })
 
+  it('stops the microphone and closes the call when the level of the microphone fails', async () => {
+    const connections = FakePeerConnection.connections()
+    const microphone = new FakeMediaStream()
+    const voice = openAIRealtimeWebRTC({
+      apiKey: 'ek_123',
+      getUserMedia: async () => microphone,
+      peerConnection: connections.factory,
+      analyse: () => {
+        throw new Error('No audio context')
+      },
+    })
+    await expect(voice.connect()).rejects.toThrow('No audio context')
+    expect(microphone.stopped).toBe(true)
+    expect(connections.last?.closed).toBe(true)
+  })
+
   it('fails when the signal aborts while the data channel opens', async () => {
     const { voice, connections, microphone } = setup()
     const abort = new AbortController()

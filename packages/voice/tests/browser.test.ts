@@ -117,6 +117,23 @@ describe('browserMicrophone', () => {
     expect(log).toContain('close')
   })
 
+  it('stops the track when the recorder does not start', async () => {
+    const { context, log } = fakeContext()
+    const { stream, stopped } = fakeStream()
+    const recorder = new FakeRecorder()
+    recorder.start = () => {
+      throw new Error('No codec')
+    }
+    const microphone = browserMicrophone({
+      getUserMedia: async () => stream,
+      context: () => context,
+      recorder: () => recorder,
+    })
+    await expect(microphone.record()).rejects.toThrow('No codec')
+    expect(stopped).toEqual(['track'])
+    expect(log).toContain('close')
+  })
+
   it('stops the track when the browser gives no audio context', async () => {
     const { stream, stopped } = fakeStream()
     const microphone = browserMicrophone({

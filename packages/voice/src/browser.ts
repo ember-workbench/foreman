@@ -130,7 +130,12 @@ export function browserMicrophone(options: BrowserMicrophoneOptions = {}): Micro
         void context.close()
       }
       signal?.addEventListener('abort', close, { once: true })
-      recorder.start()
+      try {
+        recorder.start()
+      } catch (error) {
+        close()
+        throw error
+      }
       return {
         amplitude: level,
         async stop() {
