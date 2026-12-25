@@ -209,7 +209,7 @@ function parseEvent(text: string): JsonObject | null {
 
 /** The message of the error of an event, or null when the event has no error. */
 function errorMessage(data: JsonObject): string | null {
-  if (typeof data.error === 'string') return data.error
+  if (typeof data.error === 'string') return data.error || null
   if (!isObject(data.error)) return null
   return str(data.error.message) || JSON.stringify(data.error)
 }
@@ -259,10 +259,15 @@ function readChoice(data: JsonObject, state: StreamState): string {
   return out
 }
 
-/** The arguments of a partial call, or undefined when they are not a JSON object. */
-function callArguments(call: PartialCall, repair: boolean): JsonObject | undefined {
+/**
+ * The arguments of a partial call, or undefined when they are not a JSON object. The token limit
+ * can cut them (`cut`). A repair would close them, and empty arguments would be an empty object:
+ * the tool would run with a part of its input.
+ */
+function callArguments(call: PartialCall, repair: boolean, cut: boolean): JsonObject | undefined {
   if (typeof call.args !== 'string') return call.args
-  return repair ? repairArguments(call.args) : strictArguments(call.args)
+  if (cut && call.args.trim() === '') return undefined
+  return repair && !cut ? repairArguments(call.args) : strictArguments(call.args)
 }
 
 /** The tool calls of the stream, and the number of them. Gives an error chunk for a bad call. */
@@ -271,12 +276,9 @@ function* callChunks(
   ended: { calls: TextToolCall[] },
   options: ParseOptions,
 ): Generator<ProviderChunk, number> {
-  // The token limit can cut the arguments. A repair would close them, and the tool would run with
-  // a part of its input.
-  const repair = Boolean(options.repairTools) && state.finish !== 'length'
   let count = 0
   for (const call of state.calls.values()) {
-    const args = callArguments(call, repair)
+    const args = callArguments(call, Boolean(options.repairTools), state.finish === 'length')
     if (!args) {
       yield* streamError(`The arguments of the tool call ${call.name} are not JSON: ${call.args}`)
       return -1

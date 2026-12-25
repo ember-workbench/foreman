@@ -76,6 +76,23 @@ describe('the edges of the stream parser', () => {
     expect(almost[0]).toMatchObject({ type: 'tool-call', arguments: { path: 'a' } })
   })
 
+  it('runs no call when the token limit came before its arguments', async () => {
+    for (const asked of [withTools, request])
+      expect(await run([write(''), choice({}, 'length')], undefined, asked)).toEqual([
+        { type: 'error', message: 'The arguments of the tool call write are not JSON: ' },
+        { type: 'finish', reason: 'error' },
+      ])
+    const none = await run([write(''), choice({}, 'tool_calls')], undefined, withTools)
+    expect(none[0]).toMatchObject({ type: 'tool-call', arguments: {} })
+  })
+
+  it('reads an event with an empty error text', async () => {
+    expect(await run([{ ...choice({ content: 'a' }, 'stop'), error: '' }])).toEqual([
+      { type: 'text-delta', text: 'a' },
+      { type: 'finish', reason: 'stop' },
+    ])
+  })
+
   it('gives the text of an error that is a string', async () => {
     expect(await run([choice({ content: 'a' }), { error: 'model runner stopped' }])).toEqual([
       { type: 'text-delta', text: 'a' },
