@@ -68,6 +68,48 @@ describe('pgvectorMemoryStore on PGlite', () => {
     expect(index.rows[0]?.indexdef).toContain('USING hnsw (embedding vector_cosine_ops)')
   })
 
+  it('finds the memories of a small scope when Postgres reads the vector index', async () => {
+    const store = await pgvectorMemoryStore(options())
+    const other = { user: 'u2' }
+    await store.add([
+      ...Array.from({ length: 100 }, (_, i) => ({ text: `green tea ${i}`, scope: other })),
+      { id: 'mine', text: 'The dog Rex likes tea', scope: { user: 'u1' } },
+    ])
+    // A large table: a sort of each row costs more than the index.
+    await db.exec('SET enable_sort = off; SET enable_seqscan = off')
+    try {
+      const hits = await store.search('green tea', { scope: { user: 'u1' } })
+      expect(hits.map(hit => hit.memory.id)).toEqual(['mine'])
+      expect(await store.search('green tea', { limit: 3 })).toHaveLength(3)
+    } finally {
+      await db.exec('RESET enable_sort; RESET enable_seqscan')
+    }
+  })
+
+  it('writes nothing for an empty list, and the scope and the metadata of each memory', async () => {
+    const seen: unknown[][] = []
+    const client: PgQueryable = {
+      query: async (_sql, params = []) => {
+        seen.push(params)
+        return { rows: [] }
+      },
+    }
+    const embedder = new HashEmbedder({ dimensions: 2 })
+    const clock = () => new Date('2026-12-04T10:00:00.000Z')
+    const store = await pgvectorMemoryStore({ client, embedder, clock, migrate: false })
+    expect(await store.add([])).toEqual([])
+    expect(seen).toEqual([])
+    await store.add([
+      { id: 'a', text: 'tea', scope: { session: 's', user: 'u', agent: 'g' }, metadata: { n: 1 } },
+      { id: 'b', text: 'tea' },
+    ])
+    const [params] = seen
+    const at = '2026-12-04T10:00:00.000Z'
+    expect(params?.slice(0, 6)).toEqual(['a', 'tea', 's', 'u', 'g', '{"n":1}'])
+    expect(params?.slice(7, 14)).toEqual([at, 'b', 'tea', null, null, null, '{}'])
+    expect(params?.at(-1)).toBe(at)
+  })
+
   it('refuses a table name that is not a plain SQL name', async () => {
     await expect(pgvectorMemoryStore({ ...options(), table: 'x; DROP TABLE y' })).rejects.toThrow(
       TypeError,
