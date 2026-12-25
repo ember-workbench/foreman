@@ -41,8 +41,8 @@ export interface ContextInput {
 const byName = (a: { name: string }, b: { name: string }) =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0
 
-/** Makes the request of one step of a turn. */
-export function buildRequest(input: ContextInput): ProviderRequest {
+/** The system blocks: the instructions with the rules, the skill index and the summary. */
+function systemBlocks(input: ContextInput): SystemBlock[] {
   const head = [input.instructions?.trim(), DATA_NOTE]
   if (input.rules?.length)
     head.push(
@@ -60,7 +60,12 @@ export function buildRequest(input: ContextInput): ProviderRequest {
       text: `# Summary of the earlier conversation\n\n${input.summary}`,
       cache: true,
     })
+  return system
+}
 
+/** Makes the request of one step of a turn. */
+export function buildRequest(input: ContextInput): ProviderRequest {
+  const system = systemBlocks(input)
   const messages = input.history.map(({ role, content }, index): ProviderMessage => {
     const message: ProviderMessage = { role, content }
     if (index === input.history.length - 1) message.cache = true

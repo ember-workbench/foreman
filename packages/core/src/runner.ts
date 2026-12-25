@@ -19,6 +19,16 @@ import { TURN_STATES } from '@foreman-ts/protocol'
 import { ToolCallMachine, TurnMachine } from '@foreman-ts/machines'
 import type { Budget, ModelPrice, TokenUsage } from './budget'
 import { costOf } from './budget'
+import type { CallGate, CallState } from './calls'
+import {
+  abortError,
+  addTotals,
+  decideCall,
+  messageOf,
+  newResult,
+  resultPart,
+  untilAborted,
+} from './calls'
 import { HOSTED_MODEL_PRICES, MODEL_PRICES, priceOf } from './prices'
 import type { ContextRule, SkillEntry } from './context'
 import { buildRequest } from './context'
@@ -183,11 +193,15 @@ export interface Agent {
 
 const DEFAULT_RETRY: RetryOptions = { maxRetries: 2, baseDelayMs: 1000, maxDelayMs: 30_000 }
 
-function abortError(): Error {
-  const error = new Error('The operation was aborted')
-  error.name = 'AbortError'
-  return error
+/** The wait before the next attempt, or null when there is no next attempt. */
+function retryWait(retry: RetryOptions, attempt: number, retryAfter: number | undefined) {
+  if (retryAfter === undefined || attempt > retry.maxRetries) return null
+  const backoff = retry.baseDelayMs * 2 ** (attempt - 1)
+  return Math.min(retry.maxDelayMs, Math.max(retryAfter, backoff))
 }
+
+/** The longest wait of a timer, about 24 days. A longer one ends at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1
 
 function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -204,41 +218,6 @@ function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
-/** Waits for the promise, or rejects when the signal aborts. */
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(abortError())
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(abortError())
-    signal.addEventListener('abort', onAbort, { once: true })
-    promise.then(
-      value => {
-        signal.removeEventListener('abort', onAbort)
-        resolve(value)
-      },
-      (error: unknown) => {
-        signal.removeEventListener('abort', onAbort)
-        reject(error)
-      },
-    )
-  })
-}
-
-/** A reason for the `deny` event: a name of 1 to 256 characters. */
-const reasonName = (reason: string | undefined) => reason?.trim().slice(0, 256) || 'user'
-
-const DENIED = {
-  policy: 'The policy denies this call.',
-  noApprover: 'This call needs an approval, and nobody can approve it.',
-  user: (reason: string) => `The user denied this call (${reason}).`,
-}
-
-/** One call of the step and what happened to it. */
-interface CallState {
-  request: ToolCallRequest
-  machine: ToolCallMachine
-  outcome: ToolOutcome | null
-}
-
 /** One step: what the model gave. */
 interface StepOutput {
   /** The thinking blocks. A signature ends a block. */
@@ -248,6 +227,14 @@ interface StepOutput {
   finish: FinishReason | null
   error: string | null
 }
+
+const newStep = (): StepOutput => ({
+  thinking: [],
+  text: '',
+  calls: [],
+  finish: null,
+  error: null,
+})
 
 /** What one attempt of a request has seen. */
 interface AttemptState {
@@ -326,16 +313,7 @@ export class TurnRunner {
       tools instanceof ToolRouter
         ? tools
         : new ToolRouter(tools, config.trim ? { trim: config.trim } : {})
-    this.#result = {
-      state: 'pending',
-      finishReason: null,
-      error: null,
-      messages: [],
-      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
-      costUsd: 0,
-      steps: 0,
-      summary: input.summary ?? null,
-    }
+    this.#result = newResult(input, 0)
   }
 
   get #signal(): AbortSignal {
@@ -353,6 +331,18 @@ export class TurnRunner {
     this.#check(call.machine, `tool call ${id}`, event)
     call.machine.send(event, ...args)
     return { type: 'machine', machine: 'tool-call', id, event, args }
+  }
+
+  /** What the approval of a call needs from the turn. */
+  #gate(): CallGate {
+    return {
+      turnId: this.input.turnId,
+      router: this.#router,
+      approve: this.#options.approve,
+      signal: this.#signal,
+      turnEvent: (event, ...args) => this.#turnEvent(event, ...args),
+      callEvent: (call, event, ...args) => this.#callEvent(call, event, ...args),
+    }
   }
 
   #check(machine: TurnMachine | ToolCallMachine, name: string, event: string): void {
@@ -396,7 +386,7 @@ export class TurnRunner {
               this.#timedOut = true
               this.#controller.abort()
             },
-            Math.min(...timeouts),
+            Math.min(MAX_TIMER_MS, ...timeouts),
           )
         : undefined
     try {
@@ -450,36 +440,42 @@ export class TurnRunner {
     return content.length > 0 ? { role: 'assistant', content } : null
   }
 
+  #failTurn(message: string): AgentEvent {
+    this.#result.error = message
+    return this.#turnEvent('fail', message)
+  }
+
+  /** Adds the assistant message of a step to the turn and to the next request. */
+  *#answer(step: StepOutput, messages: ProviderMessage[]): Generator<AgentEvent> {
+    const assistant = this.#stepMessage(step)
+    if (!assistant) return
+    messages.push(assistant)
+    yield this.#addMessage(assistant)
+  }
+
   async *#loop(): AsyncGenerator<AgentEvent> {
     const messages = [...(yield* this.#startHistory())]
 
     for (;;) {
       const limit = this.#beginStep()
       if (limit) {
-        this.#result.error = `The budget is exceeded: ${limit}.`
-        yield this.#turnEvent('fail', this.#result.error)
+        yield this.#failTurn(`The budget is exceeded: ${limit}.`)
         return
       }
 
-      const step: StepOutput = { thinking: [], text: '', calls: [], finish: null, error: null }
+      const step = newStep()
       yield* this.#step(messages, step)
       this.#result.finishReason = step.finish
       if (this.#signal.aborted) throw abortError()
 
       if (step.error !== null) {
-        this.#result.error = step.error
         this.#result.finishReason = 'error'
-        yield this.#turnEvent('fail', step.error)
+        yield this.#failTurn(step.error)
         return
       }
       if (this.turn.can.stream) yield this.#turnEvent('stream')
 
-      const assistant = this.#stepMessage(step)
-      if (assistant) {
-        messages.push(assistant)
-        yield this.#addMessage(assistant)
-      }
-
+      yield* this.#answer(step, messages)
       if (step.calls.length === 0) {
         yield this.#turnEvent('finish')
         return
@@ -522,10 +518,9 @@ export class TurnRunner {
         used: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
       }
       yield* this.#attempt(request, step, state)
-      if (step.error === null || state.output || state.retryAfter === undefined) return
-      if (attempt > retry.maxRetries) return
-      const backoff = retry.baseDelayMs * 2 ** (attempt - 1)
-      const waitMs = Math.min(retry.maxDelayMs, Math.max(state.retryAfter, backoff))
+      if (step.error === null || state.output) return
+      const waitMs = retryWait(retry, attempt, state.retryAfter)
+      if (waitMs === null) return
       yield { type: 'retry', attempt, waitMs, message: step.error }
       await (this.config.sleep ?? defaultSleep)(waitMs, this.#signal)
     }
@@ -544,7 +539,7 @@ export class TurnRunner {
       }
       if (step.error !== null) span?.fail(step.error)
     } catch (error) {
-      span?.fail(error instanceof Error ? error.message : String(error))
+      span?.fail(messageOf(error))
       throw error
     } finally {
       const { used } = state
@@ -574,12 +569,8 @@ export class TurnRunner {
         state.output = true
         const call = { id: chunk.id, name: chunk.name, arguments: chunk.arguments }
         step.calls.push(call)
-        yield {
-          type: 'tool-call',
-          toolCall: call.id,
-          name: call.name,
-          arguments: call.arguments,
-        }
+        const { id, name, arguments: args } = call
+        yield { type: 'tool-call', toolCall: id, name, arguments: args }
         break
       }
       case 'usage': {
@@ -636,33 +627,26 @@ export class TurnRunner {
       if (!outcome.ok) span?.fail(outcome.error)
       return outcome
     } catch (error) {
-      span?.fail(error instanceof Error ? error.message : String(error))
+      span?.fail(messageOf(error))
       throw error
     } finally {
       span?.end()
     }
   }
 
+  /** The price of the config, or the list price of the model at its provider. */
+  #price(): ModelPrice | null {
+    const { model, provider, price } = this.config
+    if (price !== undefined) return price
+    const hosted = Object.hasOwn(HOSTED_MODEL_PRICES, provider.name)
+    return priceOf(model, hosted ? HOSTED_MODEL_PRICES[provider.name] : MODEL_PRICES)
+  }
+
   #addUsage(usage: TokenUsage): AgentEvent & { type: 'usage' } {
-    const { model, provider } = this.config
-    const price =
-      this.config.price === undefined
-        ? priceOf(
-            model,
-            Object.hasOwn(HOSTED_MODEL_PRICES, provider.name)
-              ? HOSTED_MODEL_PRICES[provider.name]
-              : MODEL_PRICES,
-          )
-        : this.config.price
+    const price = this.#price()
     const costUsd = price ? costOf(price, usage) : 0
     for (const budget of this.config.budgets ?? []) budget.addUsage(usage, costUsd)
-    const total = this.#result.usage
-    this.#result.usage = {
-      inputTokens: total.inputTokens + usage.inputTokens,
-      outputTokens: total.outputTokens + usage.outputTokens,
-      cacheReadTokens: total.cacheReadTokens + (usage.cacheReadTokens ?? 0),
-      cacheWriteTokens: total.cacheWriteTokens + (usage.cacheWriteTokens ?? 0),
-    }
+    this.#result.usage = addTotals(this.#result.usage, usage)
     this.#result.costUsd += costUsd
     return { type: 'usage', usage, costUsd }
   }
@@ -677,7 +661,7 @@ export class TurnRunner {
     })
     for (const call of calls) yield this.#turnEvent('requestTool', call.request.id)
 
-    for (const call of calls) yield* this.#decide(call)
+    for (const call of calls) yield* decideCall(this.#gate(), call)
 
     const running = calls.filter(call => call.outcome === null)
     const outcomes = await untilAborted(
@@ -701,63 +685,14 @@ export class TurnRunner {
         : this.#callEvent(call, 'fail', outcome.error)
     yield this.#turnEvent('receiveToolResult', call.request.id)
     yield { type: 'tool-result', toolCall: call.request.id, outcome }
-    return outcome.ok
-      ? { type: 'tool-result', id: call.request.id, result: outcome.text }
-      : { type: 'tool-result', id: call.request.id, result: outcome.error, isError: true }
-  }
-
-  /** Applies the approval policy: `run`, `deny`, or a person decides. */
-  async *#decide(call: CallState): AsyncGenerator<AgentEvent> {
-    const { request } = call
-    const invalid = this.#router.check(request)
-    if (invalid !== null) {
-      call.outcome = { ok: false, error: invalid }
-      yield this.#callEvent(call, 'run')
-      return
-    }
-    const decision = this.#router.approval(request.name, request.arguments)
-    const deny = (reason: string, message: string): AgentEvent => {
-      call.outcome = { ok: false, error: message }
-      return this.#callEvent(call, 'deny', reason)
-    }
-    if (decision.policy === 'auto') {
-      yield this.#callEvent(call, 'run')
-      return
-    }
-    if (decision.policy === 'deny') {
-      yield deny('policy', DENIED.policy)
-      return
-    }
-    const approve = this.#options.approve
-    if (!approve) {
-      yield deny('no-approver', DENIED.noApprover)
-      return
-    }
-    const approval: ApprovalRequest = {
-      turnId: this.input.turnId,
-      toolCall: request.id,
-      name: request.name,
-      arguments: request.arguments,
-      rule: decision.rule ?? null,
-    }
-    yield this.#callEvent(call, 'requestApproval')
-    yield this.#turnEvent('requestHuman', 'approval')
-    yield { type: 'approval', request: approval }
-    const answer = await untilAborted(approve(approval, this.#signal), this.#signal)
-    yield this.#turnEvent('answerHuman')
-    if (answer.approved) {
-      yield this.#callEvent(call, 'approve')
-      return
-    }
-    const reason = reasonName(answer.reason)
-    yield deny(reason, DENIED.user(reason))
+    return resultPart(call.request.id, outcome)
   }
 
   /** The error message of a turn that did not end by a cancel. */
   #stopMessage(aborted: boolean, error: unknown): string {
     if (this.#timedOut) return 'The turn timed out.'
     if (aborted) return 'The turn was stopped.'
-    return error instanceof Error ? error.message : String(error)
+    return messageOf(error)
   }
 
   /** Ends the turn after an abort, a timeout or an error. */

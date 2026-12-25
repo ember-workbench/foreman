@@ -111,6 +111,16 @@ describe('compactHistory', () => {
     expect(out.recent).toEqual(history.slice(2))
   })
 
+  it('keeps the history when the summarizer gives no text', async () => {
+    const history = [user(ten), assistant(ten), user(ten)]
+    const summary = { text: 'before', covers: 0 }
+    const out = await compactHistory(history, summary, {
+      thresholdTokens: 10,
+      summarize: async () => ' ',
+    })
+    expect(out).toEqual({ summary, recent: history, changed: false })
+  })
+
   it('gives the history after the summary when there is nothing to summarize', async () => {
     const { calls, summarize } = recording()
     const history = [user(ten), assistant(ten), user(ten.repeat(10))]

@@ -42,7 +42,16 @@ function valueAt(args: JsonObject, path: string): JsonValue | undefined {
   return value
 }
 
-const same = (a: JsonValue, b: JsonValue) => JSON.stringify(a) === JSON.stringify(b)
+/** The JSON of a value with the keys of each object in order. */
+const ordered = (value: JsonValue): string =>
+  JSON.stringify(value, (_key, item: JsonValue) =>
+    item !== null && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : item,
+  )
+
+/** True for the same JSON. The model chooses the order of the keys, so the order is not a part. */
+const same = (a: JsonValue, b: JsonValue) => ordered(a) === ordered(b)
 
 /** The tests of a rule for a value. A test that the rule does not set passes. */
 const RULE_TESTS: ((rule: ArgumentRule, value: JsonValue) => boolean)[] = [
@@ -60,6 +69,17 @@ function matches(rule: ArgumentRule, args: JsonObject): boolean {
   return value !== undefined && RULE_TESTS.every(test => test(rule, value))
 }
 
+/** The first of the strictest rules that match, or null when no rule matches. */
+function strictestRule(rules: ArgumentRule[], args: JsonObject): ApprovalDecision | null {
+  let decision: ApprovalDecision | null = null
+  for (const [index, rule] of rules.entries()) {
+    if (!matches(rule, args)) continue
+    if (!decision || STRICTNESS[rule.policy] > STRICTNESS[decision.policy])
+      decision = { policy: rule.policy, rule: index }
+  }
+  return decision
+}
+
 /**
  * Chooses the policy for one call. When rules match, the strictest of them wins (deny, then
  * ask, then auto). When no rule matches, the default policy applies. A tool with no approval
@@ -71,11 +91,5 @@ export function decideApproval(
 ): ApprovalDecision {
   if (approval === undefined) return { policy: 'auto' }
   if (typeof approval === 'string') return { policy: approval }
-  let decision: ApprovalDecision | null = null
-  for (const [index, rule] of (approval.rules ?? []).entries()) {
-    if (!matches(rule, args)) continue
-    if (!decision || STRICTNESS[rule.policy] > STRICTNESS[decision.policy])
-      decision = { policy: rule.policy, rule: index }
-  }
-  return decision ?? { policy: approval.policy }
+  return strictestRule(approval.rules ?? [], args) ?? { policy: approval.policy }
 }

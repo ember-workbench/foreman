@@ -4,26 +4,33 @@
 import type { JsonValue, ProviderChunk } from '@foreman-ts/protocol'
 import { isAbortError } from './provider'
 
+const trimReturn = (line: string) => (line.endsWith('\r') ? line.slice(0, -1) : line)
+
 /** Gives each line of a byte stream. CRLF and LF end a line. */
 export async function* readLines(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   const decoder = new TextDecoder()
   const reader = body.getReader()
   let buffer = ''
+  let ended = false
   try {
     for (;;) {
       const { done, value } = await reader.read()
       buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
       let end = buffer.indexOf('\n')
       while (end >= 0) {
-        const line = buffer.slice(0, end)
-        yield line.endsWith('\r') ? line.slice(0, -1) : line
+        yield trimReturn(buffer.slice(0, end))
         buffer = buffer.slice(end + 1)
         end = buffer.indexOf('\n')
       }
-      if (done) break
+      if (done) {
+        ended = true
+        break
+      }
     }
-    if (buffer.length > 0) yield buffer.endsWith('\r') ? buffer.slice(0, -1) : buffer
+    if (buffer.length > 0) yield trimReturn(buffer)
   } finally {
+    // The consumer stopped early: close the connection, so the server stops its work.
+    if (!ended) void reader.cancel().catch(() => undefined)
     reader.releaseLock()
   }
 }
@@ -75,14 +82,16 @@ export async function* readNdjson(body: ReadableStream<Uint8Array>): AsyncGenera
   }
 }
 
+const isWait = (value: number) => Number.isFinite(value) && value >= 0
+
 /** The wait that a rate-limit answer asks for, in milliseconds, or undefined. */
 export function retryAfterMs(headers: Headers, now = Date.now()): number | undefined {
   const ms = Number(headers.get('retry-after-ms') ?? NaN)
-  if (Number.isFinite(ms) && ms >= 0) return ms
+  if (isWait(ms)) return ms
   const value = headers.get('retry-after')
   if (value === null) return undefined
   const seconds = Number(value)
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000
+  if (isWait(seconds)) return seconds * 1000
   const date = Date.parse(value)
   return Number.isNaN(date) ? undefined : Math.max(0, date - now)
 }
@@ -137,6 +146,8 @@ export class HttpError extends Error {
 /** The fetch function that a provider uses. Tests give a `RecordedFetch`. */
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
 
+const messageOfError = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
 function errorChunks(message: string, retryAfterMs?: number): ProviderChunk[] {
   return [
     retryAfterMs === undefined
@@ -145,6 +156,9 @@ function errorChunks(message: string, retryAfterMs?: number): ProviderChunk[] {
     { type: 'finish', reason: 'error' },
   ]
 }
+
+const httpErrorChunks = (error: HttpError) =>
+  errorChunks(error.message, error.retryable ? (error.retryAfterMs ?? 0) : undefined)
 
 /**
  * Sends one HTTP request of a provider and gives the chunks of `parse`. An HTTP error, a
@@ -163,18 +177,17 @@ export async function* streamHttp(
     response = await fetchFn(url, init)
   } catch (error) {
     if (isAbortError(error)) throw error
-    yield* errorChunks(error instanceof Error ? error.message : String(error), 0)
+    yield* errorChunks(messageOfError(error), 0)
     return
   }
   if (!response.ok) {
-    const error = await HttpError.from(response)
-    yield* errorChunks(error.message, error.retryable ? (error.retryAfterMs ?? 0) : undefined)
+    yield* httpErrorChunks(await HttpError.from(response))
     return
   }
   try {
     yield* parse(response)
   } catch (error) {
     if (isAbortError(error)) throw error
-    yield* errorChunks(error instanceof Error ? error.message : String(error))
+    yield* errorChunks(messageOfError(error))
   }
 }

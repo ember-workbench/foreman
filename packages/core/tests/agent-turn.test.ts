@@ -397,6 +397,43 @@ describe('runAgentTurn', () => {
     expect(turn.state.value).toBe('cancelled')
   })
 
+  it('closes the body when the caller stops reading', async () => {
+    let closed = false
+    for await (const event of runAgentTurn(input, {}, {}, async function* (t) {
+      try {
+        yield* t.text('One')
+        yield* t.text('Two')
+      } finally {
+        closed = true
+      }
+    })) {
+      if (event.type === 'text-delta') break
+    }
+    expect(closed).toBe(true)
+  })
+
+  it('adds no call to the messages after the stop, because it has no event', async () => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const events: AgentEvent[] = []
+    for await (const event of runAgentTurn(input, { signal }, {}, async function* (t) {
+      yield* t.text('One')
+      await Promise.resolve()
+      yield* t.toolCall('c1', 'look', {})
+    })) {
+      events.push(event)
+      if (event.type === 'text-delta') controller.abort()
+    }
+    expect(events.filter(event => event.type === 'message')).toEqual([
+      {
+        type: 'message',
+        id: 't1-m1',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'One' }] },
+      },
+    ])
+    expect(transitions(events)).toEqual(['turn t1 stream()', 'turn t1 cancel()'])
+  })
+
   it('gives the body a signal that aborts with the caller', async () => {
     const controller = new AbortController()
     let inner: AbortSignal | undefined
