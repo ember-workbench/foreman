@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type {
   McpSdkServerConfigWithInstance,
   Options,
@@ -297,6 +297,26 @@ describe('ClaudeAgent', () => {
       const agent = new ClaudeAgent({ name: 'claude', query })
       await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
       expect(closed).toBe(true)
+    })
+
+    it('closes the query when a call of a Foreman tool fails the turn', async () => {
+      const fake = bridgedQuery('approval')
+      let closed = false
+      const query: ClaudeQuery = params =>
+        (async function* () {
+          try {
+            yield* fake.query(params)
+          } finally {
+            closed = true
+          }
+        })()
+      const agent = new ClaudeAgent({ name: 'claude', query, tools: [contractTool('ask')] })
+      const approve = () => Promise.reject(new Error('No store.'))
+      const { result } = await collect(
+        agent.run({ turnId: 't1', history: [user('Hi')] }, { approve }),
+      )
+      expect(result).toMatchObject({ state: 'error', error: 'No store.' })
+      await vi.waitFor(() => expect(closed).toBe(true))
     })
 
     it('gives a foreman tool that the turn does not have as a remote call', async () => {

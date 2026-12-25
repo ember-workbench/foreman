@@ -13,6 +13,8 @@ export interface BridgeOutcome {
   text: string
 }
 
+const TURN_ENDED: BridgeOutcome = { ok: false, text: 'The turn ended.' }
+
 interface Request {
   id: string
   name: string
@@ -23,6 +25,9 @@ interface Request {
 export class ToolBridge {
   readonly turn: AgentTurn
   #requests: Request[] = []
+  /** The calls with no outcome yet, and the ones that wait in `#requests`. */
+  #open = new Set<Request>()
+  #closed = false
   #wake: (() => void) | null = null
   #count = 0
 
@@ -34,8 +39,11 @@ export class ToolBridge {
   call(name: string, args: JsonObject, id?: string): Promise<BridgeOutcome> {
     this.#count += 1
     const callId = id ?? `${this.turn.input.turnId}-call-${this.#count}`
+    if (this.#closed) return Promise.resolve(TURN_ENDED)
     return new Promise(resolve => {
-      this.#requests.push({ id: callId, name, args, resolve })
+      const request = { id: callId, name, args, resolve }
+      this.#requests.push(request)
+      this.#open.add(request)
       this.#wake?.()
       this.#wake = null
     })
@@ -85,8 +93,21 @@ export class ToolBridge {
       }
     } finally {
       // The SDK can still work, for example in a child process: tell it that nobody reads.
-      if (!ended) iterator.return?.().catch(() => undefined)
+      if (!ended) {
+        iterator.return?.().catch(() => undefined)
+        this.#close()
+      }
     }
+  }
+
+  /**
+   * Fails the open calls. An SDK that waits for a call gives no item, and most streams close
+   * only after the item that somebody already asked for.
+   */
+  #close() {
+    this.#closed = true
+    for (const request of this.#open) request.resolve(TURN_ENDED)
+    this.#open.clear()
   }
 
   async *#run(request: Request): AsyncGenerator<AgentEvent> {
@@ -94,6 +115,7 @@ export class ToolBridge {
     yield* turn.toolCall(request.id, request.name, request.args, { local: true })
     const parts = yield* turn.runTools()
     const part = parts.find(item => item.type === 'tool-result' && item.id === request.id)
+    this.#open.delete(request)
     request.resolve(
       part?.type === 'tool-result'
         ? { ok: part.isError !== true, text: part.result }
