@@ -62,6 +62,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 /** The open process and session of an agent (ADR 0153). */
 interface Live {
   child: AgentProcess
+  written(): Promise<void>
   connection: ReturnType<ReturnType<typeof client>['connect']>
   sessionId: string
   state: LiveState
@@ -128,6 +129,7 @@ async function openLive(config: AcpAgentConfig, signal: AbortSignal): Promise<Li
   const streams = webStreams(child.child)
   const live: Live = {
     child,
+    written: streams.written,
     connection: app.connect(ndJsonStream(streams.input, streams.output)),
     sessionId: '',
     state,
@@ -213,10 +215,11 @@ export class AcpAgent implements Agent {
       const queue = new AsyncQueue<Item>()
       live.state.queue = queue
       const stop = () => {
-        // Close stdin after the cancel is written, then kill after the grace time.
+        // Close stdin after the cancel and the answers are written, then kill after the grace time.
         void live.connection.agent
           .notify(methods.agent.session.cancel, { sessionId: live.sessionId })
           .catch(() => undefined)
+          .then(live.written)
           .finally(() => closeLive(live, config.cancelGraceMs ?? 2000))
       }
       turn.signal.addEventListener('abort', stop, { once: true })
@@ -228,6 +231,7 @@ export class AcpAgent implements Agent {
       } finally {
         turn.signal.removeEventListener('abort', stop)
         live.state.queue = null
+        cancelPermissions(queue)
         if (!turn.signal.aborted) release(live, ok)
       }
     })
@@ -274,6 +278,12 @@ function permissionOutcome(
   return {
     outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' },
   }
+}
+
+/** Answers the permission requests that the turn did not read before it ended. */
+function cancelPermissions(queue: AsyncQueue<Item>): void {
+  for (const item of queue.drain())
+    if (item.kind === 'permission') item.answer({ outcome: { outcome: 'cancelled' } })
 }
 
 /** Asks the run for a permission request of the agent, then answers the agent. */

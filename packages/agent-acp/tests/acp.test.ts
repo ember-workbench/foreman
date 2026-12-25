@@ -231,6 +231,27 @@ describe('AcpAgent', () => {
     expect(stderr).toContain('permission cancelled')
   })
 
+  it('answers each open permission request when the turn stops', async () => {
+    let stderr = ''
+    const controller = new AbortController()
+    await collect(
+      acpAgent('ask-two', text => (stderr += text)).run(
+        { turnId: 't1', history: [user('Hi')] },
+        {
+          signal: controller.signal,
+          approve: async () => {
+            // The second request comes while the first one waits.
+            await new Promise(resolve => setTimeout(resolve, 100))
+            controller.abort()
+            return new Promise(() => {})
+          },
+        },
+      ),
+    )
+    await expect.poll(() => stderr, { timeout: 5000 }).toContain('p2 cancelled')
+    expect(stderr).toContain('p1 cancelled')
+  })
+
   it('starts a new session when the process of the kept one stopped', async () => {
     let stderr = ''
     const agent = acpAgent('session', text => (stderr += text), keep)

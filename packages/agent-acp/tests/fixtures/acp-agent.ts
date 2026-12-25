@@ -167,6 +167,18 @@ const app = agent({ name: 'fake-acp-agent' })
         process.stderr.write(`permission ${answer.outcome.outcome}\n`)
         return { stopReason: 'cancelled' }
       }
+      case 'ask-two': {
+        const ask = async (toolCallId: string) => {
+          const answer = await client.request(methods.client.session.requestPermission, {
+            sessionId: params.sessionId,
+            toolCall: { toolCallId, title: 'Wait' },
+            options: [{ optionId: 'only', name: 'Only', kind: 'allow_once' }],
+          })
+          process.stderr.write(`${toolCallId} ${answer.outcome.outcome}\n`)
+        }
+        await Promise.all([ask('p1'), ask('p2')])
+        return { stopReason: 'cancelled' }
+      }
       case 'refusal':
         return { stopReason: 'refusal' }
       case 'error':
