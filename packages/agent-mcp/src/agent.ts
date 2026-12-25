@@ -103,7 +103,28 @@ interface TurnContext {
 }
 
 /** The errors of the SDK for a connection that is closed. */
-const CLOSED = /Not connected|Connection closed/
+const CLOSED = /: (?:Not connected|MCP error -32000: Connection closed)$/
+
+/** A remote call that runs. */
+interface RemoteCall {
+  queue: AsyncQueue<Item>
+  /** The answers of the elicitations of the call. */
+  answers: ((result: ElicitResult) => void)[]
+  /** True when no one reads the queue: the turn ended before the remote call. */
+  left: boolean
+}
+
+/** Gives the events of a turn, and calls `end` when the turn ends or its reader stops. */
+async function* withEnd(
+  turn: AsyncGenerator<AgentEvent, TurnResult>,
+  end: () => void,
+): AsyncGenerator<AgentEvent, TurnResult> {
+  try {
+    return yield* turn
+  } finally {
+    end()
+  }
+}
 
 /** Calls the agent tool. The progress and the end go to the queue. */
 async function startRemoteCall(
@@ -188,8 +209,8 @@ export class McpAgent implements Agent {
   readonly name: string
   readonly config: McpAgentConfig
   #client: Promise<McpClient> | null = null
-  /** The queue of each turn that runs. */
-  readonly #active = new Set<AsyncQueue<Item>>()
+  /** Each remote call that runs. */
+  readonly #active = new Set<RemoteCall>()
 
   constructor(config: McpAgentConfig) {
     this.name = config.name
@@ -222,10 +243,13 @@ export class McpAgent implements Agent {
   }
 
   #elicit(request: McpElicitation): Promise<ElicitResult> {
-    const [queue, ...others] = this.#active
+    const [call, ...others] = this.#active
     // An elicitation does not name its turn. With two turns, the wrong person could approve it.
-    if (!queue || others.length > 0) return Promise.resolve({ action: 'decline' })
-    return new Promise(answer => queue.push({ kind: 'elicit', request, answer }))
+    if (!call || call.left || others.length > 0) return Promise.resolve({ action: 'decline' })
+    return new Promise(answer => {
+      call.answers.push(answer)
+      call.queue.push({ kind: 'elicit', request, answer })
+    })
   }
 
   run(input: TurnInput, options: RunOptions = {}): AsyncGenerator<AgentEvent, TurnResult> {
@@ -233,21 +257,25 @@ export class McpAgent implements Agent {
     const getClient = () => this.client()
     const dropClosed = this.#dropClosed.bind(this)
     const active = this.#active
-    return runAgentTurn(input, options, {}, async function* (turn: AgentTurn) {
+    const queue = new AsyncQueue<Item>()
+    const call: RemoteCall = { queue, answers: [], left: false }
+    const events = runAgentTurn(input, options, {}, async function* (turn: AgentTurn) {
       const connection = getClient()
       const client = await connection
-      const queue = new AsyncQueue<Item>()
-      active.add(queue)
+      active.add(call)
       const context: TurnContext = { config, input, options, turn, streamed: false, forms: 0 }
-      startRemoteCall(client, context, queue).catch((error: unknown) => {
-        dropClosed(connection, error)
-        queue.push({ kind: 'error', error })
-      })
-      try {
-        while (!(yield* handleItem(context, await queue.next())));
-      } finally {
-        active.delete(queue)
-      }
+      startRemoteCall(client, context, queue)
+        .catch((error: unknown) => {
+          dropClosed(connection, error)
+          queue.push({ kind: 'error', error })
+        })
+        .finally(() => active.delete(call))
+      while (!(yield* handleItem(context, await queue.next())));
+    })
+    return withEnd(events, () => {
+      call.left = true
+      // The remote call waits for each answer, with no time limit.
+      for (const answer of call.answers) answer({ action: 'cancel' })
     })
   }
 }

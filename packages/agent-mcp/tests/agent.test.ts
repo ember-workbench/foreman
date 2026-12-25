@@ -466,6 +466,89 @@ describe('McpAgent', () => {
     await agent.close()
   })
 
+  /** A server that asks for a name in each call, and keeps the answers. */
+  function askingServer() {
+    const answers: string[] = []
+    const server = toolServer(async () => {
+      const answer = await server.elicitInput({
+        mode: 'form',
+        message: 'Name?',
+        requestedSchema: { type: 'object', properties: {} },
+      })
+      answers.push(answer.action)
+      return { content: [{ type: 'text', text: answer.action }] }
+    })
+    return { server, answers }
+  }
+
+  const accept: RunOptions = { form: async () => ({ submitted: true, values: {} }) }
+
+  it('answers an elicitation when the turn fails before the person answers', async () => {
+    const { server, answers } = askingServer()
+    const agent = agentOn(server)
+    const form = () => Promise.reject(new Error('The form is broken.'))
+    const { result } = await collect(agent.run({ turnId: 't1', history: [prompt] }, { form }))
+    expect(result.error).toBe('The form is broken.')
+    await expect.poll(() => answers).toEqual(['cancel'])
+    await agent.close()
+  })
+
+  it('gives the elicitations to the next turn after a reader stopped early', async () => {
+    const { server, answers } = askingServer()
+    const agent = agentOn(server)
+    for await (const event of agent.run({ turnId: 't1', history: [prompt] }, accept))
+      if (event.type === 'form') break
+    await expect.poll(() => answers).toEqual(['cancel'])
+    await new Promise(resolve => setTimeout(resolve, 5))
+    await collect(agent.run({ turnId: 't2', history: [prompt] }, accept))
+    expect(answers).toEqual(['cancel', 'accept'])
+    await agent.close()
+  })
+
+  it('gives no elicitation of a turn that failed to the turn after it', async () => {
+    const asks: (() => void)[] = []
+    const answers: string[] = []
+    const server = toolServer(async () => {
+      const number = asks.length
+      const ask = async () => {
+        const answer = await server.elicitInput({
+          mode: 'form',
+          message: 'Name?',
+          requestedSchema: { type: 'object', properties: {} },
+        })
+        answers.push(`${number} ${answer.action}`)
+      }
+      const again = new Promise<void>(resolve => asks.push(resolve))
+      if (number === 0) await ask()
+      await again
+      await ask()
+      return { content: [] }
+    })
+    const agent = agentOn(server)
+    const form = () => Promise.reject(new Error('The form is broken.'))
+    await collect(agent.run({ turnId: 't1', history: [prompt] }, { form }))
+    const asked: string[] = []
+    const second = collect(
+      agent.run(
+        { turnId: 't2', history: [prompt] },
+        {
+          form: async request => {
+            asked.push(request.turnId)
+            return { submitted: true, values: {} }
+          },
+        },
+      ),
+    )
+    await expect.poll(() => asks.length).toBe(2)
+    asks[0]()
+    await expect.poll(() => answers).toEqual(['0 cancel', '0 decline'])
+    expect(asked).toEqual([])
+    asks[1]()
+    await second
+    expect(asked).toEqual(['t2'])
+    await agent.close()
+  })
+
   it('waits longer than one minute for a person', async () => {
     vi.useFakeTimers()
     try {
@@ -516,7 +599,7 @@ describe('McpAgent', () => {
     let calls = 0
     const server = toolServer(() => {
       calls += 1
-      if (calls === 1) throw new Error('No such tool.')
+      if (calls === 1) throw new Error('Connection closed by the database.')
       return { content: [{ type: 'text', text: 'Done.' }] }
     })
     const agent = new McpAgent({
