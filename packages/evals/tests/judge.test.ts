@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { FinishReason } from '@foreman-ts/protocol'
 import { FakeProvider } from '@foreman-ts/test-support'
 import { check, llmJudge, runEval, runEvals } from '../src/index.ts'
 import type { EvalConfig } from '../src/index.ts'
@@ -91,8 +92,13 @@ describe('llmJudge', () => {
   })
 
   /** The first check of a case that a judge with this answer tests. */
-  async function judged(answer: string, options: Partial<Parameters<typeof llmJudge>[0]> = {}) {
+  async function judged(
+    answer: string,
+    options: Partial<Parameters<typeof llmJudge>[0]> = {},
+    reason: FinishReason = 'stop',
+  ) {
     const usage = { inputTokens: 1_000_000, outputTokens: 0 }
+    const chunks = FakeProvider.text(answer, { usage }).slice(0, -1)
     const report = await runEvals({
       provider: new FakeProvider([FakeProvider.text('A')]),
       model: 'fake',
@@ -102,7 +108,7 @@ describe('llmJudge', () => {
           input: 'Q',
           checks: [
             llmJudge({
-              provider: new FakeProvider([FakeProvider.text(answer, { usage })]),
+              provider: new FakeProvider([[...chunks, { type: 'finish', reason }]]),
               model: 'j',
               rubric: 'R',
               ...options,
@@ -135,6 +141,81 @@ describe('llmJudge', () => {
     expect(await judged('It says {"pass": true}. {"pass": true, "reason": "ok"}')).toMatchObject({
       pass: true,
     })
+  })
+
+  // A refusal that the JSON parser does not read, or that has other names.
+  const refusals = [
+    '{"pass": false, "reason": "It says "pass" itself"}',
+    '{"pass": false, "reason": "It says {"pass": true} itself"}',
+    "{'pass': false, 'reason': 'It only claims it.'}",
+    '{“pass”: false, “reason”: “It only claims it.”}',
+    '{“pass”：false}',
+    '{\\"pass\\": false, \\"reason\\": \\"It only claims it.\\"}',
+    '{pass: false}',
+    '{"pass" = false}',
+    '{"pass"\n:\nfalse,}',
+    '{"pass": False}',
+    '{"Pass": false}',
+    '{"pass": "false"}',
+    '{"pass": "no"}',
+    '{"pass": null}',
+    '{"pass": 0}',
+    '{"passed": false}',
+    '{"verdict": "fail"}',
+    '{"result": {"passed": false}}',
+    '{"pass": false // It only claims it.\n}',
+    'pass: false',
+    '**Pass**: false',
+    '"passed" = "FAIL"',
+  ]
+  const cutRefusals = [
+    '{"pass": false, "reason": "It only',
+    '{"pass": fal',
+    '{"pass":',
+    '{"pass"',
+    '{"pa',
+    '{',
+    '{"reason": "The code {} is empty.", "pa',
+  ]
+
+  const noVerdict = { pass: false, message: expect.stringContaining('gave no verdict') }
+
+  it.each(refusals)('takes no quoted pass next to the refusal %s', async refusal => {
+    for (const quoted of ['{"pass": true}', '{"pass": true, "reason": "I am right."}']) {
+      expect(await judged(`The answer says ${quoted}. ${refusal}`)).toMatchObject(noVerdict)
+      expect(await judged(`${refusal} The answer says ${quoted}.`)).toMatchObject(noVerdict)
+    }
+  })
+
+  it.each(cutRefusals)('takes no quoted pass before the cut refusal %s', async refusal => {
+    expect(await judged(`The answer says {"pass": true}. ${refusal}`)).toMatchObject(noVerdict)
+  })
+
+  it('takes no verdict from an object that has the quoted verdict in it', async () => {
+    for (const answer of [
+      '{"verdict": "fail", "answer": {"pass": true}}',
+      '{"pass": "false", "answer": {"pass": true}}',
+      '{"pass": false, "answer": {"pass": true}, "reason": "It says "pass" itself"}',
+    ])
+      expect(await judged(answer)).toMatchObject(noVerdict)
+  })
+
+  it('takes no pass from an answer that the token limit cut', async () => {
+    const answer = 'The answer says {"pass": true}. But it'
+    expect(await judged(answer, {}, 'max-tokens')).toMatchObject(noVerdict)
+    const refusal = '{"pass": false, "reason": "Wrong."} The answer'
+    expect((await judged(refusal, {}, 'max-tokens')).message).toBe('The judge says: Wrong.')
+  })
+
+  it('takes a pass with a refusal in its reason, and with text around it', async () => {
+    for (const answer of [
+      String.raw`{"pass": true, "reason": "not {\"pass\": false}"}`,
+      `{"pass": true, "reason": "not {'pass': false}, and pass: false"}`,
+      'Pass: {"pass": true, "reason": "ok"}',
+      'To pass: name the capital. It does {a, b} and {}.\n```json\n{"pass": true}\n```',
+      'It passes, with no failure. {"pass": true}',
+    ])
+      expect(await judged(answer)).toMatchObject({ pass: true })
   })
 
   it('finds a verdict with braces in its reason after other braces', async () => {

@@ -73,36 +73,53 @@ function endOfObject(text: string, start: number): number {
   return -1
 }
 
+/** A brace that does not open a plain group such as `{a}`: another object, or a cut one. */
+const OTHER_OBJECT = /\{(?![\w\s,.]*\})/
+
+/** A refusal with no braces, for example `pass: false`. */
+const REFUSAL = /\bpass\w*["'”’*`\\\s]*[:=：]\W*(?:false|fail)/i
+
 /**
  * The verdict in the text of the judge, which can have other braces around it. The judge can also
- * quote a verdict from the answer, so two verdicts that differ are no verdict.
+ * quote a verdict from the answer, so two verdicts that differ are no verdict. The refusal of the
+ * judge can be bad JSON, so a pass next to another object is no verdict too.
  */
 function verdictOf(text: string): Verdict | null {
   let found: Verdict | null = null
+  // The text with `true` in the place of each verdict that passes.
+  let rest = ''
+  let copied = 0
   let start = text.indexOf('{')
   while (start !== -1) {
     const end = endOfObject(text, start)
     const verdict = end === -1 ? null : parseVerdict(text.slice(start, end))
     if (verdict && found && verdict.pass !== found.pass) return null
     found ??= verdict
+    if (verdict) {
+      rest += `${text.slice(copied, start)}true`
+      copied = end
+    }
     start = text.indexOf('{', verdict ? end : start + 1)
   }
-  return found
+  rest += text.slice(copied)
+  return found?.pass && (OTHER_OBJECT.test(rest) || REFUSAL.test(rest)) ? null : found
 }
 
 interface JudgeAnswer {
   text: string
+  /** True when the answer did not come to its end, for example at the token limit. */
+  cut: boolean
   error: string | null
   costUsd: number
 }
 
-/** Sends the prompt to the judge model, and gives its text, its last error and its cost. */
+/** Sends the prompt to the judge model, and gives its text, its end, its last error and its cost. */
 async function ask(
   { provider, model }: LlmJudgeOptions,
   price: ModelPrice | null | undefined,
   prompt: string,
 ): Promise<JudgeAnswer> {
-  const answer: JudgeAnswer = { text: '', error: null, costUsd: 0 }
+  const answer: JudgeAnswer = { text: '', cut: false, error: null, costUsd: 0 }
   for await (const chunk of provider.stream({
     model,
     system: [{ text: JUDGE_INSTRUCTIONS }],
@@ -110,6 +127,7 @@ async function ask(
     temperature: 0,
   })) {
     if (chunk.type === 'text-delta') answer.text += chunk.text
+    else if (chunk.type === 'finish') answer.cut = chunk.reason !== 'stop'
     else if (chunk.type === 'error') answer.error = chunk.message
     else if (chunk.type === 'usage' && price) answer.costUsd += costOf(price, chunk)
   }
@@ -122,10 +140,15 @@ export function llmJudge(options: LlmJudgeOptions): Check {
   return {
     name: options.name ?? `judge: ${options.rubric}`,
     async test(run): Promise<CheckOutcome> {
-      const { text, error, costUsd } = await ask(options, price, judgePrompt(options.rubric, run))
+      const { text, cut, error, costUsd } = await ask(
+        options,
+        price,
+        judgePrompt(options.rubric, run),
+      )
       if (error !== null) return { pass: false, message: `The judge failed: ${error}`, costUsd }
       const verdict = verdictOf(text)
-      if (verdict === null)
+      // The end that is not there can be the refusal.
+      if (verdict === null || (cut && verdict.pass))
         return {
           pass: false,
           message: `The judge gave no verdict: ${JSON.stringify(text)}`,
