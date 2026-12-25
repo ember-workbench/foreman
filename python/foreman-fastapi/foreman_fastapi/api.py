@@ -625,6 +625,8 @@ class Api:
 
     def _delete_attachment(self, id):
         """Deletes an attachment and its bytes. A content store of a host can have no `delete`."""
+        if self.resources.get("attachment", id) is None:
+            return False
         delete = getattr(self._contents, "delete", None)
         if delete is not None:
             delete(id)
@@ -638,10 +640,16 @@ class Api:
         for attachment in self.resources.list("attachment", {"session": id}):
             self._delete_attachment(attachment["id"])
         for turn in self.resources.list("turn", {"session": id}):
-            if self.runtime is not None:
+            if self.runtime is None:
+                self._delete_turn(turn["id"])
+                continue
+            with self.runtime.lock:  # The run that stops can write no message between the deletes.
                 self.runtime.stop(turn["id"])
-            for type_ in ("message", "tool-call", "approval"):
-                for record in self.resources.list(type_, {"turn": turn["id"]}):
-                    self.resources.delete(type_, record["id"])
-            self.resources.delete("turn", turn["id"])
+                self._delete_turn(turn["id"])
         return self.resources.delete("session", id)
+
+    def _delete_turn(self, id):
+        for type_ in ("message", "tool-call", "approval"):
+            for record in self.resources.list(type_, {"turn": id}):
+                self.resources.delete(type_, record["id"])
+        self.resources.delete("turn", id)

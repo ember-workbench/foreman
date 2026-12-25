@@ -311,6 +311,38 @@ class DeleteTest(ServerCase):
         self.assertEqual([], self.resources.list("turn"))
         self.assertEqual([], self.errors)
 
+    def test_the_delete_of_a_session_leaves_no_text_of_its_run(self):
+        def chat(cancel, on_text):
+            on_text("Half")
+            self.streams.set()
+            cancel.wait(5)
+            raise ProviderError("The turn was stopped.", code="cancelled")
+
+        self.streams = threading.Event()
+        self.serve(chat)
+        session_id, _ = self.turn()
+        self.assertTrue(self.streams.wait(5))
+        listed = self.resources.list
+
+        def slow_list(type_, filter=None):
+            found = listed(type_, filter)
+            if type_ == "message":
+                time.sleep(0.1)  # The run can keep its text now.
+            return found
+
+        self.resources.list = slow_list
+        self.assertEqual(204, self.request("DELETE", f"/sessions/{session_id}")[0])
+        self.foreman.runtime.wait(5)
+        self.assertEqual([], listed("message"))
+        self.assertEqual([], self.errors)
+
+    def test_the_delete_of_an_unknown_attachment_does_not_call_the_content_store(self):
+        self.serve()
+        deleted = []
+        self.foreman.api._contents.delete = deleted.append
+        self.assertEqual(404, self.request("DELETE", "/attachments/none")[0])
+        self.assertEqual([], deleted)
+
     def test_the_delete_of_an_attachment_removes_its_bytes(self):
         self.serve()
         attachment = self.upload()
