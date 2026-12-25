@@ -124,6 +124,9 @@ function checkHeaders(
 /** Why a request got no answer. The `fetch` of Node keeps the reason in `cause`. */
 function reasonOf(error: unknown): string {
   const reason = error instanceof Error && error.cause instanceof Error ? error.cause : error
+  // A host name with two addresses, as `localhost`, gives one error for each, with no message.
+  if (reason instanceof AggregateError && reason.message === '')
+    return reason.errors.map(reasonOf).join(', ')
   return reason instanceof Error ? reason.message : String(reason)
 }
 

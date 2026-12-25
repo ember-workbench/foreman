@@ -210,13 +210,16 @@ describe('the runner', () => {
       new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED') }),
       new TypeError('Failed to parse URL'),
       'gone',
+      new TypeError('fetch failed', {
+        cause: new AggregateError([new Error('refused ::1'), new Error('refused 127.0.0.1')]),
+      }),
     ]
     const fetch: FetchLike = async (url, init) => {
       const failure = failures.shift()
       if (failure !== undefined) throw failure
       return server.fetch(url, init)
     }
-    const report = await runSuite([created, created, created, created], {
+    const report = await runSuite([created, created, created, created, created], {
       baseUrl: 'http://x',
       fetch,
     })
@@ -225,6 +228,7 @@ describe('the runner', () => {
       { ...failed, message: 'connect ECONNREFUSED' },
       { ...failed, message: 'Failed to parse URL' },
       { ...failed, message: 'gone' },
+      { ...failed, message: 'refused ::1, refused 127.0.0.1' },
       { id: 'session-create', ok: true },
     ])
   })
