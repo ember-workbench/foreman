@@ -1,11 +1,23 @@
 import { module, test } from 'qunit'
 import { setupRenderingTest } from 'ember-qunit'
-import { render, waitUntil } from '@ember/test-helpers'
+import { render, settled, triggerEvent, waitUntil } from '@ember/test-helpers'
+import { tracked } from '@glimmer/tracking'
 import { ember } from '@harnessed-ts/ember'
 import { Composer, MessageKeptError } from '@foreman-ts/ember'
 import { ComposerHarness } from '@foreman-ts/test-support'
 import { setupSession } from './setup.ts'
 import type { Setup } from './setup.ts'
+
+/** The chat that the app shows. */
+class Shown {
+  @tracked session: Setup['session']
+
+  constructor(session: Setup['session']) {
+    this.session = session
+  }
+}
+
+const csv = (name: string) => new File(['a,b'], name, { type: 'text/csv' })
 
 module('Chat | Composer', function (hooks) {
   setupRenderingTest(hooks)
@@ -221,6 +233,54 @@ module('Chat | Composer', function (hooks) {
     await waitUntil(() => session.commandError !== null)
     await composer.value.should.equal('First')
     await composer.attachments.should.eql(['first.csv', 'second.csv'])
+  })
+
+  test('keeps the files of each chat when the app shows a different chat', async function () {
+    let refuse = () => {}
+    s.session.stop()
+    s = setupSession(
+      {},
+      { respond: () => new Promise((_, reject) => (refuse = () => reject(new Error('No.')))) },
+    )
+    const first = s.session
+    const other = setupSession({ id: 's2' }, { session: 's2' })
+    const shown = new Shown(first)
+    await render(<template><Composer @session={{shown.session}} /></template>)
+    const composer = new ComposerHarness(ember())
+    await composer.attach(csv('sent.csv'))
+    await composer.write('First')
+    await composer.attach(csv('next.csv'))
+    shown.session = other.session
+    await settled()
+    await composer.attachments.should.eql([])
+    // The server refuses the message of the first chat while the second one shows.
+    refuse()
+    await waitUntil(() => first.commandError !== null)
+    await settled()
+    await composer.attachments.should.eql([])
+    await composer.attach(csv('other.csv'))
+    await composer.write('Hi')
+    await other.server.uploads.should.eql(['other.csv'])
+    shown.session = first
+    await settled()
+    await composer.value.should.equal('First')
+    await composer.attachments.should.eql(['sent.csv', 'next.csv'])
+    other.session.stop()
+  })
+
+  test('does not send with an Enter that ends a word of an input method', async function () {
+    const session = s.session
+    await render(<template><Composer @session={{session}} /></template>)
+    const composer = new ComposerHarness(ember())
+    await composer.type('会議')
+    const field = '[data-test-foreman-composer] textarea'
+    await triggerEvent(field, 'keydown', { key: 'Enter', isComposing: true })
+    // Safari ends the word before this event, and gives it the key code of an input method.
+    await triggerEvent(field, 'keydown', { key: 'Enter', keyCode: 229 })
+    await s.server.commandTypes.should.eql([])
+    await composer.value.should.equal('会議')
+    await composer.pressEnter()
+    await s.server.lastCommand.should.include({ type: 'message', text: '会議' })
   })
 
   test('stays in the edit mode when the server refuses the edit', async function () {
