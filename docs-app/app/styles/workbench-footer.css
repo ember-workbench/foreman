@@ -1,0 +1,385 @@
+/* The Ember Workbench header and footer. Written by the kit in ember-workbench/footer/ of
+   joegaudet.github.io. Do not edit this copy.
+   Both parts are dark on each site and in each theme. A site can set --wb-max (the width of the
+   content) and --wb-gutter (the space at the sides) on :root. The sizes are in pixels, because
+   Pico makes rem larger on a wide screen. */
+
+.wb-header,
+.wb-footer {
+  --wb-ink: #ededee;
+  --wb-soft: #c9cbcf;
+  --wb-muted: #a0a3a9;
+  --wb-line: rgb(255 255 255 / 0.1);
+  --wb-bg: #1b1c1e;
+  --wb-raise: #2b2c30;
+  --wb-font: 'Mona Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  background: var(--wb-bg);
+  color: var(--wb-ink);
+  color-scheme: dark;
+  font: 400 15px/1.45 var(--wb-font);
+  text-align: left;
+  -webkit-font-smoothing: antialiased;
+}
+
+:is(.wb-header, .wb-footer) * {
+  box-sizing: border-box;
+}
+
+:is(.wb-header, .wb-footer) :is(ul, li, p, nav) {
+  display: block;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: none;
+  font-size: 15px;
+}
+
+:is(.wb-header, .wb-footer) a,
+:is(.wb-header, .wb-footer) a:visited {
+  color: var(--wb-soft);
+  text-decoration: none;
+}
+
+:is(.wb-header, .wb-footer) a:hover,
+:is(.wb-header, .wb-footer) a[aria-current] {
+  color: #fff;
+}
+
+:is(.wb-header, .wb-footer) :focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+:is(.wb-header, .wb-footer) img {
+  display: block;
+  flex: none;
+  margin: 0;
+}
+
+/* ---- the header ---- */
+
+.wb-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  border-bottom: 1px solid var(--wb-line);
+}
+
+.wb-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: min(var(--wb-max, 1040px), 100% - 2 * var(--wb-gutter, 40px));
+  height: 60px;
+  margin: 0 auto;
+}
+
+.wb-header :is(.wb-home, .wb-tool),
+.wb-footer .wb-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wb-header:not(.wb-hub) .wb-home {
+  color: #b5b7bc;
+}
+
+.wb-header .wb-tool {
+  position: relative;
+  padding-left: 15px;
+}
+
+.wb-header .wb-tool::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 22px;
+  background: rgb(255 255 255 / 0.22);
+}
+
+.wb-header .wb-nav {
+  margin-left: auto;
+}
+
+.wb-header .wb-nav ul {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  margin-right: 12px;
+}
+
+.wb-header .wb-nav a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+:is(.wb-header, .wb-footer) a.wb-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  width: 196px;
+  height: 40px;
+  padding: 0 9px 0 13px;
+  border-radius: 9px;
+  background: var(--wb-raise);
+  color: var(--wb-ink);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+:is(.wb-header, .wb-footer) a.wb-search:hover {
+  background: #37393f;
+}
+
+.wb-search svg {
+  display: block;
+  flex: none;
+}
+
+.wb-search-label {
+  flex: 1;
+}
+
+/* The key is generated content, so the name of the control has only its visible words. */
+.wb-search-key[data-key]::after {
+  content: attr(data-key);
+  padding: 4px 6px;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 5px;
+  color: #b5b7bc;
+  font: 500 12px/1 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+}
+
+.wb-header .wb-menu {
+  display: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.wb-header .wb-menu > summary {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  margin: 0;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: var(--wb-raise);
+  color: var(--wb-ink);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1;
+  list-style: none;
+  cursor: pointer;
+}
+
+.wb-header .wb-menu > summary::-webkit-details-marker,
+.wb-header .wb-menu > summary::after,
+.wb-header .wb-menu > summary::marker {
+  display: none;
+  content: none;
+}
+
+.wb-header .wb-menu nav {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  padding: 6px var(--wb-gutter, 20px) 14px;
+  border-bottom: 1px solid var(--wb-line);
+  background: #232427;
+}
+
+.wb-header .wb-menu nav a {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  color: var(--wb-ink);
+  font-size: 17px;
+  font-weight: 500;
+}
+
+/* ---- the footer ---- */
+
+.wb-footer {
+  padding: 48px 0 32px;
+  border-top: 1px solid var(--wb-line);
+}
+
+.wb-inner {
+  width: min(var(--wb-max, 1040px), 100% - 2 * var(--wb-gutter, 40px));
+  margin: 0 auto;
+}
+
+.wb-row,
+.wb-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 28px;
+}
+
+.wb-footer .wb-name {
+  gap: 12px;
+  font-size: 18px;
+}
+
+.wb-footer .wb-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+
+.wb-row .wb-links {
+  flex: 1 1 320px;
+}
+
+.wb-footer .wb-links a {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+}
+
+.wb-kinds {
+  display: grid;
+  grid-template-columns: 3fr 1fr 1fr;
+  gap: 32px 40px;
+  padding: 36px 0;
+}
+
+.wb-kind > span {
+  display: block;
+  padding-bottom: 10px;
+  color: var(--wb-muted);
+  font-weight: 500;
+}
+
+.wb-footer .wb-tools[data-kind='library'] {
+  columns: 3;
+  column-gap: 40px;
+}
+
+.wb-tools li {
+  break-inside: avoid;
+}
+
+.wb-footer .wb-tools a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+.wb-tools img {
+  width: 22px;
+  height: 22px;
+}
+
+.wb-footer .wb-tools a[aria-current] {
+  font-weight: 600;
+}
+
+.wb-footer .wb-notice {
+  max-width: 80ch;
+  padding-bottom: 28px;
+  color: var(--wb-muted);
+  font-size: 14px;
+}
+
+.wb-footer .wb-notice a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.wb-end {
+  padding-top: 22px;
+  border-top: 1px solid var(--wb-line);
+  color: #b5b7bc;
+}
+
+.wb-footer :is(.wb-brand, .wb-family, .wb-family a, .wb-holder) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wb-brand {
+  flex: 1 1 auto;
+}
+
+.wb-holder img {
+  border-radius: 50%;
+}
+
+@media (max-width: 859px) {
+  .wb-bar,
+  .wb-inner {
+    width: calc(100% - 2 * var(--wb-gutter, 20px));
+  }
+
+  .wb-bar {
+    gap: 8px;
+  }
+
+  .wb-header .wb-nav,
+  .wb-header:not(.wb-hub) .wb-home span,
+  .wb-header .wb-search .wb-search-label,
+  .wb-search .wb-search-key {
+    display: none;
+  }
+
+  .wb-header a.wb-search {
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin-left: auto;
+    padding: 0;
+  }
+
+  .wb-header .wb-menu {
+    display: block;
+  }
+
+  .wb-footer a.wb-search {
+    width: 100%;
+  }
+
+  .wb-kinds {
+    grid-template-columns: 1fr 1fr;
+    gap: 28px 24px;
+  }
+
+  .wb-kind:has([data-kind='library']) {
+    grid-column: 1 / -1;
+  }
+
+  .wb-footer .wb-tools[data-kind='library'] {
+    columns: 2;
+    column-gap: 24px;
+  }
+}
+
+@media print {
+  .wb-header,
+  .wb-footer a.wb-search {
+    display: none;
+  }
+}

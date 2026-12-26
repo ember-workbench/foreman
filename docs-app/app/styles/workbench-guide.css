@@ -1,0 +1,166 @@
+/* The look of a Workbench guide: direction B. Written by the kit in ember-workbench/footer/ of
+   joegaudet.github.io. Do not edit this copy.
+   Load it after the styles of the guide. It sets the --g-* colours of the guides, so the examples
+   and the Joinery parts take them too. A guide sets --wb-tool, the light colour of its tool, on
+   :root. The tests can still ask for the light colours with class="light" on :root. */
+:root:not(.light) {
+  --g-font: 'Mona Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --g-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --g-bg: #1b1c1e;
+  --g-surface: #232427;
+  --g-fg: #ededee;
+  --g-muted: #a9acb1;
+  --g-border: #37383c;
+  --g-accent: var(--wb-tool, #ededee);
+  --g-accent-soft: rgb(255 255 255 / 0.08);
+  --g-amber: #e6b962;
+  --g-coral: #f49a8b;
+  --g-code-bg: #232427;
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: #54565d transparent;
+}
+
+:root:not(.light) body {
+  background: var(--g-bg);
+  color: var(--g-fg);
+  -webkit-font-smoothing: antialiased;
+}
+
+html {
+  scroll-padding-top: 84px;
+}
+
+.guide-layout {
+  /* The width of the shared header, so the bar does not move between a landing page and a guide. */
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 56px;
+  width: min(var(--wb-max, 1040px), 100% - 80px);
+  max-width: none;
+  padding: 0;
+}
+
+.guide-sidebar {
+  top: 61px;
+  max-height: calc(100vh - 61px);
+  padding: 40px 0;
+}
+
+.guide-sidebar nav > ul > li {
+  margin-bottom: 24px;
+  color: var(--g-muted);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.guide-sidebar nav > ul > li > ul {
+  margin-top: 6px;
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.guide-sidebar a {
+  margin-left: -12px;
+  padding: 6px 12px;
+  color: #c9cbcf;
+}
+
+.guide-sidebar a:hover {
+  background: none;
+  color: #fff;
+}
+
+.guide-sidebar a.active {
+  background: #2b2c30;
+  color: #fff;
+  font-weight: 500;
+}
+
+.guide-main {
+  padding: 48px 0 112px;
+}
+
+.guide-prose {
+  max-width: 720px;
+  text-wrap: pretty;
+}
+
+.guide-prose h1 {
+  margin: 0 0 16px;
+  font-size: clamp(34px, 4vw, 46px);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+
+.guide-prose h1 + p {
+  font-size: 18px;
+}
+
+.guide-prose h2 {
+  margin: 64px 0 12px;
+  padding: 0;
+  border: 0;
+  font-size: 28px;
+  font-weight: 500;
+  letter-spacing: -0.022em;
+  line-height: 1.2;
+}
+
+.guide-prose h3 {
+  margin: 36px 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.guide-prose :is(strong, b, th) {
+  font-weight: 600;
+}
+
+.guide-prose th {
+  color: var(--g-muted);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.guide-prose :is(th, td):first-child {
+  padding-left: 0;
+}
+
+.example {
+  border-radius: 14px;
+  box-shadow: none;
+}
+
+.example-title {
+  font-weight: 600;
+}
+
+.example-model-label {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+@media (max-width: 860px) {
+  .guide-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    width: calc(100% - 40px);
+  }
+
+  .guide-sidebar {
+    max-height: none;
+    padding: 16px 0 0;
+  }
+
+  .guide-main {
+    padding: 24px 0 72px;
+  }
+}

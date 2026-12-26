@@ -4,6 +4,8 @@ import Resolver from 'ember-resolver'
 import loadInitializers from 'ember-load-initializers'
 import config from 'docs-app/config/environment'
 import './styles/app.css'
+import './styles/workbench-footer.css'
+import './styles/workbench-guide.css'
 
 export default class App extends Application {
   modulePrefix = config.modulePrefix

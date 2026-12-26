@@ -68,7 +68,7 @@ npx @foreman-ts/cli@latest add chat --diff session.ts     # the change to one fi
 npx @foreman-ts/cli@latest add chat --overwrite           # use the new version
 ```
 
-The guide page [Copy the source](https://joegaudet.com/foreman/guide/getting-started/copy.md)
+The guide page [Copy the source](https://ember-workbench.dev/foreman/guide/getting-started/copy.md)
 has the details.
 
 ## The server and the token

@@ -45,5 +45,5 @@ what is not done. Each page of this guide tells you when a part is not done.
 ## Next steps
 
 - Do the [tutorial](../tutorial/index.md): your first chat in an Ember app.
-- Try the [live demo](https://joegaudet.com/foreman/guide/demo). It runs in the page.
-- See each component in the [stories](https://joegaudet.com/foreman/stories/).
+- Try the [live demo](https://ember-workbench.dev/foreman/guide/demo). It runs in the page.
+- See each component in the [stories](https://ember-workbench.dev/foreman/stories/).
