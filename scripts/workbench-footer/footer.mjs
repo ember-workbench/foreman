@@ -35,7 +35,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const KIT = ['family.json', 'footer.css', 'landing.css', 'guide.css', 'footer.mjs', 'README.md']
+const KIT = ['family.json', 'footer.css', 'landing.css', 'guide.css', 'footer.mjs', 'card.mjs', 'README.md']
 const SOURCE =
   'https://raw.githubusercontent.com/joegaudet/joegaudet.github.io/master/ember-workbench/footer/'
 const START = '<!-- workbench-footer: written by scripts/workbench-footer/footer.mjs; do not edit -->'

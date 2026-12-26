@@ -41,7 +41,7 @@ const VoiceChat = <template>
 
 `VoiceButton` has the modes `push-to-talk`, `toggle` and `duplex`. It binds no `style`
 attribute, so a strict Content Security Policy allows it (ADR 0187). The
-[live demo](https://joegaudet.com/foreman/guide/demo) uses Web Speech when the browser has it.
+[live demo](https://ember-workbench.dev/foreman/guide/demo) uses Web Speech when the browser has it.
 
 ## The adapters
 

@@ -112,7 +112,7 @@ resource. The `user` of the connection is the id of the principal of the token (
 server makes it the `authorId` of each user turn. `ChatSession.for(owner, options)` stops the session when the owner is destroyed.
 
 The Dovetail SyncClient comes from `@dovetail-ts/core`. See the
-[Dovetail guide](https://joegaudet.com/dovetail/guide/) for its transport and its queue. Give
+[Dovetail guide](https://ember-workbench.dev/dovetail/guide/) for its transport and its queue. Give
 `feed.sink(storeSink(store))` to it, so that WarpDrive gets the resources too.
 
 ## 4. Show the chat

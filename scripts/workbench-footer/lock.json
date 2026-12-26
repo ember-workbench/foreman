@@ -1,12 +1,13 @@
 {
   "source": "https://raw.githubusercontent.com/joegaudet/joegaudet.github.io/master/ember-workbench/footer/",
   "files": {
-    "family.json": "c8aa8a03690f84ef0ad020c60adc71619b4c15353afd752dd490999b51ee5d68",
+    "family.json": "559e8bcbb391b39b4adf0a10fc9eae1e32b8a342e0b69b19ed80cce454211655",
     "footer.css": "738dff5a0a3a30ed99d7ac8c334a4c6c6b593e2e89857753671d8a171e67701c",
     "landing.css": "1d57d6bf459738e97a274991cd77acb5c1777807a76b5d5dfcad55d7c941039c",
     "guide.css": "e8a7df6a6687bad167950b8f20c3394e3ddab44f4cd8b64e96922107b6d1384b",
-    "footer.mjs": "07c707c12ae4e228aea645e1727719fc2d61cdbc477d5452ba08f3010a034e83",
-    "README.md": "45154f32b4fc5889f30a29a318667171875c010f176e37d84e6a71b75d79c5ad"
+    "footer.mjs": "a4d4ccf49ce6f27c22700ee43a30bce0f758c8b58902b4c3f2c5ac5819a2fce3",
+    "card.mjs": "51c03123592e6233ce7a9050b7ee79457a73dcf425f897ae03d83fc11cae12bd",
+    "README.md": "3d0602ed86eb04c1ca1790764d068fb3638dc2649fdf5715ec74b03bfb231316"
   },
-  "version": 12
+  "version": 13
 }
