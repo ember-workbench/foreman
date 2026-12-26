@@ -64,6 +64,7 @@ interface Sealed {
 
 const KEY_BYTES = 32
 const IV_BYTES = 12
+const TAG_BYTES = 16
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
 const bytes = (text: string) => Buffer.from(text, 'base64')
 
@@ -77,9 +78,13 @@ function seal(key: Uint8Array, plain: Uint8Array, aad: string) {
 
 function open(key: Uint8Array, sealed: { iv: string; tag: string; data: string }, aad: string) {
   try {
-    const decipher = createDecipheriv('aes-256-gcm', key, bytes(sealed.iv))
+    const iv = bytes(sealed.iv)
+    const tag = bytes(sealed.tag)
+    if (iv.byteLength !== IV_BYTES || tag.byteLength !== TAG_BYTES)
+      throw new RangeError('The IV or the tag does not have the size of the format.')
+    const decipher = createDecipheriv('aes-256-gcm', key, iv, { authTagLength: TAG_BYTES })
     decipher.setAAD(Buffer.from(aad, 'utf8'))
-    decipher.setAuthTag(bytes(sealed.tag))
+    decipher.setAuthTag(tag)
     return Buffer.concat([decipher.update(bytes(sealed.data)), decipher.final()])
   } catch {
     throw new VaultError('The vault cannot open the secret: the key or the value is wrong.')
