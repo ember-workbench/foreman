@@ -16,21 +16,26 @@ function tryParse(text: string): JsonValue | undefined {
 const WORDS: Record<string, string> = { True: 'true', False: 'false', None: 'null' }
 const CLOSE: Record<string, string> = { '{': '}', '[': ']' }
 
+/** Reads the character or the escape at `index` of a string. Gives it for JSON, and the next index. */
+function readChar(text: string, index: number, quote: string): [string, number] {
+  const char = text[index]
+  if (char === '\\' && index + 1 < text.length) {
+    const next = text[index + 1]
+    // A single-quoted string can escape its quote; JSON does not need that escape.
+    return [quote === "'" && next === "'" ? "'" : `\\${next}`, index + 2]
+  }
+  return [quote === "'" && char === '"' ? '\\"' : char, index + 1]
+}
+
 /** Reads a string from `start` (a quote). Gives it as a JSON string, and the next index. */
 function readString(text: string, start: number): [string, number] {
   const quote = text[start]
   let value = ''
   let index = start + 1
   while (index < text.length && text[index] !== quote) {
-    if (text[index] === '\\' && index + 1 < text.length) {
-      const next = text[index + 1]
-      // A single-quoted string can escape its quote; JSON does not need that escape.
-      value += quote === "'" && next === "'" ? "'" : `\\${next}`
-      index += 2
-      continue
-    }
-    value += quote === "'" && text[index] === '"' ? '\\"' : text[index]
-    index += 1
+    const [piece, next] = readChar(text, index, quote)
+    value += piece
+    index = next
   }
   return [`"${value}"`, index + 1]
 }
@@ -55,6 +60,9 @@ function addBracket(char: string, state: NormalizeState): void {
   if (state.stack.length === 0) state.done = true
 }
 
+const wordAt = (text: string, index: number): string =>
+  /^[A-Za-z_]+/.exec(text.slice(index))?.[0] ?? text[index]
+
 /** Adds the part of the text at `index` to the output. Gives the next index. */
 function normalizeStep(text: string, index: number, state: NormalizeState): number {
   const char = text[index]
@@ -64,7 +72,7 @@ function normalizeStep(text: string, index: number, state: NormalizeState): numb
     return next
   }
   if (/[A-Za-z_]/.test(char)) {
-    const word = /^[A-Za-z_]+/.exec(text.slice(index))?.[0] ?? char
+    const word = wordAt(text, index)
     state.out += WORDS[word] ?? word
     return index + word.length
   }
