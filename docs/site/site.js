@@ -3,10 +3,10 @@
 const TOKENS = [
   ['c', /\/\/[^\n]*|(?<!\S)#[^\n]*/],
   ['t', /'[^'\n]*'|"[^"\n]*"|`[^`]*`/],
-  ['f', /<\/?[A-Za-z:][\w.:]*|@[a-z][\w-]*(?=[ =}/])/],
+  ['f', /<\/?[A-Za-z:][\w.:]*|@[a-z][\w-]*(?:\/[\w-]+)?/],
   [
     'k',
-    /\b(?:import|from|export|const|let|new|await|async|return|for|of|as|if|def|class|lambda|mount|npx|pnpm|pip|add|install|Created)\b/,
+    /\b(?:import|from|export|const|let|new|await|async|return|for|of|as|if|def|class|lambda|do|end|mount|npx|pnpm|add(?!:)|Created)\b/,
   ],
   ['n', /\b(?:\d[\d.]*|true|false|True|False|None|null)\b/],
 ]

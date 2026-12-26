@@ -120,6 +120,14 @@ html {
   padding: 1.5rem 0 5rem;
 }
 
+/* The contents scroll in their box, so the box has room at the left for the mark of the page. */
+@media (min-width: 861px) {
+  .guide-layout > .guide-sidebar {
+    margin-left: -12px;
+    padding-left: 12px;
+  }
+}
+
 @media (max-width: 860px) {
   .guide-layout {
     grid-template-columns: 1fr;
@@ -213,6 +221,11 @@ html {
   border-radius: 12px;
   background: var(--g-code-bg) !important;
   font: 0.86rem/1.6 var(--g-mono);
+}
+
+/* The browser gives code its own font, so the code in a block takes the font of the block. */
+.guide-prose pre code {
+  font: inherit;
 }
 
 .guide-prose table {
