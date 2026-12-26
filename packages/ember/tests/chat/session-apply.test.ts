@@ -4,6 +4,7 @@ import {
   applyApprovalFields,
   applyToolCallFields,
   applyTurnFields,
+  isResource,
   noticeOf,
   related,
   restore,
@@ -270,5 +271,38 @@ describe('skills', () => {
     const skills = [skill('a', false), skill('b', true), skill('c', true, true), skill('d', true)]
     const result = switchSkills(skills, { enabled: ['a', 'c'], disabled: ['b', 'c'] })
     expect(result.map(item => item.enabled)).toEqual([true, false, true, true])
+  })
+})
+
+describe('isResource', () => {
+  it('needs an id and attributes', () => {
+    expect(isResource({ type: 'turn', id: 'a', attributes: {} })).toBe(true)
+    for (const value of [
+      null,
+      'x',
+      [],
+      {},
+      { id: 'a' },
+      { attributes: {} },
+      { id: 1, attributes: {} },
+    ])
+      expect(isResource(value)).toBe(false)
+    expect(isResource({ id: 'a', attributes: [] })).toBe(false)
+  })
+})
+
+describe('the kind of an approval', () => {
+  it('takes each kind of the protocol', () => {
+    for (const kind of ['form', 'choice', 'approval'] as const) {
+      const approval: ApprovalFields = {
+        kind: kind === 'approval' ? 'form' : 'approval',
+        prompt: '',
+        options: [],
+        toolCallId: null,
+        machine: { can: {}, confirm: () => undefined },
+      }
+      applyApprovalFields(approval, { kind }, null)
+      expect(approval.kind).toBe(kind)
+    }
   })
 })

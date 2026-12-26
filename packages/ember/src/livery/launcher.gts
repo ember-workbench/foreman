@@ -94,6 +94,14 @@ export default class Launcher extends Component<LauncherSignature> {
     return this.launcher.matches(LauncherStates.Closed)
   }
 
+  get triggerSize(): 'icon-lg' | 'default' {
+    return isBubble(this.mode) ? 'icon-lg' : 'default'
+  }
+
+  get expanded(): 'true' | 'false' {
+    return this.isOpen ? 'true' : 'false'
+  }
+
   get panelRole(): string {
     return this.isEmbedded ? 'region' : 'dialog'
   }
@@ -214,10 +222,10 @@ export default class Launcher extends Component<LauncherSignature> {
       {{#unless this.isEmbedded}}
         <Button
           class='foreman-launcher__trigger'
-          @size={{if (isBubble this.mode) 'icon-lg' 'default'}}
+          @size={{this.triggerSize}}
           type='button'
           aria-label={{this.header}}
-          aria-expanded={{if this.isOpen 'true' 'false'}}
+          aria-expanded={{this.expanded}}
           aria-controls={{this.panelId}}
           data-test-launcher-trigger
           {{this.registerTrigger}}

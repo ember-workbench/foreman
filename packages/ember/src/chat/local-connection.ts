@@ -36,6 +36,8 @@ interface LocalTurn {
   messages: ProviderMessage[]
 }
 
+type CommandOf<T extends ChatCommand['type']> = Extract<ChatCommand, { type: T }>
+
 type TurnEnd = 'done' | 'error' | 'cancelled'
 
 /** The state of one run of an agent turn. */
@@ -87,6 +89,12 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 const textOf = (message: ProviderMessage) =>
   message.content.flatMap(part => (part.type === 'text' ? [part.text] : [])).join('')
 
+/** The text of the last user message, or '' when there is none. */
+function lastUserText(history: readonly ProviderMessage[]): string {
+  const last = [...history].reverse().find(message => message.role === 'user')
+  return last ? textOf(last) : ''
+}
+
 /** The same rule as the Node server: these answers approve, each other answer denies. */
 const approves = (answer: JsonValue) =>
   answer === true || answer === 'approve' || answer === 'approved'
@@ -133,40 +141,51 @@ export class LocalConnection implements ChatConnection {
   async send(command: ChatCommand): Promise<void> {
     switch (command.type) {
       case 'message':
-      case 'edit': {
-        this.#idle()
-        const files = command.type === 'message' ? fileParts(command.attachments) : []
-        const user = this.#userTurn(command.parent, command.text, files)
-        this.#submit(user, command.agents, command.mode)
+      case 'edit':
+        this.#userMessage(command)
         return
-      }
       case 'regenerate':
         this.#idle()
         this.#submit(command.parent, [command.agent])
         return
       case 'mode':
-        if (this.#run !== null)
-          throw new Error('The mode can change only when the session is idle.')
-        this.#setMode(command.mode)
+        this.#changeMode(command.mode)
         return
       case 'stop':
         this.#run?.abort.abort()
         return
-      case 'answer': {
-        const resolve = this.#answers.get(command.approval)
-        if (resolve === undefined) throw new Error('This step has no open question.')
-        this.#answers.delete(command.approval)
-        this.#resource({
-          type: 'approval',
-          id: command.approval,
-          attributes: { state: 'answered', answer: command.answer },
-        })
-        resolve(command.answer)
+      case 'answer':
+        this.#answer(command)
         return
-      }
       default:
         throw new Error(`The demo cannot do “${command.type}”. The Node server can.`)
     }
+  }
+
+  /** Makes the user turn of a message or of an edit, and gives the turn to the agents. */
+  #userMessage(command: CommandOf<'message' | 'edit'>): void {
+    this.#idle()
+    const files = command.type === 'message' ? fileParts(command.attachments) : []
+    const user = this.#userTurn(command.parent, command.text, files)
+    this.#submit(user, command.agents, command.mode)
+  }
+
+  #changeMode(mode: TurnMode): void {
+    if (this.#run !== null) throw new Error('The mode can change only when the session is idle.')
+    this.#setMode(mode)
+  }
+
+  /** Closes a human step, and gives its answer to the run that waits. */
+  #answer(command: CommandOf<'answer'>): void {
+    const resolve = this.#answers.get(command.approval)
+    if (resolve === undefined) throw new Error('This step has no open question.')
+    this.#answers.delete(command.approval)
+    this.#resource({
+      type: 'approval',
+      id: command.approval,
+      attributes: { state: 'answered', answer: command.answer },
+    })
+    resolve(command.answer)
   }
 
   /** Resolves when the agent turns of the current message end. */
@@ -300,7 +319,6 @@ export class LocalConnection implements ChatConnection {
 
   async #runAgent(agent: string, turn: string, signal: AbortSignal): Promise<TurnEnd> {
     const history = this.#history(this.#turns.get(turn)?.parent ?? null)
-    const lastUser = [...history].reverse().find(message => message.role === 'user')
     const run: AgentRun = {
       agent,
       turn,
@@ -318,22 +336,25 @@ export class LocalConnection implements ChatConnection {
     })
     try {
       const events = this.#options
-        .agentFor(lastUser ? textOf(lastUser) : '', agent)
+        .agentFor(lastUserText(history), agent)
         .run({ turnId: turn, history }, { signal, ...this.#humanSteps(turn, run.callId) })
       for await (const event of events) this.#follow(event, run)
     } catch (error) {
-      if (run.end === null) {
-        run.end = signal.aborted ? 'cancelled' : 'error'
-        this.#event({
-          type: 'machine',
-          machine: 'turn',
-          id: turn,
-          event: run.end === 'cancelled' ? 'cancel' : 'fail',
-          args: run.end === 'cancelled' ? [] : [messageOf(error)],
-        })
-      }
+      if (run.end === null) run.end = this.#broken(turn, error, signal.aborted)
     }
     return run.end ?? 'error'
+  }
+
+  /** Ends a turn whose agent threw an error: a stop, or a failure with the message. */
+  #broken(turn: string, error: unknown, stopped: boolean): TurnEnd {
+    this.#event({
+      type: 'machine',
+      machine: 'turn',
+      id: turn,
+      event: stopped ? 'cancel' : 'fail',
+      args: stopped ? [] : [messageOf(error)],
+    })
+    return stopped ? 'cancelled' : 'error'
   }
 
   /** The two callbacks that ask a person: the approval of a tool call and a form. */
@@ -366,10 +387,12 @@ export class LocalConnection implements ChatConnection {
         run.end = TURN_END_OF[name] ?? run.end
       }
     }
-    if (event.type !== 'usage') {
-      this.#apply(event, run.turn, run.callId)
-      return
-    }
+    if (event.type === 'usage') this.#addUsage(event, run)
+    else this.#apply(event, run.turn, run.callId)
+  }
+
+  /** Adds the usage of one model call to the turn. */
+  #addUsage(event: Extract<AgentEvent, { type: 'usage' }>, run: AgentRun): void {
     const { usage } = run
     usage.inputTokens += event.usage.inputTokens
     usage.outputTokens += event.usage.outputTokens
@@ -409,20 +432,13 @@ export class LocalConnection implements ChatConnection {
         this.#applyMachine(event, turn, callId)
         return
       case 'tool-call':
-        this.#resource({
-          type: 'tool-call',
-          id: callId(event.toolCall),
-          attributes: { name: event.name, arguments: event.arguments },
-          relationships: { turn: { data: { type: 'turn', id: turn } } },
+        this.#toolCall(callId(event.toolCall), turn, {
+          name: event.name,
+          arguments: event.arguments,
         })
         return
       case 'tool-result':
-        this.#resource({
-          type: 'tool-call',
-          id: callId(event.toolCall),
-          attributes: outcomeAttributes(event.outcome),
-          relationships: { turn: { data: { type: 'turn', id: turn } } },
-        })
+        this.#toolCall(callId(event.toolCall), turn, outcomeAttributes(event.outcome))
         return
       case 'text-delta':
         this.#event({ type: 'token.delta', turn, message: event.message, text: event.text })
@@ -437,6 +453,15 @@ export class LocalConnection implements ChatConnection {
       default:
         return
     }
+  }
+
+  #toolCall(id: string, turn: string, attributes: Record<string, unknown>): void {
+    this.#resource({
+      type: 'tool-call',
+      id,
+      attributes,
+      relationships: { turn: { data: { type: 'turn', id: turn } } },
+    })
   }
 
   /** Gives a machine event of the agent to the session. Tool call ids get the turn prefix. */

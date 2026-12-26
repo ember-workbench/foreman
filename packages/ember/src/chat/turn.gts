@@ -108,6 +108,14 @@ export default class Turn extends Component<TurnSignature> {
     return this.args.turn.author === 'user'
   }
 
+  get sideClass(): string {
+    return this.isUser ? 'foreman-turn-user' : 'foreman-turn-agent'
+  }
+
+  get align(): 'end' | 'start' {
+    return this.isUser ? 'end' : 'start'
+  }
+
   /**
    * The views of the parts. A `tool-result` part of a tool call of the turn does not show,
    * because `<ToolCall>` shows that result.
@@ -148,7 +156,7 @@ export default class Turn extends Component<TurnSignature> {
 
   <template>
     <article
-      class='foreman-turn {{if this.isUser "foreman-turn-user" "foreman-turn-agent"}}'
+      class='foreman-turn {{this.sideClass}}'
       aria-label='{{@persona.name}}: {{this.label}}'
       {{accentProperty this.accent}}
       data-state={{@turn.state}}
@@ -157,7 +165,7 @@ export default class Turn extends Component<TurnSignature> {
       data-test-foreman-turn
       ...attributes
     >
-      <Message @align={{if this.isUser 'end' 'start'}} as |m|>
+      <Message @align={{this.align}} as |m|>
         <m.Avatar>
           <Avatar @src={{@persona.avatar}} as |a|>
             {{#if @persona.avatar}}
@@ -172,7 +180,7 @@ export default class Turn extends Component<TurnSignature> {
             <Badge @variant={{this.variant}} data-test-foreman-turn-status>{{this.label}}</Badge>
           </m.Header>
           <div class='foreman-turn-body' data-test-foreman-turn-body>
-            {{#each this.parts as |part|}}
+            {{#each this.parts key='@index' as |part|}}
               {{#if (is part.kind 'text')}}
                 <Markdown @text={{part.text}} />
               {{else if (is part.kind 'ui')}}

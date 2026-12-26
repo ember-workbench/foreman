@@ -18,6 +18,12 @@ const CALL_ENDS: ReadonlySet<string> = new Set(['succeed', 'fail', 'deny', 'canc
 export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/** True for a resource object: it has an id and attributes. */
+export const isResource = (
+  value: unknown,
+): value is Record<string, unknown> & { id: string; attributes: Record<string, unknown> } =>
+  isObject(value) && typeof value['id'] === 'string' && isObject(value['attributes'])
+
 /** The id of a to-one relationship of a resource, or null. */
 export function related(resource: Record<string, unknown>, name: string): string | null {
   const relationships = resource['relationships']
@@ -105,15 +111,16 @@ export interface ApprovalFields {
   machine: { can: { readonly [event: string]: boolean }; confirm(): unknown }
 }
 
+const isHumanKind = (kind: unknown): kind is HumanKind =>
+  kind === 'approval' || kind === 'form' || kind === 'choice'
+
 /** Sets an approval from the attributes of a resource. */
 export function applyApprovalFields(
   approval: ApprovalFields,
   a: Record<string, unknown>,
   toolCallId: string | null,
 ): void {
-  if (a['kind'] === 'approval' || a['kind'] === 'form' || a['kind'] === 'choice') {
-    approval.kind = a['kind']
-  }
+  if (isHumanKind(a['kind'])) approval.kind = a['kind']
   if (typeof a['prompt'] === 'string') approval.prompt = a['prompt']
   if (Array.isArray(a['options'])) {
     approval.options = a['options'].filter(option => typeof option === 'string')

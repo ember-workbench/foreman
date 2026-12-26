@@ -219,4 +219,65 @@ module('Chat | Thread', function (hooks) {
     await thread.turns.nth(1).state.should.equal('cancelled')
     await thread.turns.nth(1).status.should.equal('Stopped')
   })
+
+  test('keeps an open thinking part and the text elements while more text streams', async function (assert) {
+    const session = s.session
+    await render(<template><Thread @session={{session}} /></template>)
+    await s.fake.agentTurn({
+      id: 'a1',
+      by: 'coder',
+      state: 'streaming',
+      parts: [
+        { type: 'thinking', text: 'The keys are strings.' },
+        { type: 'text', text: '- one\n- two **bold**\n\n| a |\n| - |\n| b |\n\nThe answer' },
+      ],
+    })
+    const turn = new ThreadHarness(ember()).turns.nth(0)
+    await turn.toggleThinking()
+    const elements = () => [...document.querySelectorAll('.foreman-turn-body *')]
+    const before = elements()
+    await s.fake.emit({ type: 'token.delta', turn: 'a1', message: 'a1-m', text: ' is 4.' })
+    await turn.body.should.include('The answer is 4.')
+    await turn.thinkingOpen.should.equal(true)
+    assert.deepEqual(
+      elements()
+        .map((element, i) => element === before[i])
+        .filter(same => !same),
+      [],
+    )
+  })
+
+  test('runs a tool of the host, and no property of an object', async function () {
+    s.session.stop()
+    s = setupSession({ tools: { clock: () => 'noon' } })
+    for (const [toolCall, name] of [
+      ['c1', 'toString'],
+      ['c2', 'clock'],
+    ] as const)
+      await s.fake.emit({ type: 'tool.call', toolCall, turn: 'a1', name, arguments: {} })
+    await settled()
+    await s.server.commandTypes.should.eql(['tool-result'])
+    await s.server.lastCommand.should.eql({
+      type: 'tool-result',
+      toolCall: 'c2',
+      ok: true,
+      result: 'noon',
+    })
+  })
+
+  test('puts the turns of the user and of the agents on their own side', async function (assert) {
+    const session = s.session
+    await render(<template><Thread @session={{session}} /></template>)
+    await s.fake.userTurn({ id: 'u1', by: 'ana', text: 'Hi' })
+    await s.fake.agentTurn({ id: 'a1', by: 'planner', parent: 'u1', text: 'Hello' })
+    const sides = [...document.querySelectorAll('.foreman-turn')].map(turn => [
+      turn.classList.contains('foreman-turn-user'),
+      turn.classList.contains('foreman-turn-agent'),
+      turn.querySelector('[data-align]')?.getAttribute('data-align'),
+    ])
+    assert.deepEqual(sides, [
+      [true, false, 'end'],
+      [false, true, 'start'],
+    ])
+  })
 })

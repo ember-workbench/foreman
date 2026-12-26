@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ForemanFeed } from '../../src/chat/dovetail.ts'
 import type { FeedOp, SyncClientLike, SyncStateLike } from '../../src/chat/dovetail.ts'
+import { MessageKeptError } from '../../src/chat/connection.ts'
 import type { ChatSink } from '../../src/chat/connection.ts'
 
 /** A sink that keeps what the feed gives to one session. */
@@ -310,6 +311,27 @@ describe('ForemanFeed.connection', () => {
     await expect(connection.send({ type: 'mode', mode: 'strict' })).rejects.toThrow('No.')
   })
 
+  it('tells that the session has the message when only the agent turn is refused', async () => {
+    const send = async (refused: number) => {
+      let count = 0
+      const connection = new ForemanFeed().connection({
+        session: 's1',
+        user: 'ana',
+        client: fakeClient(),
+        fetch: (url, init) => fakeFetch(++count === refused ? 429 : 201).fetch(String(url), init),
+      })
+      const command = { text: 'Hi', parent: null, agents: ['planner'], attachments: [] }
+      return connection.send({ type: 'message', ...command }).catch((error: unknown) => error)
+    }
+    for (const step of [1, 2]) {
+      const error = await send(step)
+      expect(error).toBeInstanceOf(Error)
+      expect(error).not.toBeInstanceOf(MessageKeptError)
+    }
+    expect(await send(3)).toBeInstanceOf(MessageKeptError)
+    expect(await send(3)).toMatchObject({ message: 'No.' })
+  })
+
   it('stops the running agent turn with POST /foreman/turns/{id}/stop', async () => {
     const feed = new ForemanFeed()
     const { fetch, requests } = fakeFetch(200)
@@ -441,5 +463,42 @@ describe('ForemanFeed.connection', () => {
         },
       },
     })
+  })
+
+  it('gives the status of an answer that is not JSON', async () => {
+    const answers: [string, number, string][] = [
+      ['<h1>Bad gateway</h1>', 502, 'The server answered 502.'],
+      ['<h1>Hello</h1>', 200, 'The server answered 200 with no JSON.'],
+      ['', 503, 'The server answered 503.'],
+      ['{"errors":[{"title":"Busy"}]}', 409, 'Busy'],
+      ['{"errors":[{"title":4}]}', 409, 'The server answered 409.'],
+      ['{"errors":[]}', 409, 'The server answered 409.'],
+    ]
+    for (const [body, status, message] of answers) {
+      const connection = new ForemanFeed().connection({
+        session: 's1',
+        user: 'ana',
+        client: fakeClient(),
+        fetch: async () => new Response(body, { status }),
+      })
+      await expect(connection.send({ type: 'mode', mode: 'strict' })).rejects.toThrow(message)
+    }
+  })
+
+  it('sends no token header when there is no token, and no content type with no body', async () => {
+    const { fetch, requests } = fakeFetch(200)
+    const connection = new ForemanFeed().connection({
+      session: 's1',
+      user: 'ana',
+      client: fakeClient(),
+      fetch,
+      getToken: () => undefined,
+    })
+    await connection.send({ type: 'stop', turn: 'a/1' })
+    expect(requests[0]).toMatchObject({ method: 'POST', url: '/foreman/turns/a%2F1/stop' })
+    expect(requests[0]?.headers.has('authorization')).toBe(false)
+    expect(requests[0]?.headers.has('content-type')).toBe(false)
+    expect(requests[0]?.headers.get('foreman-version')).toBe('1')
+    await expect(connection.send({ type: 'stop' })).rejects.toThrow('No agent turn runs')
   })
 })
