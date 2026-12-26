@@ -127,7 +127,7 @@ export function renderHeader(config, family, { up = '', page = 'index.html' } = 
     : `<a class="wb-tool" href="${at('') || './'}"><img src="${logo}" alt="" width="26" height="26">${esc(name)}</a>\n`
   return `<header class="wb-header${config.hub ? ' wb-hub' : ''}">
 <div class="wb-bar">
-<a class="wb-home" href="${config.hub ? './' : hub}"><img src="${config.hub ? logo : `${hub}images/logo.svg`}" alt="" width="26" height="26"><span>Ember Workbench</span></a>
+<a class="wb-home" href="${config.hub ? './' : hub}" aria-label="Ember Workbench"><img src="${config.hub ? logo : `${hub}images/logo.svg`}" alt="" width="26" height="26"><span>Ember Workbench</span></a>
 ${own}<nav class="wb-nav" aria-label="Site">
 <ul>
 ${list}
