@@ -249,7 +249,7 @@ module Foreman
         url = "#{Resources.path('attachment', id)}/content"
         @resources.patch("attachment", id, { "size" => bytes.bytesize, "url" => url })
       rescue StandardError
-        @contents.delete(id) if @resources.get("attachment", id).nil?
+        delete_content(id) if @resources.get("attachment", id).nil?
         raise
       end
 
@@ -535,10 +535,17 @@ module Foreman
       def delete_attachment(id)
         return false if @resources.get("attachment", id).nil?
 
-        @contents.delete(id) # Before the record: when it fails, the client can try again.
+        delete_content(id) # Before the record: when it fails, the client can try again.
         deleted = @resources.delete("attachment", id)
-        @contents.delete(id) # An upload can add the bytes until the record is gone.
+        delete_content(id) # An upload can add the bytes until the record is gone.
         deleted
+      end
+
+      # Deletes the bytes of an attachment. A store can raise for an id that has no bytes.
+      def delete_content(id)
+        @contents.delete(id)
+      rescue StandardError
+        raise unless @contents.get(id).nil?
       end
 
       # Deletes a turn with its messages, tool calls and approvals. The lock lets the run that

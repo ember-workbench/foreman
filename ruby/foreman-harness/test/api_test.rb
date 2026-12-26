@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require "rack/mock"
+require "tmpdir"
 
 class ApiTest < Minitest::Test
   H = Foreman::Harness
@@ -579,6 +580,56 @@ class ApiTest < Minitest::Test
     end
     assert_equal 204, request("DELETE", "/foreman/attachments/#{id}")[0]
     assert_nil contents.get(id)
+  end
+
+  # A plain content store on disk. Its `delete` raises for an id that has no bytes.
+  class FileContents
+    def initialize(folder) = @folder = folder
+    def path(id) = File.join(@folder, id)
+    def get(id) = File.exist?(path(id)) ? File.binread(path(id)) : nil
+    def put(id, bytes) = File.binwrite(path(id), bytes)
+    def delete(id) = File.delete(path(id))
+  end
+
+  def with_file_contents
+    Dir.mktmpdir do |folder|
+      @resources = H::Resources.new
+      contents = FileContents.new(folder)
+      yield contents, attachment_in(contents)
+      assert_empty @resources.list("attachment")
+      assert_empty Dir.children(folder)
+    end
+  end
+
+  def test_a_content_store_that_raises_for_a_missing_id_deletes_a_file
+    with_file_contents do |_, id|
+      assert_equal [200, 204], [upload(id), request("DELETE", "/foreman/attachments/#{id}")[0]]
+    end
+  end
+
+  def test_a_content_store_that_raises_for_a_missing_id_deletes_a_file_with_no_bytes
+    with_file_contents { |_, id| assert_equal 204, request("DELETE", "/foreman/attachments/#{id}")[0] }
+  end
+
+  def test_a_content_store_that_raises_for_a_missing_id_deletes_a_session_with_files
+    with_file_contents do |_, id|
+      ids = [id, *Array.new(3) { @resources.insert("attachment", @resources.get("attachment", id).slice("attributes", "relationships"))["id"] }]
+      ids.drop(1).each { |other| assert_equal 200, upload(other) }
+      assert_equal 204, request("DELETE", "/foreman/sessions/#{@session}")[0]
+      assert_nil @resources.get("session", @session)
+    end
+  end
+
+  def test_a_content_store_that_raises_for_a_missing_id_keeps_the_error_of_the_upload
+    with_file_contents do |contents, id|
+      test = self
+      contents.define_singleton_method(:put) do |*|
+        test.assert_equal 204, test.request("DELETE", "/foreman/attachments/#{id}")[0]
+        raise "The disk is full."
+      end
+      assert_equal 500, upload(id)
+      assert_equal ["The disk is full."], @errors.map(&:message)
+    end
   end
 
   def test_a_delete_can_go_again_after_the_content_store_failed
