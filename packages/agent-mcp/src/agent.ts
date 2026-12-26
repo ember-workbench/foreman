@@ -14,6 +14,7 @@ import type {
   TurnInput,
   TurnResult,
 } from '@foreman-ts/core'
+import { ClosedError } from './client'
 import type { McpClient, McpClientOptions, McpElicitHandler, McpElicitation } from './client'
 import { AsyncQueue } from './queue'
 
@@ -102,17 +103,39 @@ interface TurnContext {
   forms: number
 }
 
-/** Calls the agent tool. The progress, the end and the error go to the queue. */
-function startRemoteCall(client: McpClient, context: TurnContext, queue: AsyncQueue<Item>): void {
-  client
-    .callTool(context.config.tool, agentToolArguments(context.input.history), {
-      signal: context.turn.signal,
-      onProgress: text => queue.push({ kind: 'text', text }),
-    })
-    .then(
-      result => queue.push({ kind: 'end', ok: result.ok, text: result.text }),
-      (error: unknown) => queue.push({ kind: 'error', error }),
-    )
+/** A remote call that runs. */
+interface RemoteCall {
+  queue: AsyncQueue<Item>
+  /** The answers of the elicitations of the call. */
+  answers: ((result: ElicitResult) => void)[]
+  /** True when no one reads the queue: the turn ended before the remote call. */
+  left: boolean
+}
+
+/** Gives the events of a turn, and calls `end` when the turn ends or its reader stops. */
+async function* withEnd(
+  turn: AsyncGenerator<AgentEvent, TurnResult>,
+  end: () => void,
+): AsyncGenerator<AgentEvent, TurnResult> {
+  try {
+    return yield* turn
+  } finally {
+    end()
+  }
+}
+
+/** Calls the agent tool. The progress and the end go to the queue. */
+async function startRemoteCall(
+  client: McpClient,
+  context: TurnContext,
+  queue: AsyncQueue<Item>,
+): Promise<void> {
+  const args = agentToolArguments(context.input.history)
+  const { ok, text } = await client.callTool(context.config.tool, args, {
+    signal: context.turn.signal,
+    onProgress: piece => queue.push({ kind: 'text', text: piece }),
+  })
+  queue.push({ kind: 'end', ok, text })
 }
 
 /** Answers a form elicitation: the `elicit` function, a form step of the turn, or a decline. */
@@ -151,14 +174,19 @@ async function* answerApproval(
   return { action: approved ? 'accept' : 'decline' }
 }
 
+/** The end of the remote turn: a failure throws; an answer that was not streamed is text. */
+function endEvents({ streamed, turn }: TurnContext, end: { ok: boolean; text: string }) {
+  if (!end.ok) throw new Error(end.text || 'The remote agent failed.')
+  return streamed ? [] : turn.text(end.text)
+}
+
 /** Reads one item of the queue. It gives true when the remote turn ended. */
 async function* handleItem(context: TurnContext, item: Item): AsyncGenerator<AgentEvent, boolean> {
   switch (item.kind) {
     case 'error':
       throw new Error(errorText(item.error))
     case 'end':
-      if (!item.ok) throw new Error(item.text || 'The remote agent failed.')
-      if (!context.streamed) yield* context.turn.text(item.text)
+      yield* endEvents(context, item)
       return true
     case 'text':
       context.streamed = true
@@ -179,8 +207,8 @@ export class McpAgent implements Agent {
   readonly name: string
   readonly config: McpAgentConfig
   #client: Promise<McpClient> | null = null
-  /** The queue of the turn that runs. Shortcut: one turn at a time gets the elicitations. */
-  #active: AsyncQueue<Item> | null = null
+  /** Each remote call that runs. */
+  readonly #active = new Set<RemoteCall>()
 
   constructor(config: McpAgentConfig) {
     this.name = config.name
@@ -198,6 +226,13 @@ export class McpAgent implements Agent {
     return made
   }
 
+  /** Drops a connection that is closed, so the next turn connects again. */
+  #dropClosed(client: Promise<McpClient>, error: unknown): void {
+    if (this.#client !== client || !(error instanceof ClosedError)) return
+    this.#client = null
+    client.then(open => open.close()).catch(() => undefined)
+  }
+
   /** Closes the connection. The next turn connects again. */
   async close(): Promise<void> {
     const client = this.#client
@@ -206,26 +241,39 @@ export class McpAgent implements Agent {
   }
 
   #elicit(request: McpElicitation): Promise<ElicitResult> {
-    const queue = this.#active
-    if (!queue) return Promise.resolve({ action: 'decline' })
-    return new Promise(answer => queue.push({ kind: 'elicit', request, answer }))
+    const [call, ...others] = this.#active
+    // An elicitation does not name its turn. With two turns, the wrong person could approve it.
+    if (!call || call.left || others.length > 0) return Promise.resolve({ action: 'decline' })
+    return new Promise(answer => {
+      call.answers.push(answer)
+      call.queue.push({ kind: 'elicit', request, answer })
+    })
   }
 
   run(input: TurnInput, options: RunOptions = {}): AsyncGenerator<AgentEvent, TurnResult> {
     const config = this.config
     const getClient = () => this.client()
-    const setActive = (queue: AsyncQueue<Item> | null) => (this.#active = queue)
-    return runAgentTurn(input, options, {}, async function* (turn: AgentTurn) {
-      const client = await getClient()
-      const queue = new AsyncQueue<Item>()
-      setActive(queue)
+    const dropClosed = this.#dropClosed.bind(this)
+    const active = this.#active
+    const queue = new AsyncQueue<Item>()
+    const call: RemoteCall = { queue, answers: [], left: false }
+    const events = runAgentTurn(input, options, {}, async function* (turn: AgentTurn) {
+      const connection = getClient()
+      const client = await connection
+      active.add(call)
       const context: TurnContext = { config, input, options, turn, streamed: false, forms: 0 }
       startRemoteCall(client, context, queue)
-      try {
-        while (!(yield* handleItem(context, await queue.next())));
-      } finally {
-        setActive(null)
-      }
+        .catch((error: unknown) => {
+          dropClosed(connection, error)
+          queue.push({ kind: 'error', error })
+        })
+        .finally(() => active.delete(call))
+      while (!(yield* handleItem(context, await queue.next())));
+    })
+    return withEnd(events, () => {
+      call.left = true
+      // The remote call waits for each answer, with no time limit.
+      for (const answer of call.answers) answer({ action: 'cancel' })
     })
   }
 }

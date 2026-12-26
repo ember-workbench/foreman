@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js'
@@ -427,6 +427,250 @@ describe('McpAgent', () => {
       ),
     )
     expect(ids).toEqual(['t1-form-1', 't1-form-2'])
+    await agent.close()
+  })
+
+  it('declines an elicitation when two turns run, because it cannot know the turn', async () => {
+    const waits: (() => void)[] = []
+    const server = toolServer(async () => {
+      await new Promise<void>(resolve => waits.push(resolve))
+      const answer = await server.elicitInput({
+        mode: 'form',
+        message: 'Name?',
+        requestedSchema: { type: 'object', properties: {} },
+      })
+      return { content: [{ type: 'text', text: answer.action }] }
+    })
+    const agent = agentOn(server)
+    const asked: string[] = []
+    const form = (turnId: string) => ({
+      form: async () => {
+        asked.push(turnId)
+        return { submitted: true as const, values: {} }
+      },
+    })
+    const run = (turnId: string) => collect(agent.run({ turnId, history: [prompt] }, form(turnId)))
+    const turns = [run('t1'), run('t2')]
+    await expect.poll(() => waits.length).toBe(2)
+    waits[0]()
+    expect((await turns[0]).result.messages.at(-1)?.message.content).toEqual([
+      { type: 'text', text: 'decline' },
+    ])
+    expect(asked).toEqual([])
+    // The second turn is alone now, so it gets its elicitation.
+    waits[1]()
+    expect((await turns[1]).result.messages.at(-1)?.message.content).toEqual([
+      { type: 'text', text: 'accept' },
+    ])
+    expect(asked).toEqual(['t2'])
+    await agent.close()
+  })
+
+  /** A server that asks for a name in each call, and keeps the answers. */
+  function askingServer() {
+    const answers: string[] = []
+    const server = toolServer(async () => {
+      const answer = await server.elicitInput({
+        mode: 'form',
+        message: 'Name?',
+        requestedSchema: { type: 'object', properties: {} },
+      })
+      answers.push(answer.action)
+      return { content: [{ type: 'text', text: answer.action }] }
+    })
+    return { server, answers }
+  }
+
+  const accept: RunOptions = { form: async () => ({ submitted: true, values: {} }) }
+
+  it('answers an elicitation when the turn fails before the person answers', async () => {
+    const { server, answers } = askingServer()
+    const agent = agentOn(server)
+    const form = () => Promise.reject(new Error('The form is broken.'))
+    const { result } = await collect(agent.run({ turnId: 't1', history: [prompt] }, { form }))
+    expect(result.error).toBe('The form is broken.')
+    await expect.poll(() => answers).toEqual(['cancel'])
+    await agent.close()
+  })
+
+  it('gives the elicitations to the next turn after a reader stopped early', async () => {
+    const { server, answers } = askingServer()
+    const agent = agentOn(server)
+    for await (const event of agent.run({ turnId: 't1', history: [prompt] }, accept))
+      if (event.type === 'form') break
+    await expect.poll(() => answers).toEqual(['cancel'])
+    await new Promise(resolve => setTimeout(resolve, 5))
+    await collect(agent.run({ turnId: 't2', history: [prompt] }, accept))
+    expect(answers).toEqual(['cancel', 'accept'])
+    await agent.close()
+  })
+
+  it('gives no elicitation of a turn that failed to the turn after it', async () => {
+    const asks: (() => void)[] = []
+    const answers: string[] = []
+    const server = toolServer(async () => {
+      const number = asks.length
+      const ask = async () => {
+        const answer = await server.elicitInput({
+          mode: 'form',
+          message: 'Name?',
+          requestedSchema: { type: 'object', properties: {} },
+        })
+        answers.push(`${number} ${answer.action}`)
+      }
+      const again = new Promise<void>(resolve => asks.push(resolve))
+      if (number === 0) await ask()
+      await again
+      await ask()
+      return { content: [] }
+    })
+    const agent = agentOn(server)
+    const form = () => Promise.reject(new Error('The form is broken.'))
+    await collect(agent.run({ turnId: 't1', history: [prompt] }, { form }))
+    const asked: string[] = []
+    const second = collect(
+      agent.run(
+        { turnId: 't2', history: [prompt] },
+        {
+          form: async request => {
+            asked.push(request.turnId)
+            return { submitted: true, values: {} }
+          },
+        },
+      ),
+    )
+    await expect.poll(() => asks.length).toBe(2)
+    asks[0]()
+    await expect.poll(() => answers).toEqual(['0 cancel', '0 decline'])
+    expect(asked).toEqual([])
+    asks[1]()
+    await second
+    expect(asked).toEqual(['t2'])
+    await agent.close()
+  })
+
+  it('waits longer than one minute for a person', async () => {
+    vi.useFakeTimers()
+    try {
+      const served = new ScriptedAgent('served', [contractScript('approval')], {
+        tools: [contractTool('ask')],
+      })
+      const { agent } = servedAgent(served)
+      const approve = () =>
+        new Promise<{ approved: true }>(resolve =>
+          setTimeout(() => resolve({ approved: true }), 10 * 60_000),
+        )
+      const turn = collect(agent.run({ turnId: 't1', history: [prompt] }, { approve }))
+      await vi.advanceTimersByTimeAsync(11 * 60_000)
+      expect((await turn).result.state).toBe('done')
+      await agent.close()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('connects again after the server closed the connection', async () => {
+    let connections = 0
+    let server = toolServer(() => ({ content: [] }))
+    const agent = new McpAgent({
+      name: 'remote',
+      tool: 'ask',
+      connect: async options => {
+        connections += 1
+        server = toolServer(() => ({ content: [{ type: 'text', text: `C${connections}` }] }))
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+        await server.connect(serverSide)
+        return McpClient.connect(clientSide, undefined, options)
+      },
+    })
+    const run = async (turnId: string) =>
+      (await collect(agent.run({ turnId, history: [prompt] }))).result
+    expect((await run('t1')).state).toBe('done')
+    await server.close()
+    expect((await run('t2')).error).toContain('Not connected')
+    const third = await run('t3')
+    expect(third.state).toBe('done')
+    expect(third.messages.at(-1)?.message.content).toEqual([{ type: 'text', text: 'C2' }])
+    await agent.close()
+  })
+
+  // The texts of a closed connection, with and without the code of the SDK, from the tool.
+  const closed = 'Connection closed'
+  it.each([
+    [-32000, closed],
+    [-32000, `MCP error -32000: ${closed}`],
+    [-32000, `The printer: ${closed}`],
+    [-32603, closed],
+    [-32603, `MCP error -32000: ${closed}`],
+    [-32603, `The MCP tool ask failed: MCP error -32000: ${closed}`],
+    [-32603, 'Not connected'],
+    [-32603, 'The MCP tool ask failed: Not connected'],
+    [-32000, 'Not connected'],
+    [-32603, 'The printer: Not connected'],
+    [-32603, 'Connection closed by the database.'],
+    [-32603, ''],
+  ])('keeps the connection after the tool error %s "%s"', async (code, message) => {
+    let connections = 0
+    let calls = 0
+    let finish = () => {}
+    const server = toolServer(() => {
+      calls += 1
+      if (calls === 2) throw Object.assign(new Error(message), { code })
+      return new Promise(resolve => {
+        finish = () => resolve({ content: [{ type: 'text', text: 'Done.' }] })
+      })
+    })
+    const agent = new McpAgent({
+      name: 'remote',
+      tool: 'ask',
+      connect: async options => {
+        connections += 1
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+        await server.connect(serverSide)
+        return McpClient.connect(clientSide, undefined, options)
+      },
+    })
+    const run = async (turnId: string) =>
+      (await collect(agent.run({ turnId, history: [prompt] }))).result
+    const other = run('t1')
+    await expect.poll(() => calls).toBe(1)
+    const failed = await run('t2')
+    expect(failed.state).toBe('error')
+    expect(failed.error).toContain(`The MCP tool ask failed: MCP error ${code}: ${message}`)
+    finish()
+    expect((await other).state).toBe('done')
+    const next = run('t3')
+    await expect.poll(() => calls).toBe(3)
+    finish()
+    expect((await next).state).toBe('done')
+    expect(connections).toBe(1)
+    await agent.close()
+  })
+
+  it('connects again after the connection closed during a call', async () => {
+    const servers: ReturnType<typeof toolServer>[] = []
+    const agent = new McpAgent({
+      name: 'remote',
+      tool: 'ask',
+      connect: async options => {
+        const first = servers.length === 0
+        const server = toolServer(() =>
+          first ? new Promise(() => {}) : { content: [{ type: 'text', text: 'Done.' }] },
+        )
+        servers.push(server)
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+        await server.connect(serverSide)
+        return McpClient.connect(clientSide, undefined, options)
+      },
+    })
+    const turns = ['t1', 't2'].map(turnId => collect(agent.run({ turnId, history: [prompt] })))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    await servers[0].close()
+    for (const { result } of await Promise.all(turns))
+      expect(result.error).toBe(`The MCP tool ask failed: MCP error -32000: ${closed}`)
+    const { result } = await collect(agent.run({ turnId: 't3', history: [prompt] }))
+    expect(result.state).toBe('done')
+    expect(servers.length).toBe(2)
     await agent.close()
   })
 })

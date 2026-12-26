@@ -9,6 +9,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import type { CallToolResult, ServerNotification } from '@modelcontextprotocol/sdk/types.js'
 import type { JsonObject, ProviderMessage } from '@foreman-ts/protocol'
 import { TOOL_CALL_META } from './agent'
+import { NO_TIMEOUT } from './client'
 
 /** The input of one turn: the input of a core `Agent`. */
 export interface ServedInput {
@@ -155,25 +156,38 @@ async function sendProgress(turn: ServedTurn, progress: number, text: string): P
   })
 }
 
+/** What a served turn gave so far. */
+interface ServedState {
+  progress: number
+  streamed: string
+  result: Record<string, unknown> | null
+}
+
+async function readServedEvent(
+  turn: ServedTurn,
+  state: ServedState,
+  event: ServedEvent,
+): Promise<void> {
+  if (event.type === 'text-delta' && typeof event.text === 'string') {
+    state.streamed += event.text
+    state.progress += 1
+    await sendProgress(turn, state.progress, event.text)
+  }
+  if (event.type === 'done' && isRecord(event.result)) state.result = event.result
+}
+
 /** Runs one turn. It sends the text as progress, and gives the result and the text, or an error. */
 async function runServedTurn(
   turn: ServedTurn,
 ): Promise<{ result: Record<string, unknown>; streamed: string } | { error: string }> {
-  let progress = 0
-  let streamed = ''
-  let result: Record<string, unknown> | null = null
+  const state: ServedState = { progress: 0, streamed: '', result: null }
   try {
-    for await (const event of turn.agent.run(turn.input, turn.options)) {
-      if (event.type === 'text-delta' && typeof event.text === 'string') {
-        streamed += event.text
-        progress += 1
-        await sendProgress(turn, progress, event.text)
-      }
-      if (event.type === 'done' && isRecord(event.result)) result = event.result
-    }
+    for await (const event of turn.agent.run(turn.input, turn.options))
+      await readServedEvent(turn, state, event)
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }
+  const { result, streamed } = state
   return result === null ? { error: 'The agent ended with no result.' } : { result, streamed }
 }
 
@@ -212,7 +226,7 @@ export function agentMcpServer(agent: ServableAgent, options: AgentMcpServerOpti
           },
         },
       },
-      { signal },
+      { signal, timeout: NO_TIMEOUT },
     )
     return answer.action === 'accept'
       ? { approved: true }
