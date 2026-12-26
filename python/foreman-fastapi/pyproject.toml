@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "foreman-fastapi"
-version = "0.1.0"
+version = "0.3.0"
 description = "The FastAPI package of Foreman: the JSON:API on SQLAlchemy, the session events over SSE and WebSocket through Dovetail, and a policy hook."
 readme = "README.md"
 license = "MIT"
