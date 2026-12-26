@@ -3,6 +3,8 @@ the same time."""
 
 import json
 import math
+import pathlib
+import tempfile
 import threading
 import time
 import unittest
@@ -289,6 +291,23 @@ class ApiRaceTest(ServerCase):
         self.assertEqual("handoff", patch(mode="handoff")[1]["data"]["attributes"]["mode"])
 
 
+class FileContentStore:
+    """A plain content store on disk. Its `delete` raises for an id that has no bytes."""
+
+    def __init__(self, folder):
+        self.folder = pathlib.Path(folder)
+
+    def put(self, id, media_type, data):
+        (self.folder / id).write_bytes(data)
+
+    def get(self, id):
+        path = self.folder / id
+        return ("text/plain", path.read_bytes()) if path.exists() else None
+
+    def delete(self, id):
+        (self.folder / id).unlink()
+
+
 class DeleteTest(ServerCase):
     def upload(self, session_id=None):
         relationships = {"session": _ref("session", session_id)} if session_id else {}
@@ -503,6 +522,39 @@ class DeleteTest(ServerCase):
         attachment = self.upload()
         self.assertEqual(409, self.request("POST", f"/attachments/{attachment}/content", b"new", {"content-type": "text/plain"})[0])
         self.assertEqual(b"secret", self.foreman.api._contents.get(attachment)[1])
+
+    def test_a_content_store_that_raises_for_a_missing_id_works(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        contents = FileContentStore(folder.name)
+        self.serve(content_store=contents)
+
+        def add(session_id):
+            data = {"attributes": {"name": "a.txt", "mediaType": "text/plain"}, "relationships": {"session": _ref("session", session_id)}}
+            return self.resources.insert("attachment", data)["id"]
+
+        with self.subTest("a file, with its bytes and before them"):
+            for id in (self.upload(), add(self.session())):
+                self.assertEqual(204, self.request("DELETE", f"/attachments/{id}")[0])
+        with self.subTest("a session with files"):
+            session_id = self.session()
+            for _ in range(3):
+                self.upload(session_id)
+            add(session_id)
+            self.assertEqual(204, self.request("DELETE", f"/sessions/{session_id}")[0])
+            self.assertIsNone(self.resources.get("session", session_id))
+        with self.subTest("a delete during an upload that fails before the bytes"):
+            id = add(self.session())
+
+            def broken_put(id, media_type, data):
+                self.assertEqual(204, self.request("DELETE", f"/attachments/{id}")[0])
+                raise OSError("The disk is full.")
+
+            contents.put = broken_put
+            self.request("POST", f"/attachments/{id}/content", b"secret", {"content-type": "text/plain"})
+            self.assertEqual(["The disk is full."], [str(error) for error in self.errors])
+        self.assertEqual([], self.resources.list("attachment"))
+        self.assertEqual([], list(contents.folder.iterdir()))
 
     def test_a_content_store_with_no_delete_works(self):
         class Contents:

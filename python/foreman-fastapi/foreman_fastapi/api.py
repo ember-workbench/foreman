@@ -642,8 +642,13 @@ class Api:
     def _delete_content(self, id):
         """Deletes the bytes of an attachment. A content store of a host can have no `delete`."""
         delete = getattr(self._contents, "delete", None)
-        if delete is not None:
+        if delete is None:
+            return
+        try:
             delete(id)
+        except Exception:  # A store can raise for an id that has no bytes.
+            if self._contents.get(id) is not None:
+                raise
 
     def _delete_session(self, id):
         """Stops the turn of a session, and deletes the session with its turns, messages, tool
