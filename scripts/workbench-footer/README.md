@@ -10,6 +10,7 @@ tells how a page uses them.
 | `family.json` | The tools of the footer: the name, the address and the kind of each one.        |
 | `footer.css`  | The look of the header and the footer. Written as `workbench-footer.css`.       |
 | `landing.css` | The classes of a landing page (`.wb-page`). Written as `workbench-landing.css`. |
+| `card.mjs` | Renders the share image from the landing page: the gem, the name, the headline and the drawing. |
 | `guide.css`   | The look of a guide. Written as `workbench-guide.css`.                          |
 
 Each Workbench repo has a copy of this folder at `scripts/workbench-footer/`, and its own settings in

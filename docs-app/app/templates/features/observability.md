@@ -57,7 +57,7 @@ const replay = new ReplayProvider(parseRecording(text))
 Run the session on `recorded`, then keep `text` in a file. The recording format (version 1)
 has the provider requests, the chunks of each answer, and the session events.
 `ReplayProvider` plays a recording with no network and no key. The
-[live demo](https://joegaudet.com/foreman/guide/demo) uses it.
+[live demo](https://ember-workbench.dev/foreman/guide/demo) uses it.
 
 ## Evals
 

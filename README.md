@@ -7,9 +7,9 @@ Marquetry, voice in and out, a branded livery, skills in many formats and stores
 registry for tools, rules, skills, agents, providers, MCP servers, hooks and liveries.
 Switchyard machines hold the state. Dovetail carries the realtime traffic.
 
-- Site and live demo: [joegaudet.com/foreman](https://joegaudet.com/foreman/)
-- Guide: [joegaudet.com/foreman/guide](https://joegaudet.com/foreman/guide/)
-- Stories: [joegaudet.com/foreman/stories](https://joegaudet.com/foreman/stories/)
+- Site and live demo: [ember-workbench.dev/foreman](https://ember-workbench.dev/foreman/)
+- Guide: [ember-workbench.dev/foreman/guide](https://ember-workbench.dev/foreman/guide/)
+- Stories: [ember-workbench.dev/foreman/stories](https://ember-workbench.dev/foreman/stories/)
 
 ## Status: released
 
@@ -30,7 +30,7 @@ pnpm add @foreman-ts/server @foreman-ts/core @foreman-ts/provider-anthropic
 ```
 
 Or copy the source of the Ember components into your app, so that you can change them, as with
-shadcn/ui ([Copy the source](https://joegaudet.com/foreman/guide/getting-started/copy.md)):
+shadcn/ui ([Copy the source](https://ember-workbench.dev/foreman/guide/getting-started/copy.md)):
 
 ```bash
 npx @foreman-ts/cli add chat
@@ -71,7 +71,7 @@ foreman agent add Helper --kind loop --model claude-sonnet-4-5 --provider anthro
 ```
 
 The chat in an Ember component, on a `ChatSession` (see the
-[tutorial](https://joegaudet.com/foreman/guide/tutorial/index.md) for the connection):
+[tutorial](https://ember-workbench.dev/foreman/guide/tutorial/index.md) for the connection):
 
 ```gts
 import { Chat, Launcher, Livery } from '@foreman-ts/ember'
