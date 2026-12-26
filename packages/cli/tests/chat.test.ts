@@ -103,6 +103,38 @@ describe('foreman chat', () => {
     server.close()
   })
 
+  it('goes on when another client answered the approval first', async () => {
+    const server = testServer({
+      tools: { delete_file: () => 'deleted' },
+      runTurn: async turn => {
+        const outcome = await turn.callTool({ name: 'delete_file', arguments: {} })
+        await turn.text(outcome.ok ? 'The tool ran.' : 'The tool did not run.')
+      },
+    })
+    await server.resources.create('tool', {
+      data: { type: 'tool', attributes: { name: 'delete_file', approval: 'ask' } },
+    })
+    await agent(server)
+    const session = chat(server, ['--agent', 'Helper', '--user', 'joe'])
+    await until(() => session.out().includes('> '))
+    session.type('Delete it')
+    await until(() => session.out().includes('Run the tool delete_file?'))
+    const [approval] = await server.resources.list('approval')
+    if (approval === undefined) throw new Error('no approval')
+    await server.runtime.answer(approval, 'approve')
+    await until(() => session.out().includes('The tool ran.'))
+    session.type('y')
+    await until(() => session.errors() !== '')
+    expect(session.errors()).toContain('foreman: The approval has an answer.')
+    session.type('Again')
+    await until(() => session.out().split('Run the tool delete_file?').length === 3)
+    session.type('y')
+    await until(() => session.out().includes('Approved.'))
+    session.stdin.end()
+    expect((await session.done).code).toBe(0)
+    server.close()
+  })
+
   it('denies a tool call when the answer is no', async () => {
     const server = testServer({
       tools: { delete_file: () => 'deleted' },
@@ -192,6 +224,121 @@ describe('foreman chat', () => {
     await agent(server)
     const result = await run(server, ['chat', '--user', 'joe', '--message', 'Hi'])
     expect(result.stdout).toContain('You said: Hi')
+    server.close()
+  })
+
+  it('needs exactly one agent when there is no --agent', async () => {
+    const server = testServer({ runTurn: echo })
+    const none = await run(server, ['chat', '--message', 'Hi'])
+    expect(none.stderr).toContain('The registry has no agent.')
+    await agent(server, 'Helper')
+    // Empty names do not count.
+    const empty = await run(server, ['chat', '--agent', ' , ', '--message', 'Hi'])
+    expect(empty.stdout).toContain('Helper: You said: Hi')
+    await agent(server, 'Critic')
+    const two = await run(server, ['chat', '--message', 'Hi'])
+    expect(two.stderr).toContain('The registry has more than one agent.')
+    server.close()
+  })
+
+  it('refuses a session that does not exist, and gives --title to a new session', async () => {
+    const server = testServer({ runTurn: echo })
+    await agent(server)
+    const missing = await run(server, ['chat', '--session', 'missing', '--message', 'Hi'])
+    expect(missing.stderr).toContain('No session has the id missing.')
+    expect(await server.resources.list('session')).toEqual([])
+    await run(server, ['chat', '--title', 'My chat', '--message', 'Hi'])
+    const [session] = await server.resources.list('session')
+    expect(session?.attributes.title).toBe('My chat')
+    server.close()
+  })
+
+  it('sends no empty line, and stops at /quit', async () => {
+    const server = testServer({ runTurn: echo })
+    await agent(server)
+    const session = chat(server, [])
+    await until(() => session.out().includes('> '))
+    session.type('   ')
+    await until(() => session.out().split('> ').length === 3)
+    session.type('/quit')
+    expect((await session.done).code).toBe(0)
+    expect(await server.resources.list('message')).toEqual([])
+    server.close()
+  })
+
+  it('writes the name of each agent one time, and one line end after the answer', async () => {
+    const server = testServer({ runTurn: echo })
+    await agent(server, 'Helper')
+    await agent(server, 'Critic')
+    const once = await run(server, ['chat', '--agent', 'Helper', '--message', 'Hi'])
+    expect(once).toEqual({ code: 0, stdout: 'Helper: You said: Hi\n', stderr: '' })
+    const both = await run(server, ['chat', '--agent', 'Helper,Critic', '--message', 'Hi'])
+    expect(both.stdout).toBe('Helper: You said: Hi\nCritic: You said: You said: Hi\n')
+    const turns = await server.resources.list('turn')
+    expect(turns[0]?.attributes).toMatchObject({ author: 'user', authorId: 'joe' })
+    server.close()
+  })
+
+  it('writes the lines of a chat: the head, the prompt, the approval and the answer', async () => {
+    const answers = ['yes', 'no']
+    const server = testServer({
+      tools: { delete_file: () => 'deleted' },
+      runTurn: async turn => {
+        const outcome = await turn.callTool({ name: 'delete_file', arguments: {} })
+        await turn.text(outcome.ok ? 'Done.' : 'Not done.')
+      },
+    })
+    await server.resources.create('tool', {
+      data: { type: 'tool', attributes: { name: 'delete_file', approval: 'ask' } },
+    })
+    await agent(server)
+    const session = chat(server, [])
+    for (const [index, answer] of answers.entries()) {
+      await until(() => session.out().endsWith('> '))
+      session.type('Delete it')
+      await until(() => session.out().split('[y/N] ').length === index + 2)
+      await until(() => session.out().endsWith('[y/N] '))
+      session.type(answer)
+      await until(() => session.out().endsWith('one.\n> '))
+    }
+    session.stdin.end()
+    expect(await session.done).toMatchObject({ code: 0 })
+    expect(session.errors()).toBe('')
+    const [record] = await server.resources.list('session')
+    // The answer of the server and the text of the agent can come in each order.
+    const lines = session.out().replaceAll(/(Approved|Denied)\.\n/g, '')
+    expect(session.out().match(/(Approved|Denied)\./g)).toEqual(['Approved.', 'Denied.'])
+    expect(lines).toContain(
+      `Chat with Helper in the session ${record?.id}. Type /exit to stop.\n> \nRun the tool delete_file? {} [y/N] `,
+    )
+    expect(lines).toContain('Helper: Done.\n> \nRun the tool delete_file? {} [y/N] ')
+    expect(lines).toMatch(/Helper: Not done\.\n> $/)
+    server.close()
+  })
+
+  it('writes why a turn did not end well, and goes on with the chat', async () => {
+    let turns = 0
+    const server = testServer({
+      runTurn: async turn => {
+        turns += 1
+        if (turns === 1) throw new Error('The model is not there.')
+        if (turns === 2) return waitForStop(turn)
+        return turn.text('Fine.')
+      },
+    })
+    await agent(server)
+    const session = chat(server, [])
+    await until(() => session.out().endsWith('> '))
+    session.type('One')
+    await until(() => session.out().endsWith('> The turn failed: The model is not there.\n> '))
+    session.type('Two')
+    await until(() => session.out().endsWith('Helper: Helper works.'))
+    session.interrupt()
+    await until(() => session.out().endsWith('Helper works.\nThe turn stopped.\n> '))
+    session.type('Three')
+    await until(() => session.out().endsWith('> Helper: Fine.\n> '))
+    session.stdin.end()
+    expect((await session.done).code).toBe(0)
     server.close()
   })
 

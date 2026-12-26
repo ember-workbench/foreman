@@ -113,26 +113,32 @@ const typesOf = (schema: JsonSchema): string[] => {
   return Array.isArray(type) ? type.filter((item): item is string => typeof item === 'string') : []
 }
 
+/** The shape of a string attribute: nullable or not, and the values that it allows. */
+function stringShape(schema: JsonSchema, types: string[]): ValueShape {
+  const values = schema['enum']
+  const choices = Array.isArray(values)
+    ? values.filter((item): item is string => typeof item === 'string')
+    : undefined
+  return {
+    shape: 'string',
+    nullable: types.includes('null'),
+    ...(choices === undefined ? {} : { choices }),
+  }
+}
+
+/** The shape of an array attribute: a list of strings, or a list of objects. */
+function arrayShape(schema: JsonSchema): ValueShape {
+  const items = schema['items']
+  const itemTypes = isSchema(items) ? typesOf(items) : []
+  return itemTypes.includes('string') ? { shape: 'strings' } : { shape: 'objects' }
+}
+
 /** The shape of the value of an attribute schema. */
 export function shapeOf(schema: JsonSchema): ValueShape {
   const types = typesOf(schema)
-  if (types.includes('string')) {
-    const values = schema['enum']
-    const choices = Array.isArray(values)
-      ? values.filter((item): item is string => typeof item === 'string')
-      : undefined
-    return {
-      shape: 'string',
-      nullable: types.includes('null'),
-      ...(choices === undefined ? {} : { choices }),
-    }
-  }
+  if (types.includes('string')) return stringShape(schema, types)
   if (types.includes('boolean')) return { shape: 'boolean' }
-  if (types.includes('array')) {
-    const items = schema['items']
-    const itemTypes = isSchema(items) ? typesOf(items) : []
-    return itemTypes.includes('string') ? { shape: 'strings' } : { shape: 'objects' }
-  }
+  if (types.includes('array')) return arrayShape(schema)
   return { shape: 'json' }
 }
 

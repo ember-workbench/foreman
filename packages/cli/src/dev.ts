@@ -39,6 +39,81 @@ function functionOf<T extends (...args: never[]) => unknown>(value: unknown): va
   return typeof value === 'function'
 }
 
+type Fail = (key: string, what: string) => CliError
+
+/** The value, when it is a function. Throws the error of `fail` when it is not. */
+function checkedFunction<T extends (...args: never[]) => unknown>(
+  value: unknown,
+  key: string,
+  fail: Fail,
+): T {
+  if (!functionOf<T>(value)) throw fail(key, 'a function')
+  return value
+}
+
+/** The handlers of the `tools` option: an object of functions. */
+function toolsOf(tools: unknown, fail: Fail): Record<string, ServerTool> {
+  if (!isObject(tools)) throw fail('tools', 'an object of functions')
+  const handlers: Record<string, ServerTool> = {}
+  for (const [name, handler] of Object.entries(tools)) {
+    handlers[name] = checkedFunction<ServerTool>(handler, `tools.${name}`, fail)
+  }
+  return handlers
+}
+
+function vaultOf(vault: unknown, fail: Fail): Vault {
+  if (!(vault instanceof Vault)) throw fail('vault', 'a Vault of @foreman-ts/server')
+  return vault
+}
+
+/** The `webhooks` option: an object with `allow` and `secretRef`, and the optional keys. */
+function webhooksOf(webhooks: unknown, fail: Fail): NonNullable<DevModuleOptions['webhooks']> {
+  if (
+    !isObject(webhooks) ||
+    !Array.isArray(webhooks['allow']) ||
+    typeof webhooks['secretRef'] !== 'string'
+  )
+    throw fail('webhooks', 'an object with allow and secretRef')
+  const allow = webhooks['allow'].filter((host): host is string => typeof host === 'string')
+  const timeoutMs = webhooks['timeoutMs']
+  return {
+    allow,
+    secretRef: webhooks['secretRef'],
+    allowHttp: webhooks['allowHttp'] === true,
+    allowPrivate: webhooks['allowPrivate'] === true,
+    ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}),
+  }
+}
+
+/** The options that are functions: the agents, the turn runner and the authorizer. */
+function addFunctionOptions(
+  options: DevModuleOptions,
+  values: Record<string, unknown>,
+  fail: Fail,
+): void {
+  const { agents, runTurn, authorize } = values
+  if (agents !== undefined) options.agents = checkedFunction<AgentFactory>(agents, 'agents', fail)
+  if (runTurn !== undefined) options.runTurn = checkedFunction<RunTurn>(runTurn, 'runTurn', fail)
+  if (authorize !== undefined)
+    options.authorize = checkedFunction<Authorize>(authorize, 'authorize', fail)
+}
+
+/** The options that are data: the tools, the vault, the webhooks and the client tool time limit. */
+function addDataOptions(
+  options: DevModuleOptions,
+  values: Record<string, unknown>,
+  fail: Fail,
+): void {
+  const { tools, vault, webhooks, clientToolTimeoutMs } = values
+  if (tools !== undefined) options.tools = toolsOf(tools, fail)
+  if (vault !== undefined) options.vault = vaultOf(vault, fail)
+  if (webhooks !== undefined) options.webhooks = webhooksOf(webhooks, fail)
+  if (clientToolTimeoutMs !== undefined) {
+    if (typeof clientToolTimeoutMs !== 'number') throw fail('clientToolTimeoutMs', 'a number')
+    options.clientToolTimeoutMs = clientToolTimeoutMs
+  }
+}
+
 /**
  * The server options of a module. The default export is an object, or a function that gives
  * one. The CLI checks the shape of each known key.
@@ -46,55 +121,11 @@ function functionOf<T extends (...args: never[]) => unknown>(value: unknown): va
 export function devModuleOptions(value: unknown, path: string): DevModuleOptions {
   if (!isObject(value)) throw new CliError(`The module ${path} must export an object of options.`)
   const options: DevModuleOptions = {}
-  const fail = (key: string, what: string) =>
+  const fail: Fail = (key, what) =>
     new CliError(`The ${key} of the module ${path} must be ${what}.`)
   const { agents, runTurn, tools, authorize, vault, webhooks, clientToolTimeoutMs } = value
-  if (agents !== undefined) {
-    if (!functionOf<AgentFactory>(agents)) throw fail('agents', 'a function')
-    options.agents = agents
-  }
-  if (runTurn !== undefined) {
-    if (!functionOf<RunTurn>(runTurn)) throw fail('runTurn', 'a function')
-    options.runTurn = runTurn
-  }
-  if (authorize !== undefined) {
-    if (!functionOf<Authorize>(authorize)) throw fail('authorize', 'a function')
-    options.authorize = authorize
-  }
-  if (tools !== undefined) {
-    if (!isObject(tools)) throw fail('tools', 'an object of functions')
-    const handlers: Record<string, ServerTool> = {}
-    for (const [name, handler] of Object.entries(tools)) {
-      if (!functionOf<ServerTool>(handler)) throw fail(`tools.${name}`, 'a function')
-      handlers[name] = handler
-    }
-    options.tools = handlers
-  }
-  if (vault !== undefined) {
-    if (!(vault instanceof Vault)) throw fail('vault', 'a Vault of @foreman-ts/server')
-    options.vault = vault
-  }
-  if (webhooks !== undefined) {
-    if (
-      !isObject(webhooks) ||
-      !Array.isArray(webhooks['allow']) ||
-      typeof webhooks['secretRef'] !== 'string'
-    )
-      throw fail('webhooks', 'an object with allow and secretRef')
-    const allow = webhooks['allow'].filter((host): host is string => typeof host === 'string')
-    const timeoutMs = webhooks['timeoutMs']
-    options.webhooks = {
-      allow,
-      secretRef: webhooks['secretRef'],
-      allowHttp: webhooks['allowHttp'] === true,
-      allowPrivate: webhooks['allowPrivate'] === true,
-      ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}),
-    }
-  }
-  if (clientToolTimeoutMs !== undefined) {
-    if (typeof clientToolTimeoutMs !== 'number') throw fail('clientToolTimeoutMs', 'a number')
-    options.clientToolTimeoutMs = clientToolTimeoutMs
-  }
+  addFunctionOptions(options, { agents, runTurn, authorize }, fail)
+  addDataOptions(options, { tools, vault, webhooks, clientToolTimeoutMs }, fail)
   return options
 }
 
@@ -104,6 +135,67 @@ export interface DevOptions extends ServerSettings {
   user: string
   file?: string
   module?: string
+}
+
+/** The port number of the `--port` option. Throws when it is not a port. */
+function portOf(text: string): number {
+  const port = Number(text)
+  if (!Number.isInteger(port) || port < 0 || port > 65535)
+    throw new CliError(`The port must be a whole number from 0 to 65535: ${text}`)
+  return port
+}
+
+/** The options of the `--module` file, or none when the option is not there. */
+async function moduleOptionsOf(
+  context: Context,
+  file: string | undefined,
+): Promise<DevModuleOptions> {
+  if (file === undefined) return {}
+  const path = context.path(file)
+  return devModuleOptions(await context.loadModule(path), path)
+}
+
+/** The server of one user with one token. The echo agent runs the turns when no module does. */
+function devServer(user: string, token: string, extra: DevModuleOptions) {
+  return createForemanServer({
+    authenticate: candidate => (candidate === token ? { id: user } : null),
+    ...(extra.agents === undefined && extra.runTurn === undefined ? { runTurn: echoTurn } : {}),
+    ...extra,
+  })
+}
+
+/** The address, the token and the server that `--file` applies a config to. */
+interface AppliedTarget {
+  url: string
+  token: string
+  server: ReturnType<typeof createForemanServer>
+}
+
+/** Applies the `--file` config to the server that just started. */
+async function applyAtStart(context: Context, file: string, target: AppliedTarget): Promise<void> {
+  const path = context.path(file)
+  const config = await loadConfig(context, path)
+  const api = new ForemanApi({
+    baseUrl: target.url,
+    token: target.token,
+    fetch: (input, init) => target.server.fetch(new Request(input, init)),
+  })
+  const changes = await applyConfig(api, config, dirname(path))
+  const created = changes.filter(change => change.action === 'created').length
+  context.out(`Applied ${file}: ${created} created.\n`)
+}
+
+/** Tells the address of the server, applies the `--file` config and waits for Ctrl+C. */
+async function runUntilStopped(
+  context: Context,
+  file: string | undefined,
+  target: AppliedTarget,
+): Promise<void> {
+  context.out(
+    `Foreman dev server at ${target.url}. Token: ${target.token}. Press Ctrl+C to stop.\n`,
+  )
+  if (file !== undefined) await applyAtStart(context, file, target)
+  await context.stopped()
 }
 
 /** Adds `dev` to the program. */
@@ -123,43 +215,15 @@ export function devCommand(context: Context, program: Command): void {
     )
     .action(async (_options: unknown, cmd: Command) => {
       const options: DevOptions = cmd.optsWithGlobals()
-      const port = Number(options.port)
-      if (!Number.isInteger(port) || port < 0 || port > 65535)
-        throw new CliError(`The port must be a whole number from 0 to 65535: ${options.port}`)
+      const port = portOf(options.port)
       const token = options.token ?? context.env['FOREMAN_TOKEN'] ?? 'dev'
-      let extra: DevModuleOptions = {}
-      if (options.module !== undefined) {
-        const path = context.path(options.module)
-        const value = await context.loadModule(path)
-        extra = devModuleOptions(value, path)
-      }
-      const server = createForemanServer({
-        authenticate: candidate => (candidate === token ? { id: options.user } : null),
-        ...(extra.agents === undefined && extra.runTurn === undefined ? { runTurn: echoTurn } : {}),
-        ...extra,
-      })
+      const extra = await moduleOptionsOf(context, options.module)
+      const server = devServer(options.user, token, extra)
       const serve = context.io.listen ?? listen
-      const listening = await serve(server, {
-        port,
-        ...(options.host === undefined ? {} : { hostname: options.host }),
-      })
+      // With no host, Node listens on each network interface, and the default token is `dev`.
+      const listening = await serve(server, { port, hostname: options.host ?? 'localhost' })
       try {
-        context.out(
-          `Foreman dev server at ${listening.url}. Token: ${token}. Press Ctrl+C to stop.\n`,
-        )
-        if (options.file !== undefined) {
-          const path = context.path(options.file)
-          const config = await loadConfig(context, path)
-          const api = new ForemanApi({
-            baseUrl: listening.url,
-            token,
-            fetch: (input, init) => server.fetch(new Request(input, init)),
-          })
-          const changes = await applyConfig(api, config, dirname(path))
-          const created = changes.filter(change => change.action === 'created').length
-          context.out(`Applied ${options.file}: ${created} created.\n`)
-        }
-        await context.stopped()
+        await runUntilStopped(context, options.file, { url: listening.url, token, server })
       } finally {
         await listening.close()
       }

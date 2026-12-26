@@ -72,6 +72,52 @@ describe('ChatApp', () => {
     term.press('y')
     await until(() => calls.includes('answer true'))
     expect(calls).toEqual(['send Hi', 'stop', 'answer true'])
+    for (const [key, answer] of [
+      ['N', 'answer false'],
+      ['Y', 'answer true'],
+    ] as const) {
+      calls.length = 0
+      term.press(key)
+      await until(() => calls.length > 0)
+      expect(calls).toEqual([answer])
+    }
     app.unmount()
+  })
+
+  it('edits the line, and does not send an empty line or a line while the agent works', async () => {
+    const term = terminal()
+    const { chat, calls, finish } = fakeChat()
+    const app = render(createElement(ChatApp, { chat }), {
+      stdin: term.stdin,
+      stdout: term.stdout,
+      exitOnCtrlC: false,
+      patchConsole: false,
+      interactive: true,
+    })
+    const pause = () => new Promise(resolve => setTimeout(resolve, 40))
+    // An Esc with no turn, an empty line and a control key do nothing.
+    for (const key of ['\u001b', '\r', '\u0001', 'H', 'i', 'x', '\u007f', '!', '\r']) {
+      term.press(key)
+      await pause()
+    }
+    expect(calls).toEqual(['send Hi!'])
+    for (const key of ['M', 'e', '\r']) {
+      term.press(key)
+      await pause()
+    }
+    expect(calls).toEqual(['send Hi!'])
+    finish()
+    await pause()
+    term.press('\r')
+    await pause()
+    expect(calls).toEqual(['send Hi!', 'send Me'])
+    finish()
+    await pause()
+    for (const key of ['/', 'e', 'x', 'i', 't', '\r']) {
+      term.press(key)
+      await pause()
+    }
+    await app.waitUntilExit()
+    expect(calls).toEqual(['send Hi!', 'send Me'])
   })
 })
