@@ -22,7 +22,7 @@ no token. The Dovetail `hello` carries the same token.
 
 The Rails engine has a Pundit-style policy class (`index?` … `join?`, `write?`). The FastAPI
 package has an `authorize` hook. `@foreman-ts/authz-benchdog` gives the hook from a Benchdog
-Authz object; its shape is a guess until Benchdog is on npm (ADR 0074).
+Authz object. Benchdog is on npm, but the shape of this object is still a guess (ADR 0074).
 
 ## Tool approval
 
