@@ -23,7 +23,7 @@ module('Acceptance | the demo page', function (hooks) {
   test('/demo on its own page has the header and the footer of the Workbench', async function () {
     await visit('/demo')
     const search = (name: string) => ForemanHarness.at(ember(), role('link', { name }))
-    await search('Search this site and the Workbench').should.be.visible()
-    await search('Search all the tools').should.be.visible()
+    await search('Search this site and the Workbench').self.waitFor('visible')
+    await search('Search all the tools').self.waitFor('visible')
   })
 })
