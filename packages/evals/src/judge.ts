@@ -42,18 +42,96 @@ function judgePrompt(rubric: string, run: CaseRun): string {
   ].join('\n\n')
 }
 
-/** The verdict in the text of the judge: the first JSON object with a boolean `pass`. */
-function verdictOf(text: string): { pass: boolean; reason: string } | null {
-  const match = /\{[\s\S]*\}/.exec(text)
-  if (!match) return null
+interface Verdict {
+  pass: boolean
+  reason: string
+}
+
+/** The verdict in a JSON text, or null when the text is not an object with a boolean `pass`. */
+function parseVerdict(json: string): Verdict | null {
+  let value: JsonValue
   try {
-    const value: JsonValue = JSON.parse(match[0])
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
-    if (typeof value.pass !== 'boolean') return null
-    return { pass: value.pass, reason: typeof value.reason === 'string' ? value.reason : '' }
+    value = JSON.parse(json)
   } catch {
     return null
   }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  if (typeof value.pass !== 'boolean') return null
+  return { pass: value.pass, reason: typeof value.reason === 'string' ? value.reason : '' }
+}
+
+/** The index after the brace that closes the brace at `start`, or -1. Strings can have braces. */
+function endOfObject(text: string, start: number): number {
+  const token = /"(?:[^"\\]|\\.)*"|[{}]/gs
+  token.lastIndex = start
+  let depth = 0
+  for (let match = token.exec(text); match; match = token.exec(text)) {
+    if (match[0] === '{') depth += 1
+    if (match[0] === '}') depth -= 1
+    if (depth === 0) return token.lastIndex
+  }
+  return -1
+}
+
+/** A brace that does not open a plain group such as `{a}`: another object, or a cut one. */
+const OTHER_OBJECT = /\{(?![\w\s,.]*\})/
+
+/** A refusal with no braces, for example `pass: false`. */
+const REFUSAL = /\bpass\w*["'”’*`\\\s]*[:=：]\W*(?:false|fail)/i
+
+/**
+ * The verdict in the text of the judge, which can have other braces around it. The judge can also
+ * quote a verdict from the answer, so two verdicts that differ are no verdict. The refusal of the
+ * judge can be bad JSON, so a pass next to another object is no verdict too.
+ */
+function verdictOf(text: string): Verdict | null {
+  let found: Verdict | null = null
+  // The text with `true` in the place of each verdict that passes.
+  let rest = ''
+  let copied = 0
+  let start = text.indexOf('{')
+  while (start !== -1) {
+    const end = endOfObject(text, start)
+    const verdict = end === -1 ? null : parseVerdict(text.slice(start, end))
+    if (verdict && found && verdict.pass !== found.pass) return null
+    found ??= verdict
+    if (verdict) {
+      rest += `${text.slice(copied, start)}true`
+      copied = end
+    }
+    start = text.indexOf('{', verdict ? end : start + 1)
+  }
+  rest += text.slice(copied)
+  return found?.pass && (OTHER_OBJECT.test(rest) || REFUSAL.test(rest)) ? null : found
+}
+
+interface JudgeAnswer {
+  text: string
+  /** True when the answer did not come to its end, for example at the token limit. */
+  cut: boolean
+  error: string | null
+  costUsd: number
+}
+
+/** Sends the prompt to the judge model, and gives its text, its end, its last error and its cost. */
+async function ask(
+  { provider, model }: LlmJudgeOptions,
+  price: ModelPrice | null | undefined,
+  prompt: string,
+): Promise<JudgeAnswer> {
+  const answer: JudgeAnswer = { text: '', cut: false, error: null, costUsd: 0 }
+  for await (const chunk of provider.stream({
+    model,
+    system: [{ text: JUDGE_INSTRUCTIONS }],
+    messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+    temperature: 0,
+  })) {
+    if (chunk.type === 'text-delta') answer.text += chunk.text
+    else if (chunk.type === 'finish') answer.cut = chunk.reason !== 'stop'
+    else if (chunk.type === 'error') answer.error = chunk.message
+    else if (chunk.type === 'usage' && price) answer.costUsd += costOf(price, chunk)
+  }
+  return answer
 }
 
 /** A check that asks a judge model if the answer meets the rubric. */
@@ -62,24 +140,15 @@ export function llmJudge(options: LlmJudgeOptions): Check {
   return {
     name: options.name ?? `judge: ${options.rubric}`,
     async test(run): Promise<CheckOutcome> {
-      let text = ''
-      let error: string | null = null
-      let costUsd = 0
-      for await (const chunk of options.provider.stream({
-        model: options.model,
-        system: [{ text: JUDGE_INSTRUCTIONS }],
-        messages: [
-          { role: 'user', content: [{ type: 'text', text: judgePrompt(options.rubric, run) }] },
-        ],
-        temperature: 0,
-      })) {
-        if (chunk.type === 'text-delta') text += chunk.text
-        else if (chunk.type === 'error') error = chunk.message
-        else if (chunk.type === 'usage' && price) costUsd += costOf(price, chunk)
-      }
+      const { text, cut, error, costUsd } = await ask(
+        options,
+        price,
+        judgePrompt(options.rubric, run),
+      )
       if (error !== null) return { pass: false, message: `The judge failed: ${error}`, costUsd }
       const verdict = verdictOf(text)
-      if (verdict === null)
+      // The end that is not there can be the refusal.
+      if (verdict === null || (cut && verdict.pass))
         return {
           pass: false,
           message: `The judge gave no verdict: ${JSON.stringify(text)}`,
