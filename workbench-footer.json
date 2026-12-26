@@ -1,5 +1,6 @@
 {
   "slug": "foreman",
+  "logo": "logo.svg",
   "links": [
     ["Guide", "guide/"],
     ["Stories", "stories/"],
@@ -8,5 +9,15 @@
     ["llms.txt", "llms.txt"],
     ["Plan", "https://github.com/ember-workbench/foreman/blob/feat/joe/foreman-v1/docs/plan.md"]
   ],
-  "targets": [{ "type": "html", "root": "docs/site", "pages": ["index.html"] }]
+  "header": true,
+  "targets": [
+    { "type": "html", "root": "docs/site", "pages": ["index.html"] },
+    {
+      "type": "gts",
+      "file": "docs-app/app/components/workbench-footer.gts",
+      "header": "docs-app/app/components/workbench-header.gts",
+      "base": "https://ember-workbench.dev/foreman/",
+      "css": "docs-app/app/styles/workbench-footer.css"
+    }
+  ]
 }

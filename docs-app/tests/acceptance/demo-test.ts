@@ -10,12 +10,20 @@ import { demoHarness } from 'docs-app/tests/helpers/demo-harness'
 module('Acceptance | the demo page', function (hooks) {
   setupApplicationTest(hooks)
 
-  test('/demo shows the demo with no guide chrome, and passes an axe audit', async function () {
+  test('/demo shows the demo with no contents of the guide, and passes an axe audit', async function () {
     await visit('/demo')
     const demo = demoHarness()
     await demo.mode.should.equal('replay')
     await new ChatHarness(ember()).state.should.equal('idle')
     await ForemanHarness.at(ember(), role('navigation', { name: 'Guide' })).should.be.absent()
     await a11yAudit()
+  })
+
+  // The tests run in the top window, so this is the page itself, not the frame of the site.
+  test('/demo on its own page has the header and the footer of the Workbench', async function () {
+    await visit('/demo')
+    const search = (name: string) => ForemanHarness.at(ember(), role('link', { name }))
+    await search('Search this site and the Workbench').self.waitFor('visible')
+    await search('Search all the tools').self.waitFor('visible')
   })
 })

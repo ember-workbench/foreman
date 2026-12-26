@@ -13,8 +13,9 @@ visitor or an OpenRouter sign-in for live calls, a voice demo, and a livery swit
 ## Decision
 
 - **Where.** The demo is the route `/demo` of `docs-app` (`ForemanDemo` in
-  `app/components/foreman-demo.gts`). The route has no guide chrome. The site shows
-  `guide/demo` in a frame. So the demo uses the real `@foreman-ts/ember` components (Chat,
+  `app/components/foreman-demo.gts`). The site shows `guide/demo` in a frame. In the frame, the
+  route has no guide chrome. On its own page, it has the shared header and footer of the
+  Workbench (changed on 2026-12-26). So the demo uses the real `@foreman-ts/ember` components (Chat,
   Livery, Launcher, VoiceButton), and the guide build ships it with no second build.
 - **The browser-only mode.** `LocalConnection` (`app/demo/local-connection.ts`) is a
   `ChatConnection` that runs a core `Agent` in the page for each message. It gives the chat the

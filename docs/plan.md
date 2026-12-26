@@ -548,3 +548,6 @@ add `ember-workbench/foreman:~/dev/foreman` to `repos.txt` of the `release-workb
   packages, which are dev dependencies of the tests. `scribeMemoryStore` takes a search provider,
   an index engine and an `Embedder`. `benchdogAuthorize` reads the `Decision` of Benchdog, and
   its resource kinds are the Foreman resource types.
+- 2026-12-26 (ADR 0075): the site and the guide have the shared look of the Workbench: the dark
+  page, the shared header, footer and search. The site has no light theme and no theme button.
+  `guide/demo` has the header and the footer when it is not in the frame of the site.
