@@ -532,6 +532,75 @@ class ApiTest < Minitest::Test
     assert_empty deleted
   end
 
+  # An API with a content store, and an attachment in a session.
+  def attachment_in(contents)
+    run_agents
+    api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } }, contents: contents, on_error: ->(e) { @errors << e })
+    @app = Rack::URLMap.new("/foreman" => api)
+    @resources.insert("attachment", { "attributes" => { "name" => "a.txt", "mediaType" => "text/plain" },
+                                      "relationships" => { "session" => ref("session", @session) } })["id"]
+  end
+
+  def upload(id, bytes = "secret") = request("POST", "/foreman/attachments/#{id}/content", body: bytes)[0]
+
+  def test_an_upload_that_runs_during_the_delete_leaves_no_bytes
+    left = %w[attachments sessions].product(["before the bytes", "after the bytes", "before a failure"]).reject do |target, moment|
+      @resources = H::Resources.new
+      contents = H::MemoryContents.new
+      id = attachment_in(contents)
+      started = Queue.new
+      go = Queue.new
+      put = contents.method(:put)
+      contents.define_singleton_method(:put) do |*args|
+        put.call(*args) if moment == "after the bytes"
+        started << true
+        go.pop
+        put.call(*args) unless moment == "after the bytes"
+        raise "The disk is slow." if moment == "before a failure"
+      end
+      status = Thread.new { upload(id) }
+      started.pop
+      assert_equal 204, request("DELETE", "/foreman/#{target}/#{target == 'sessions' ? @session : id}")[0]
+      go << true
+      assert_equal moment == "before a failure" ? 500 : 404, status.value, moment
+      contents.get(id).nil?
+    end
+    assert_empty left
+  end
+
+  def test_an_upload_between_the_two_deletes_of_an_attachment_leaves_no_bytes
+    contents = H::MemoryContents.new
+    id = attachment_in(contents)
+    delete = @resources.method(:delete)
+    test = self
+    @resources.define_singleton_method(:delete) do |type, record_id|
+      test.assert_equal 200, test.upload(id)
+      delete.call(type, record_id)
+    end
+    assert_equal 204, request("DELETE", "/foreman/attachments/#{id}")[0]
+    assert_nil contents.get(id)
+  end
+
+  def test_a_delete_can_go_again_after_the_content_store_failed
+    contents = H::MemoryContents.new
+    id = attachment_in(contents)
+    assert_equal 200, upload(id)
+    delete = contents.method(:delete)
+    failures = ["The disk is gone."]
+    contents.define_singleton_method(:delete) { |key| failures.empty? ? delete.call(key) : raise(failures.pop) }
+    assert_equal [500, 204], Array.new(2) { request("DELETE", "/foreman/attachments/#{id}")[0] }
+    assert_nil contents.get(id)
+  end
+
+  def test_an_upload_that_fails_keeps_the_bytes_of_an_attachment_that_is_there
+    contents = H::MemoryContents.new
+    id = attachment_in(contents)
+    assert_equal [200, 409], [upload(id), upload(id, "new")]
+    assert_equal "secret", contents.get(id)
+    assert_equal 404, upload("none")
+    assert_nil contents.get("none")
+  end
+
   def test_the_delete_of_an_attachment_removes_its_bytes
     contents = H::MemoryContents.new
     api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } }, contents: contents)

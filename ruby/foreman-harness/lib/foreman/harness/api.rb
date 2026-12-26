@@ -239,9 +239,18 @@ module Foreman
           return problem("invalid", "The file is larger than #{@max_upload_bytes} bytes.")
         end
 
+        answer(200, { "data" => present(keep_content(id, bytes)) })
+      end
+
+      # Keeps the bytes of an attachment, and gives the attachment. No bytes stay when the
+      # attachment was deleted during the upload.
+      def keep_content(id, bytes)
         @contents.put(id, bytes)
         url = "#{Resources.path('attachment', id)}/content"
-        answer(200, { "data" => present(@resources.patch("attachment", id, { "size" => bytes.bytesize, "url" => url })) })
+        @resources.patch("attachment", id, { "size" => bytes.bytesize, "url" => url })
+      rescue StandardError
+        @contents.delete(id) if @resources.get("attachment", id).nil?
+        raise
       end
 
       def download(id, principal)
@@ -517,11 +526,19 @@ module Foreman
       def delete_record(type, id)
         case type
         when "session" then delete_session(id)
-        when "attachment"
-          @contents.delete(id) if @resources.get(type, id)
-          @resources.delete(type, id)
+        when "attachment" then delete_attachment(id)
         else @resources.delete(type, id)
         end
+      end
+
+      # Deletes an attachment and its bytes.
+      def delete_attachment(id)
+        return false if @resources.get("attachment", id).nil?
+
+        @contents.delete(id) # Before the record: when it fails, the client can try again.
+        deleted = @resources.delete("attachment", id)
+        @contents.delete(id) # An upload can add the bytes until the record is gone.
+        deleted
       end
 
       # Deletes a turn with its messages, tool calls and approvals. The lock lets the run that
@@ -549,7 +566,7 @@ module Foreman
       # Deletes the attachments and the turns of a session.
       def delete_parts(session_id)
         @resources.list("attachment", { "session" => session_id }).each do |attachment|
-          delete_record("attachment", attachment["id"])
+          delete_attachment(attachment["id"])
         end
         # A run makes the turns of its next agents until it stops, so the list can be old.
         until (turns = @resources.list("turn", { "session" => session_id })).empty?
