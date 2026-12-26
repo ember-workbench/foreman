@@ -2,6 +2,7 @@
 // mode and the holder come from the session machine. The totals add the usage and the cost of
 // all the turns.
 import Component from '@glimmer/component'
+import { cached } from '@glimmer/tracking'
 import type { ChatSession } from '@foreman-ts/ember'
 import type { InspectorTrace } from './trace.ts'
 import { totalsView } from './views.ts'
@@ -15,6 +16,7 @@ export interface InspectorSummarySignature {
 }
 
 export default class InspectorSummary extends Component<InspectorSummarySignature> {
+  @cached
   get totals() {
     return totalsView(this.args.session, this.args.trace)
   }
