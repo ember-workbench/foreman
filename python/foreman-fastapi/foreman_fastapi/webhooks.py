@@ -19,6 +19,8 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+from .events import loads
+
 SIGNATURE_HEADER = "foreman-signature"
 MAX_RESPONSE_BYTES = 1024 * 1024
 _SIGNATURE = re.compile(r"\At=(\d+),v1=([0-9a-f]{64})\Z")
@@ -135,14 +137,17 @@ class Webhooks:
             host = parts.hostname
         except ValueError as error:
             raise WebhookError(f"The webhook URL is not valid: {url}") from error
-        if parts.scheme != "https" and not (self._allow_http and parts.scheme == "http"):
-            raise WebhookError("A webhook URL must use https.")
-        if parts.username is not None or parts.password is not None:
-            raise WebhookError("A webhook URL must not hold a user name or a password.")
+        self._check_scheme(parts)
         if not host or not is_allowed_host(host, self.allow):
             raise WebhookError(f"The host {host} is not on the webhook allow list.")
         if not self._allow_private:
             self._check_addresses(host)
+
+    def _check_scheme(self, parts):
+        if parts.scheme != "https" and not (self._allow_http and parts.scheme == "http"):
+            raise WebhookError("A webhook URL must use https.")
+        if parts.username is not None or parts.password is not None:
+            raise WebhookError("A webhook URL must not hold a user name or a password.")
 
     def _check_addresses(self, host):
         # shortcut: the check resolves the host, and the transport resolves it again, so a DNS
@@ -174,6 +179,6 @@ class Webhooks:
         if len(answer) > MAX_RESPONSE_BYTES:
             raise WebhookError(f"The webhook answer is too large: more than {MAX_RESPONSE_BYTES} bytes.")
         try:
-            return json.loads(answer)
+            return loads(answer)
         except ValueError as error:
             raise WebhookError("The webhook answer is not JSON.") from error

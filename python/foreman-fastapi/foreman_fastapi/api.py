@@ -20,6 +20,8 @@ from .schema import ResourceError
 NO_RUNNER = "This server has no agent runner."
 _BEARER = re.compile(r"\ABearer\s+(\S+)\s*\Z", re.IGNORECASE)
 _FILTER = re.compile(r"\Afilter\[([\w-]+)\]\Z")
+# A whole number of the digits 0 to 9. `isdigit` also takes other digits, as "²".
+_WHOLE = re.compile(r"\A0*[0-9]{1,9}\Z")
 # The routes below an item that are not resources: POST /turns/{id}/stop and
 # POST|GET /attachments/{id}/content.
 _ACTIONS = {"turn": "stop", "attachment": "content"}
@@ -31,7 +33,8 @@ MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
 class MemoryContentStore:
     """The bytes of the attachments, in memory. A host can give a store on disk or S3 with the
-    same `put(id, media_type, data)` and `get(id)` (gives (media_type, data) or None)."""
+    same `put(id, media_type, data)` and `get(id)` (gives (media_type, data) or None), and
+    `delete(id)` to remove the bytes with the attachment."""
 
     def __init__(self):
         self._items = {}
@@ -41,6 +44,9 @@ class MemoryContentStore:
 
     def get(self, id):
         return self._items.get(id)
+
+    def delete(self, id):
+        self._items.pop(id, None)
 
 
 class Response:
@@ -91,9 +97,12 @@ def _route_of(path):
     action = _action_of(type_, segments)
     if type_ is None or (len(segments) > 2 and segments[2] != action):
         return protocol.API_BASE + "/*", None
-    item = len(segments) >= 2 and segments[1] != ""
-    tail = f"/{action}" if len(segments) == 3 else ""
-    return f"{protocol.API_BASE}/{segments[0]}" + ("/{id}" if item else "") + tail, type_
+    return f"{protocol.API_BASE}/{segments[0]}" + _item_route(segments, action), type_
+
+
+def _item_route(segments, action):
+    item = "/{id}" if len(segments) >= 2 and segments[1] != "" else ""
+    return f"{item}/{action}" if len(segments) == 3 else item
 
 
 class _Call:
@@ -127,7 +136,12 @@ def _related_data_id(record, name):
 
 def _page_size_ok(size):
     """True when `page[size]` is not there, or is a whole number from 1 to the largest page."""
-    return size is None or (size.isdigit() and 1 <= int(size) <= MAX_PAGE_SIZE)
+    return size is None or (_WHOLE.match(size) is not None and 1 <= int(size) <= MAX_PAGE_SIZE)
+
+
+def _next_link(type_, params, next_id):
+    kept = [(key, value) for key, value in params if key != "page[after]"]
+    return f"{resource_path(type_)}?{urlencode([*kept, ('page[after]', next_id)])}"
 
 
 def _present(record):
@@ -189,6 +203,12 @@ class Api:
         self._on_answer = on_answer
         self._on_error = on_error
         self._bridge = bridge
+
+    def body_limit(self, path):
+        """The largest body of a request, in bytes, or None. Only an upload has a limit."""
+        segments = path.split("/")[1:]
+        upload = len(segments) == 3 and type_of_plural(segments[0]) == "attachment" and segments[2] == "content"
+        return self._max_attachment_bytes if upload else None
 
     def handle(self, method, path, query, headers, body):
         """Answers one request. `path` is the path below /foreman, as /sessions/1. `headers` is a
@@ -341,8 +361,7 @@ class Api:
         records, next_id = self.resources.page(type_, _filters_of(params), after, None if size is None else int(size))
         body = {"data": [_present(r) for r in records]}
         if next_id is not None:
-            kept = [(key, value) for key, value in params if key != "page[after]"] + [("page[after]", next_id)]
-            body["links"] = {"next": f"{resource_path(type_)}?{urlencode(kept)}"}
+            body["links"] = {"next": _next_link(type_, params, next_id)}
         return Response(200, body)
 
     def _create(self, type_, body, principal):
@@ -391,8 +410,7 @@ class Api:
     def _destroy(self, type_, id, principal):
         if not self._allowed(principal, "delete", type_, id):
             return self._forbidden()
-        deleted = self._delete_session(id) if type_ == "session" else self.resources.delete(type_, id)
-        if not deleted:
+        if not self._delete_record(type_, id):
             return _problem("not-found", f"No {type_} has the id {id}.")
         return Response(204)
 
@@ -419,9 +437,16 @@ class Api:
         if len(data) > self._max_attachment_bytes:
             raise ResourceError("invalid", f"The file is larger than {self._max_attachment_bytes} bytes.")
         media_type = (headers.get("content-type") or attachment["attributes"]["mediaType"]).strip()
-        self._contents.put(id, media_type, data)
         url = resource_path("attachment", id) + "/content"
-        return Response(200, {"data": _present(self.resources.patch("attachment", id, {"size": len(data), "url": url}))})
+        try:
+            self._contents.put(id, media_type, data)
+            attachment = self.resources.patch("attachment", id, {"size": len(data), "url": url})
+        except Exception:
+            # The attachment was deleted during the upload.
+            if self.resources.get("attachment", id) is None:
+                self._delete_content(id)
+            raise
+        return Response(200, {"data": _present(attachment)})
 
     def _download(self, id, principal):
         if not self._allowed(principal, "read", "attachment", id):
@@ -452,7 +477,14 @@ class Api:
             raise ResourceError("invalid", "Only the server makes a tool-call.", "/data/type")
         if type_ == "approval":
             return self._answer(id, body)
+        if type_ == "session":
+            self._check_mode(id, _attributes_of(body).get("mode"))
         return self.resources.update(type_, id, body)
+
+    def _check_mode(self, session_id, mode):
+        attributes = self.resources.find("session", session_id)["attributes"]
+        if mode is not None and mode != attributes["mode"] and attributes["state"] != "idle":
+            raise ResourceError("invalid", "The mode can change only when the session is idle.", "/data/attributes/mode")
 
     def _create_turn(self, body, principal):
         session_id = _related_id(body, "session")
@@ -499,12 +531,22 @@ class Api:
         writer = runtime.Writer(self.resources, self._bridge)
         with self.runtime.lock:
             session = self.resources.find("session", session_id)
-            mode = turn["attributes"].get("mode")
-            if mode is not None and session["attributes"]["state"] == "idle" and mode != session["attributes"]["mode"]:
-                session = writer.fire(session, "setMode", mode, session_id=session_id)
+            # The check of the session came before the lock: another turn can have it now.
+            if session["attributes"]["state"] not in ("idle", "userTurn"):
+                self.resources.delete("turn", turn["id"])
+                self._check_turn_session(turn["attributes"], session)
+                raise ResourceError("conflict", "The session is not ready for an agent turn.")
+            session = self._set_mode(writer, session, turn["attributes"].get("mode"))
             writer.fire(session, "submit", agents, session_id=session_id, mode=session["attributes"]["mode"])
         self.runtime.start(turn, session_id, agents)
         return self.resources.find("turn", turn["id"])
+
+    @staticmethod
+    def _set_mode(writer, session, mode):
+        """The mode of a turn becomes the mode of its idle session. Gives the session."""
+        if mode is None or session["attributes"]["state"] != "idle" or mode == session["attributes"]["mode"]:
+            return session
+        return writer.fire(session, "setMode", mode, session_id=session["id"])
 
     def _start_turn(self, turn, session_id):
         """Calls the run_turn hook in an `invoke_agent` span. The span ends when the hook returns,
@@ -548,19 +590,24 @@ class Api:
         return self.resources.create("message", body)
 
     def _answer(self, id, body):
-        approval = self.resources.find("approval", id)
+        self.resources.find("approval", id)
         data = schema.check_write("approval", body)
         if "id" in data and data["id"] != id:
             raise ResourceError("conflict", f"The id must be {id}.", "/data/id")
-        if approval["attributes"]["state"] != "pending":
-            raise ResourceError("invalid", "The approval has an answer.", "/data/attributes/answer")
         answer = (data.get("attributes") or {}).get("answer")
-        answered = self.resources.patch("approval", id, {"answer": answer, "state": "answered"})
+        with self.resources.lock:  # Only one of two answers at the same time can pass.
+            if self.resources.find("approval", id)["attributes"]["state"] != "pending":
+                raise ResourceError("invalid", "The approval has an answer.", "/data/attributes/answer")
+            answered = self.resources.patch("approval", id, {"answer": answer, "state": "answered"})
         approved = answer is True or answer in ("approve", "approved")
         if self._on_answer:
             self._on_answer(answered, approved)
         self._resume(answered, approved)
         return answered
+
+    def _session_of_turn(self, turn_id):
+        turn = self.resources.get("turn", turn_id)
+        return ((turn or {}).get("relationships", {}).get("session") or {}).get("data", {}).get("id")
 
     def _resume(self, approval, approved):
         """Sends `tool.resume` to the room of the session, and wakes the waiting tool call."""
@@ -569,21 +616,73 @@ class Api:
         if tool_call is None or turn_id is None:
             return
         reason = None if approved else runtime.DENIED
-        turn = self.resources.get("turn", turn_id)
-        session_id = ((turn or {}).get("relationships", {}).get("session") or {}).get("data", {}).get("id")
+        session_id = self._session_of_turn(turn_id)
         if self._bridge is not None and session_id is not None:
             event = {"type": "tool.resume", "toolCall": tool_call, "turn": turn_id, "approval": approval["id"], "approved": approved}
             self._bridge.emit(session_id, {**event, **({"reason": reason} if reason else {})})
         if self.runtime is not None:
             self.runtime.resume(approval["id"], approved, reason)
 
+    def _delete_record(self, type_, id):
+        if type_ == "session":
+            return self._delete_session(id)
+        if type_ == "attachment":
+            return self._delete_attachment(id)
+        return self.resources.delete(type_, id)
+
+    def _delete_attachment(self, id):
+        """Deletes an attachment and its bytes."""
+        if self.resources.get("attachment", id) is None:
+            return False
+        self._delete_content(id)  # Before the record: when it fails, the client can try again.
+        deleted = self.resources.delete("attachment", id)
+        self._delete_content(id)  # An upload can add the bytes until the record is gone.
+        return deleted
+
+    def _delete_content(self, id):
+        """Deletes the bytes of an attachment. A content store of a host can have no `delete`."""
+        delete = getattr(self._contents, "delete", None)
+        if delete is None:
+            return
+        try:
+            delete(id)
+        except Exception:  # A store can raise for an id that has no bytes.
+            if self._contents.get(id) is not None:
+                raise
+
     def _delete_session(self, id):
-        """Deletes a session with its turns, messages, tool calls and approvals."""
+        """Stops the turn of a session, and deletes the session with its turns, messages, tool
+        calls, approvals and attachments."""
         if self.resources.get("session", id) is None:
             return False
-        for turn in self.resources.list("turn", {"session": id}):
-            for type_ in ("message", "tool-call", "approval"):
-                for record in self.resources.list(type_, {"turn": turn["id"]}):
-                    self.resources.delete(type_, record["id"])
-            self.resources.delete("turn", turn["id"])
-        return self.resources.delete("session", id)
+        self._delete_parts(id)
+        deleted = self.resources.delete("session", id)
+        self._delete_parts(id)  # A request can add a turn or an attachment until the session is gone.
+        return deleted
+
+    def _delete_parts(self, session_id):
+        """Deletes the attachments and the turns of a session."""
+        for attachment in self.resources.list("attachment", {"session": session_id}):
+            self._delete_attachment(attachment["id"])
+        # A run makes the turns of its next agents until it stops, so the list can be old.
+        while turns := self.resources.list("turn", {"session": session_id}):
+            for turn in turns:
+                self._stop_and_delete_turn(turn["id"])
+
+    def _stop_and_delete_turn(self, id):
+        if self.runtime is None:
+            self._delete_turn(id)
+            return
+        with self.runtime.lock:  # The run that stops can write no message between the deletes.
+            self.runtime.stop(id)
+            self._delete_turn(id)
+
+    def _delete_turn(self, id):
+        self._delete_turn_records(id)  # Before the turn: the room of a message comes from its turn.
+        self.resources.delete("turn", id)
+        self._delete_turn_records(id)  # A request can add a message until the turn is gone.
+
+    def _delete_turn_records(self, turn_id):
+        for type_ in ("message", "tool-call", "approval"):
+            for record in self.resources.list(type_, {"turn": turn_id}):
+                self.resources.delete(type_, record["id"])

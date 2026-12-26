@@ -128,3 +128,95 @@ class ProviderForTest(unittest.TestCase):
             choose({}, None)
         with self.assertRaises(ProviderError):
             choose({}, {"attributes": {"kind": "webllm", "baseUrl": None, "credentialRef": None}})
+
+
+def _stream(*events, end="\n\n"):
+    """A transport that gives the events, each with `end` after it."""
+    data = "".join(f"data: {event if isinstance(event, str) else json.dumps(event)}{end}" for event in events).encode()
+    return lambda url, headers, body: (200, (data[i : i + 7] for i in range(0, len(data), 7)))
+
+
+class CutAnswerTest(unittest.TestCase):
+    START = {"type": "message_start", "message": {"usage": {"input_tokens": 1}}}
+    TOOL = {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "t1", "name": "remove"}}
+    STOP = {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 2}}
+
+    def anthropic(self, *events, **options):
+        return AnthropicProvider(transport=_stream(self.START, *events, **options)).chat(REQUEST, threading.Event(), lambda _: None)
+
+    def openai(self, *events, **options):
+        return OpenAIProvider(transport=_stream(*events, **options)).chat(REQUEST, threading.Event(), lambda _: None)
+
+    @staticmethod
+    def json_delta(text):
+        return {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": text}}
+
+    @staticmethod
+    def choice(finish=None, **delta):
+        return {"choices": [{"delta": delta, "finish_reason": finish}]}
+
+    @staticmethod
+    def call(arguments):
+        return {"tool_calls": [{"index": 0, "id": "t1", "function": {"name": "remove", "arguments": arguments}}]}
+
+    def test_an_answer_that_ends_before_its_stop_is_an_error(self):
+        with self.assertRaisesRegex(ProviderError, "ended the answer too early"):
+            self.anthropic(self.TOOL, self.json_delta('{"path"'))
+        with self.assertRaisesRegex(ProviderError, "ended the answer too early"):
+            self.openai(self.choice(content="Half"))
+        self.assertEqual("Hi", self.openai(self.choice(content="Hi"), "[DONE]")["parts"][0]["text"])
+        self.assertEqual("Hi", self.openai(self.choice("stop", content="Hi"))["parts"][0]["text"])
+        self.assertEqual([], self.anthropic({"type": "message_stop"})["parts"])
+
+    def test_tool_arguments_that_are_not_an_object_are_an_error(self):
+        message = "The arguments of the tool remove are not a JSON object."
+        stop = {"type": "content_block_stop", "index": 0}
+        for text in ('{"path"', "[1]"):
+            with self.assertRaises(ProviderError) as raised:
+                self.anthropic(self.TOOL, self.json_delta(text), stop, self.STOP)
+            self.assertEqual(message, str(raised.exception))
+            with self.assertRaises(ProviderError) as raised:
+                self.openai(self.choice("length", **self.call(text)))
+            self.assertEqual(message, str(raised.exception))
+        part = self.anthropic(self.TOOL, self.json_delta('{"a": 1}'), stop, self.STOP)["parts"][0]
+        self.assertEqual({"a": 1}, part["arguments"])
+        self.assertEqual({}, self.openai(self.choice("tool_calls", **self.call("")))["parts"][0]["arguments"])
+
+    def test_a_call_with_no_arguments_in_an_answer_that_can_be_cut_is_an_error(self):
+        message = "The answer stopped before the arguments of the tool remove."
+        block_stop = {"type": "content_block_stop", "index": 0}
+        end = {"type": "message_stop"}
+
+        def stop_for(reason):
+            return {"type": "message_delta", "delta": {"stop_reason": reason}}
+
+        for reason in ("max_tokens", "model_context_window_exceeded", "refusal", "stop_sequence", "new", None):
+            for pieces in ([], [self.json_delta("")]):
+                with self.subTest(provider="anthropic", reason=reason, pieces=len(pieces)):
+                    with self.assertRaises(ProviderError) as raised:
+                        self.anthropic(self.TOOL, *pieces, block_stop, stop_for(reason), end)
+                    self.assertEqual(message, str(raised.exception))
+        for reason in ("length", "content_filter", "error", "abort", "new", None):
+            with self.subTest(provider="openai", reason=reason):
+                with self.assertRaises(ProviderError) as raised:
+                    self.openai(self.choice(**self.call("")), self.choice(reason), "[DONE]")
+                self.assertEqual(message, str(raised.exception))
+        for reason in ("tool_use", "end_turn", "pause_turn"):
+            self.assertEqual({}, self.anthropic(self.TOOL, block_stop, stop_for(reason), end)["parts"][0]["arguments"])
+        for reason in ("stop", "tool_calls", "function_call", "eos"):
+            self.assertEqual({}, self.openai(self.choice(reason, **self.call("")))["parts"][0]["arguments"])
+
+    def test_the_arguments_of_a_cut_answer_that_are_complete_stay(self):
+        text = {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": "Then"}}
+        cut = {"type": "message_delta", "delta": {"stop_reason": "max_tokens"}}
+        self.assertEqual({}, self.anthropic(self.TOOL, text, cut)["parts"][0]["arguments"])
+        self.assertEqual({"a": 1}, self.anthropic(self.TOOL, self.json_delta('{"a": 1}'), cut)["parts"][0]["arguments"])
+        self.assertEqual({"a": 1}, self.openai(self.choice("length", **self.call('{"a": 1}')))["parts"][0]["arguments"])
+
+    def test_cut_arguments_with_no_stop_of_their_block_are_an_error(self):
+        with self.assertRaisesRegex(ProviderError, "are not a JSON object"):
+            self.anthropic(self.TOOL, self.json_delta('{"path"'), self.STOP)
+
+    def test_the_lines_of_an_event_can_end_with_crlf(self):
+        answer = self.openai(self.choice(content="a"), self.choice("stop", content="b"), "[DONE]", end="\r\n\r\n")
+        self.assertEqual("ab", answer["parts"][0]["text"])

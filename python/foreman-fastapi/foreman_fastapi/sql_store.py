@@ -64,6 +64,20 @@ def _record(row):
     }
 
 
+def _filtered(type_, filter):
+    """The query of the records of a type with the relationships of `filter`."""
+    query = select(records).where(records.c.resource_type == type_)
+    for name, id in filter.items():
+        link = select(links.c.id).where(
+            links.c.resource_type == type_,
+            links.c.resource_id == records.c.resource_id,
+            links.c.name == name,
+            links.c.target_id == id,
+        )
+        query = query.where(exists(link))
+    return query
+
+
 class SqlStore:
     """`engine` is a SQLAlchemy engine. Call `create_tables()` once, or use a migration that
     makes the same table."""
@@ -115,15 +129,7 @@ class SqlStore:
         """The records of `type_` with the relationships of `filter` ({name: id}), in the order
         of the key, after the record `after`, at most `limit`. Gives (records, the id for the
         next page or None)."""
-        query = select(records).where(records.c.resource_type == type_)
-        for name, id in (filter or {}).items():
-            link = select(links.c.id).where(
-                links.c.resource_type == type_,
-                links.c.resource_id == records.c.resource_id,
-                links.c.name == name,
-                links.c.target_id == id,
-            )
-            query = query.where(exists(link))
+        query = _filtered(type_, filter or {})
         if after is not None:
             key = select(records.c.id).where(records.c.resource_type == type_, records.c.resource_id == after)
             query = query.where(records.c.id > key.scalar_subquery())

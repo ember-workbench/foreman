@@ -37,6 +37,13 @@ def _event_document(event, id):
     return {"data": {"type": EVENT_TYPE, "id": id, "attributes": {"event": event}}}
 
 
+def _event_attributes(data):
+    """The attributes of an event resource, or None for other data."""
+    if isinstance(data, dict) and data.get("type") == EVENT_TYPE and isinstance(data.get("attributes"), dict):
+        return data["attributes"]
+    return None
+
+
 def _related(record, name):
     data = ((record.get("relationships") or {}).get(name) or {}).get("data")
     return data.get("id") if isinstance(data, dict) else None
@@ -178,12 +185,7 @@ class Bridge:
         event, rejection = self._result_event(write["op"], session_id)
         if rejection is not None:
             return rejection
-        with self._lock:
-            pending = self._pending.get(event["toolCall"])
-            if pending is not None and pending["session"] == session_id:
-                del self._pending[event["toolCall"]]
-            else:
-                pending = None
+        pending = self._take_pending(event["toolCall"], session_id)
         if pending is None:
             return _reject(409, "No tool call of this session waits for this result.")
         for listener in self._listeners:
@@ -192,15 +194,24 @@ class Bridge:
         pending["answers"].put(answer)
         return {"ok": True, "document": _event_document(event, f"{session_id}:result:{event['toolCall']}")}
 
+    def _take_pending(self, tool_call, session_id):
+        """Takes the call of this session that waits for a result, so only one result counts."""
+        with self._lock:
+            pending = self._pending.get(tool_call)
+            if pending is None or pending["session"] != session_id:
+                return None
+            del self._pending[tool_call]
+            return pending
+
     @staticmethod
     def _result_event(op, session_id):
         """The tool.result event of a write to a session room, and None. Or None, and the rejection."""
         if op.get("op") != "upsert":
             return None, _reject(422, "A session room takes only events.")
-        data = op["document"]["data"]
-        if not (isinstance(data, dict) and data.get("type") == EVENT_TYPE and isinstance(data.get("attributes"), dict)):
+        attributes = _event_attributes(op["document"]["data"])
+        if attributes is None:
             return None, _reject(422, f"A write must be one {EVENT_TYPE} resource.")
-        parsed = parse_event(data["attributes"].get("event"), sender="client")
+        parsed = parse_event(attributes.get("event"), sender="client")
         if not parsed["ok"]:
             return None, _reject(422, f"The event is not valid: {parsed['error']['path']} {parsed['error']['message']}")
         event = parsed["event"]

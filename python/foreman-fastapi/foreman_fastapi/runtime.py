@@ -80,6 +80,12 @@ class Writer:
             self.bridge.emit(session_id, event_body)
         return updated
 
+    def cancel_calls(self, turn_id, session_id):
+        """Cancels the tool calls of a turn that have not ended."""
+        for call in self.resources.list("tool-call", {"turn": turn_id}):
+            if not ToolCallMachine(call["attributes"]["state"]).final:
+                self.fire(call, "cancel", session_id=session_id)
+
     def stop_session(self, session, session_id):
         """Stops a session that an agent turn or a handoff keeps busy."""
         if session is not None and session["attributes"]["state"] in BUSY:
@@ -94,9 +100,7 @@ def cancel_turn(resources, bridge, turn_id):
         return turn
     session_id = _related(turn, "session")
     turn = writer.fire(turn, "cancel", attributes={"endedAt": resources.now()}, session_id=session_id)
-    for call in resources.list("tool-call", {"turn": turn_id}):
-        if not ToolCallMachine(call["attributes"]["state"]).final:
-            writer.fire(call, "cancel", session_id=session_id)
+    writer.cancel_calls(turn_id, session_id)
     writer.stop_session(resources.get("session", session_id), session_id)
     return turn
 
@@ -122,6 +126,10 @@ def _results_after(messages, index):
         results.update({p["toolCall"]: p for p in messages[index]["parts"] if p["type"] == "tool-result"})
         index += 1
     return results, index
+
+
+def _texts_of(message):
+    return [part for part in message["parts"] if part["type"] == "text" and part["text"]]
 
 
 def _add(usage, more):
@@ -270,15 +278,18 @@ class Runtime:
             self._writer.fire(call, "deny", error, session_id=session_id)
             return None, error
         call = self._writer.fire(call, "approve", session_id=session_id)
-        use = {"name": call["attributes"]["name"], "arguments": call["attributes"]["arguments"]}
-        result, error = None, None
-        try:
-            result = self._invoke(turn_id, session_id, call, tool, use)
-        except Exception as failure:  # The error of a tool goes to the history.
-            error = str(failure) or type(failure).__name__
+        result, error = self._try_invoke(turn_id, session_id, call, tool)
         event, args = ("succeed", ()) if error is None else ("fail", (error,))
         self._writer.fire(call, event, *args, attributes={"result": result}, session_id=session_id)
         return result, error
+
+    def _try_invoke(self, turn_id, session_id, call, tool):
+        """Runs the tool of a stored call. Gives (result, error)."""
+        use = {"name": call["attributes"]["name"], "arguments": call["attributes"]["arguments"]}
+        try:
+            return self._invoke(turn_id, session_id, call, tool, use), None
+        except Exception as failure:  # The error of a tool goes to the history.
+            return None, str(failure) or type(failure).__name__
 
     def wait(self, timeout=None):
         """Waits for the runs of this process to end. For tests and shutdown."""
@@ -301,13 +312,36 @@ class Runtime:
             self._run_agents(run, turn, session_id, agents)
         except _Stopped:
             pass
-        except Exception as error:  # A bug of the runtime must not end the process.
-            if self._on_error:
-                self._on_error(error)
+        except Exception as error:  # A failure must not end the process, or leave the session busy.
+            self._break(run, session_id, error)
         finally:
             with self.lock:
                 for turn_id in [t for t, r in self._runs.items() if r is run]:
                     del self._runs[turn_id]
+
+    def _report(self, error):
+        if self._on_error:
+            self._on_error(error)
+
+    def _break(self, run, session_id, error):
+        """A step outside the model failed (the provider, a stream or the store). The turns of the
+        run fail with their open tool calls, and the session goes idle."""
+        self._report(error)
+        message = str(error) or type(error).__name__
+        try:
+            with self.lock:
+                for turn_id in [t for t, r in self._runs.items() if r is run]:
+                    self._fail_turn(turn_id, session_id, message)
+                self._writer.stop_session(self.resources.get("session", session_id), session_id)
+        except Exception as failure:  # The store is down: nothing more can go to it.
+            self._report(failure)
+
+    def _fail_turn(self, turn_id, session_id, message):
+        turn = self.resources.get("turn", turn_id)
+        if turn is None or TurnMachine(turn["attributes"]["state"]).final:
+            return
+        self._writer.cancel_calls(turn_id, session_id)
+        self._writer.fire(turn, "fail", message, attributes={"endedAt": self.resources.now()}, session_id=session_id)
 
     def _run_agents(self, run, turn, session_id, agents):
         for index, agent_id in enumerate(agents):
@@ -389,7 +423,9 @@ class Runtime:
             finally:
                 if timer:
                     timer.cancel()
-            current.set_attribute(names["turn_state"], self.resources.find("turn", turn_id)["attributes"]["state"])
+            ended = self.resources.get("turn", turn_id)  # None when the session was deleted.
+            if ended is not None:
+                current.set_attribute(names["turn_state"], ended["attributes"]["state"])
             return done
 
     def _start_timer(self, run, session_id):
@@ -473,17 +509,12 @@ class Runtime:
         text, the signed thinking, and each tool call (a tool-use part) with its result. A call
         with no result (a stopped turn) and a result with no call are left out, because the
         model APIs refuse them. An assistant message with only thinking is left out too."""
-        messages = [
-            message["attributes"]
-            for turn in self.resources.list("turn", {"session": session_id})
-            if turn["id"] != turn_id
-            for message in self.resources.list("message", {"turn": turn["id"]})
-        ]
+        messages = self._stored_messages(session_id, turn_id)
         history, index = [], 0
         while index < len(messages):
             message = messages[index]
             index += 1
-            texts = [part for part in message["parts"] if part["type"] == "text" and part["text"]]
+            texts = _texts_of(message)
             if message["role"] == "user" and texts:
                 history.append({"role": "user", "parts": texts})
             if message["role"] != "assistant":
@@ -492,18 +523,31 @@ class Runtime:
             history += self._assistant_history(message, texts, results)
         return history
 
-    def _assistant_history(self, message, texts, results):
-        """The messages of the model for one stored assistant message and the results after it."""
+    def _stored_messages(self, session_id, turn_id):
+        """The attributes of the messages of the other turns of the session, in order."""
+        return [
+            message["attributes"]
+            for turn in self.resources.list("turn", {"session": session_id})
+            if turn["id"] != turn_id
+            for message in self.resources.list("message", {"turn": turn["id"]})
+        ]
+
+    def _tool_uses(self, message, results):
+        """The tool calls of a stored message that have a result, for the model."""
         calls = [
             self.resources.get("tool-call", part["toolCall"])
             for part in message["parts"]
             if part["type"] == "tool-call" and part["toolCall"] in results
         ]
-        uses = [
+        return [
             {"type": "tool-use", "id": call["id"], "name": call["attributes"]["name"], "arguments": call["attributes"]["arguments"]}
             for call in calls
             if call
         ]
+
+    def _assistant_history(self, message, texts, results):
+        """The messages of the model for one stored assistant message and the results after it."""
+        uses = self._tool_uses(message, results)
         thinking = [part for part in message["parts"] if part["type"] == "thinking" and part.get("signature")]
         out = []
         if texts or uses:
@@ -529,17 +573,32 @@ class Runtime:
         if model:
             span_attributes[names["request_model"]] = model
 
+        texts = []
+
         def delta(text):
-            if self.bridge is not None and not run.cancel.is_set():
+            if run.cancel.is_set():
+                return
+            texts.append(text)
+            if self.bridge is not None:
                 self.bridge.emit(session_id, {"type": "token.delta", "turn": turn_id, "message": message_id, "text": text})
 
-        with telemetry.span(self._tracer, f"{telemetry.CHAT} {model}", "CLIENT", span_attributes) as current:
-            answer = provider.chat(request, run.cancel, delta)
-            usage = {**NO_USAGE, **answer["usage"]}
-            for key, name in (("inputTokens", "input_tokens"), ("outputTokens", "output_tokens")):
-                current.set_attribute(names[name], usage[key])
-        self._write(run, turn_id, lambda: self._spend(turn_id, session_id, model, usage))
+        try:
+            with telemetry.span(self._tracer, f"{telemetry.CHAT} {model}", "CLIENT", span_attributes) as current:
+                answer = provider.chat(request, run.cancel, delta)
+                usage = {**NO_USAGE, **answer["usage"]}
+                for key, name in (("inputTokens", "input_tokens"), ("outputTokens", "output_tokens")):
+                    current.set_attribute(names[name], usage[key])
+            self._write(run, turn_id, lambda: self._spend(turn_id, session_id, model, usage))
+        except Exception:
+            self._keep_text(turn_id, message_id, "".join(texts))
+            raise
         return answer["parts"], message_id
+
+    def _keep_text(self, turn_id, message_id, text):
+        """Keeps the text that the clients have of an answer that a stop or an error cut."""
+        with self.lock:
+            if text and self.resources.get("turn", turn_id) is not None:
+                self._message(turn_id, "assistant", [{"type": "text", "text": text}], message_id)
 
     def _spend(self, turn_id, session_id, model, usage):
         cost = _cost(self._prices, model, usage)

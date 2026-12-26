@@ -118,6 +118,9 @@ class PostgresBroker:
 
     shortcut: Postgres refuses a NOTIFY payload of 8000 bytes or more, so a large feed does not
     reach the other processes; send large documents by reference when a host needs them.
+
+    An error of Postgres goes to `on_error`: the clients of this process still get the message.
+    The broker makes a new connection after an error.
     """
 
     def __init__(self, connect, channel="foreman_dovetail", poll_seconds=1.0, on_error=None):
@@ -130,31 +133,60 @@ class PostgresBroker:
         self._stop = threading.Event()
         self._threads = []
 
-    def subscribe(self, callback):
+    def _report(self, error):
+        if self._on_error:
+            self._on_error(error)
+
+    def _listener(self):
         listener = self._connect()
         listener.execute(f'LISTEN "{self._channel}"')
+        return listener
 
-        def listen():
+    def _listen(self, listener, callback):
+        """Gives each message to the callback until `close`. It connects again after an error."""
+        while not self._stop.is_set():
             try:
-                while not self._stop.is_set():
-                    for notify in listener.notifies(timeout=self._poll):
-                        try:
-                            callback(json.loads(notify.payload))
-                        except Exception as error:  # One bad message must not stop the listener.
-                            if self._on_error:
-                                self._on_error(error)
-            finally:
-                listener.close()
+                listener = listener or self._listener()
+                for notify in listener.notifies(timeout=self._poll):
+                    self._receive(notify, callback)
+            except Exception as error:
+                self._report(error)
+                self._drop(listener)
+                listener = None
+                self._stop.wait(self._poll)
+        self._drop(listener)
 
-        thread = threading.Thread(target=listen, daemon=True)
+    def _receive(self, notify, callback):
+        try:
+            callback(json.loads(notify.payload))
+        except Exception as error:  # One bad message must not stop the listener.
+            self._report(error)
+
+    def _drop(self, connection):
+        try:
+            if connection is not None:
+                connection.close()
+        except Exception as error:
+            self._report(error)
+
+    def subscribe(self, callback):
+        listener = self._listener()
+
+        thread = threading.Thread(target=self._listen, args=(listener, callback), daemon=True)
         self._threads.append(thread)
         thread.start()
 
     def publish(self, payload):
+        text = json.dumps(payload, separators=(",", ":"))
         with self._lock:
-            if self._sender is None:
-                self._sender = self._connect()
-            self._sender.execute("SELECT pg_notify(%s, %s)", (self._channel, json.dumps(payload, separators=(",", ":"))))
+            try:
+                if self._sender is None:
+                    self._sender = self._connect()
+                self._sender.execute("SELECT pg_notify(%s, %s)", (self._channel, text))
+            except Exception as error:  # Postgres must not stop the turn that made the message.
+                sender, self._sender = self._sender, None
+                self._drop(sender)
+                self._report(error)
 
     def close(self):
         self._stop.set()
@@ -258,28 +290,28 @@ class _Checker:
         if "relationships" in resource:
             at_all = self.join(path, "relationships")
             for key, relationship in self.object(resource["relationships"], at_all).items():
-                at = self.join(at_all, key)
-                data = self.object(relationship, at).get("data")
-                if isinstance(data, list):
-                    for index, ref in enumerate(data):
-                        self.identifier(ref, self.join(self.join(at, "data"), index))
-                elif data is not None:
-                    self.identifier(data, self.join(at, "data"))
-                self.json(relationship, at)
+                self.relationship(relationship, self.join(at_all, key))
+
+    def relationship(self, value, path):
+        self.one_or_many(self.object(value, path).get("data"), self.join(path, "data"), self.identifier)
+        self.json(value, path)
+
+    def one_or_many(self, value, path, check):
+        """Checks each item of a list, or one value. None is no value."""
+        if isinstance(value, list):
+            for index, item in enumerate(value):
+                check(item, self.join(path, index))
+        elif value is not None:
+            check(value, path)
 
     def document(self, value, path):
         document = self.object(value, path)
         if "data" not in document:
             self.fail(self.join(path, "data"), "is required")
-        data = document["data"]
-        if isinstance(data, list):
-            for index, item in enumerate(data):
-                self.resource(item, self.join(self.join(path, "data"), index))
-        elif data is not None:
-            self.resource(data, self.join(path, "data"))
+        self.one_or_many(document["data"], self.join(path, "data"), self.resource)
         if "included" in document:
-            for index, item in enumerate(self.array(document["included"], self.join(path, "included"))):
-                self.resource(item, self.join(self.join(path, "included"), index))
+            included = self.join(path, "included")
+            self.one_or_many(self.array(document["included"], included), included, self.resource)
         if "meta" in document:
             self.json_object(document["meta"], self.join(path, "meta"))
 
@@ -673,18 +705,29 @@ class DovetailServer:
                 {"type": "error", "code": "unsupported-version", "message": f"This server speaks the versions {versions}."}
             )
             return connection.close(1002, "unsupported version")
-        if self._authenticate is not None:
-            user = self.authenticate(message.get("token"))
-            if user is None:
-                connection.send({"type": "error", "code": "unauthorized", "message": "The token is not valid."})
-                return connection.close(1008, "unauthorized")
-            connection.user = user
+        if not self._sign_in(connection, message.get("token")):
+            connection.send({"type": "error", "code": "unauthorized", "message": "The token is not valid."})
+            return connection.close(1008, "unauthorized")
         connection.version = max(common)
+        self._welcome(connection)
+        return None
+
+    def _sign_in(self, connection, token):
+        """Sets the user of a connection. Gives False when the server refuses the token."""
+        if self._authenticate is None:
+            return True
+        user = self.authenticate(token)
+        if user is None:
+            return False
+        connection.user = user
+        return True
+
+    @staticmethod
+    def _welcome(connection):
         welcome = {"type": "welcome", "version": connection.version, "session": connection.id}
         if connection.user is not None:
             welcome["user"] = {"id": _user_id(connection.user)}
         connection.send(welcome)
-        return None
 
     def _join(self, connection, message):
         room = message["room"]
@@ -697,11 +740,18 @@ class DovetailServer:
             self._rooms.setdefault(room, {})[connection.id] = connection
             feed = self._feeds.get(room, {"seq": 0, "log": []})
             cursor = f"c{feed['seq']}"
-            since = message.get("since")
-            entries = []
-            if isinstance(since, str) and re.fullmatch(r"c\d+", since):
-                entries = [entry for entry in feed["log"] if entry[0] > int(since[1:])]
+            entries = self._entries_since(feed, message.get("since"))
         connection.send({"type": "ack", "ref": message["id"], "cursor": cursor})
+        self._replay(connection, room, entries)
+
+    @staticmethod
+    def _entries_since(feed, since):
+        """The entries of a feed after a cursor. A client with no cursor gets none."""
+        if not (isinstance(since, str) and re.fullmatch(r"c\d+", since)):
+            return []
+        return [entry for entry in feed["log"] if entry[0] > int(since[1:])]
+
+    def _replay(self, connection, room, entries):
         step = self.limits["max_ops"]
         for start in range(0, len(entries), step):
             chunk = entries[start : start + step]
@@ -820,7 +870,7 @@ def _add_notification_routes(router, server, prefix):
         if filter not in NOTIFICATION_FILTERS:
             return _answer(400, {"errors": [{"status": "400", "title": "Unknown filter"}]})
         limit = query.get("limit", "20")
-        page = server.notifications.list(user_id, filter, query.get("before"), int(limit) if limit.isdigit() else 20)
+        page = server.notifications.list(user_id, filter, query.get("before"), int(limit) if re.fullmatch("[0-9]{1,9}", limit) else 20)
         meta = {"next": page["next"], "unread": server.notifications.unread_count(user_id)}
         return _answer(200, {"data": page["data"], "meta": meta})
 
