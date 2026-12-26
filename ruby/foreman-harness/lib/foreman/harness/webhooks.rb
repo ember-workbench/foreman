@@ -58,19 +58,23 @@ module Foreman
                                               read_timeout: timeout) do |http|
             request = Net::HTTP::Post.new(uri, headers)
             request.body = body
-            text = +""
-            http.request(request) do |response|
-              response.read_body do |chunk|
-                text << chunk
-                break if text.bytesize > limit
-              end
-              return [response.code.to_i, text]
-            end
+            http.request(request) { |response| return [response.code.to_i, read_limited(response, limit)] }
           end
         rescue StandardError => e
           raise WebhookError, "The webhook call failed: #{e.message}"
         end
       end
+
+      # The body of a response, up to `limit` + 1 bytes.
+      def self.read_limited(response, limit)
+        text = +""
+        response.read_body do |chunk|
+          text << chunk
+          break if text.bytesize > limit
+        end
+        text
+      end
+      private_class_method :read_limited
 
       def self.sign(secret, timestamp, body)
         "t=#{timestamp},v1=#{OpenSSL::HMAC.hexdigest('SHA256', secret, "#{timestamp}.#{body}")}"
@@ -127,9 +131,7 @@ module Foreman
 
       def check(url)
         uri = URI.parse(url)
-        unless uri.scheme == "https" || (@allow_http && uri.scheme == "http")
-          raise WebhookError, "A webhook URL must use https."
-        end
+        raise WebhookError, "A webhook URL must use https." unless allowed_scheme?(uri.scheme)
         raise WebhookError, "A webhook URL must not hold a user name or a password." if uri.userinfo
         unless self.class.allowed_host?(uri.host, @allow)
           raise WebhookError, "The host #{uri.host} is not on the webhook allow list."
@@ -139,6 +141,8 @@ module Foreman
       rescue URI::InvalidURIError
         raise WebhookError, "The webhook URL is not valid: #{url}"
       end
+
+      def allowed_scheme?(scheme) = scheme == "https" || (@allow_http && scheme == "http")
 
       # shortcut: the check resolves the host, and the transport resolves it again, so a DNS
       # answer that changes between the two (rebinding) is not seen. Pin the address in the
@@ -176,9 +180,7 @@ module Foreman
       def attach(bridge) = bridge.on_event { |event| dispatch(event) }
 
       def dispatch(event)
-        hooks = cached.select do |hook|
-          hook["attributes"]["enabled"] && self.class.matches?(hook["attributes"]["event"], event)
-        end
+        hooks = hooks_for(event)
         return if hooks.empty?
 
         @spawn.call do
@@ -191,6 +193,17 @@ module Foreman
       end
 
       private
+
+      # The enabled hooks of an event. With an error of the store, `on_error` gets it, and the
+      # event goes to no hook.
+      def hooks_for(event)
+        cached.select do |hook|
+          hook["attributes"]["enabled"] && self.class.matches?(hook["attributes"]["event"], event)
+        end
+      rescue StandardError => e
+        @on_error&.call(e)
+        []
+      end
 
       # The hook records, listed once and again only after a hook changes (not for each token).
       def cached = @lock.synchronize { @hooks ||= @resources.list("hook") }

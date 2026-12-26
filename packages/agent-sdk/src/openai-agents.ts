@@ -190,23 +190,29 @@ function outputText(output: unknown): ReturnType<typeof toJson> {
   return isRecord(output) ? toJson(output) : resultText(output)
 }
 
-/** The events of a run item: a call that is not a Foreman tool, and the output of a call. */
-function* itemEvents(
-  turn: AgentTurn,
-  event: Extract<RunEvent, { type: 'run_item_stream_event' }>,
-): Generator<AgentEvent> {
-  const item = event.item
-  if (event.name === 'tool_called' && item.type === 'tool_call_item') {
-    const raw = item.rawItem
-    if (raw.type === 'function_call' && !turn.isLocalTool(raw.name))
-      yield* turn.toolCall(raw.callId, raw.name, parseArguments(raw.arguments, raw.name))
-  }
-  if (event.name === 'tool_output' && item.type === 'tool_call_output_item') {
-    const raw = item.rawItem
-    if (raw.type === 'function_call_result')
-      yield* turn.toolResult(raw.callId, { ok: true, value: outputText(item.output) })
-  }
+type RunItemEvent = Extract<RunEvent, { type: 'run_item_stream_event' }>
+
+/** The events of a call that is not a Foreman tool. */
+function calledEvents(turn: AgentTurn, { name, item }: RunItemEvent): AgentEvent[] {
+  if (name !== 'tool_called' || item.type !== 'tool_call_item') return []
+  const raw = item.rawItem
+  if (raw.type !== 'function_call' || turn.isLocalTool(raw.name)) return []
+  return turn.toolCall(raw.callId, raw.name, parseArguments(raw.arguments, raw.name))
 }
+
+/** The events of the output of a call. */
+function outputEvents(turn: AgentTurn, { name, item }: RunItemEvent): AgentEvent[] {
+  if (name !== 'tool_output' || item.type !== 'tool_call_output_item') return []
+  const raw = item.rawItem
+  if (raw.type !== 'function_call_result') return []
+  return turn.toolResult(raw.callId, { ok: true, value: outputText(item.output) })
+}
+
+/** The events of a run item: a call that is not a Foreman tool, and the output of a call. */
+const itemEvents = (turn: AgentTurn, event: RunItemEvent): AgentEvent[] => [
+  ...calledEvents(turn, event),
+  ...outputEvents(turn, event),
+]
 
 /** The events of one run event. A call of a Foreman tool runs in the bridge. */
 function* eventsOf(turn: AgentTurn, event: RunEvent): Generator<AgentEvent> {

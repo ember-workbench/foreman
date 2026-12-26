@@ -5,6 +5,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { StdioServerParameters } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js'
 import type { FetchLike, Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import type { ElicitRequest, ElicitResult } from '@modelcontextprotocol/sdk/types.js'
@@ -13,6 +14,12 @@ import type { JsonObject, JsonValue, McpServerAttributes, ProviderTool } from '@
 export class McpError extends Error {
   override readonly name = 'McpError'
 }
+
+/**
+ * The error of a call on a connection that is closed. Only this package uses it. A tool can give
+ * the same text as a closed connection, so the text does not tell.
+ */
+export class ClosedError extends McpError {}
 
 /** A tool of an MCP server. */
 export interface McpTool {
@@ -104,6 +111,12 @@ export interface McpClientInfo {
   version: string
 }
 
+/**
+ * The longest time that a timer can have (about 24 days). The SDK ends each request after one
+ * minute, and a turn or an approval can take longer. The signal stops such a request.
+ */
+export const NO_TIMEOUT = 2 ** 31 - 1
+
 const DEFAULT_INFO: McpClientInfo = { name: 'foreman', version: '0.0.0' }
 
 /** The params of an elicitation request of a server: a form, or a URL to open. */
@@ -171,40 +184,32 @@ export class McpClient {
     return tools
   }
 
-  /** Calls a tool. A protocol error throws McpError; a tool error gives `ok: false`. */
+  /**
+   * Calls a tool. A protocol error throws McpError; a tool error gives `ok: false`. A call with
+   * `onProgress` has no time limit: the signal stops it.
+   */
   async callTool(
     name: string,
     args: JsonObject,
     options: { signal?: AbortSignal; onProgress?: (message: string) => void } = {},
   ): Promise<McpToolResult> {
     let result: Record<string, unknown>
-    const onProgress = options.onProgress
     try {
       result = await this.#client.callTool({ name, arguments: args }, undefined, {
         ...optional('signal', options.signal),
-        ...(onProgress
-          ? {
-              onprogress: progress => {
-                if (progress.message) onProgress(progress.message)
-              },
-              resetTimeoutOnProgress: true,
-            }
-          : {}),
+        ...progressOptions(options.onProgress),
       })
     } catch (error) {
-      throw new McpError(`The MCP tool ${name} failed: ${messageOf(error)}`)
+      // The SDK takes its transport away when the connection closes.
+      const Failure = this.#client.transport ? McpError : ClosedError
+      throw new Failure(`The MCP tool ${name} failed: ${messageOf(error)}`)
     }
     const raw = Array.isArray(result['content']) ? result['content'] : []
     const content = raw.filter(isRecord).map(toContent)
-    const text = content
-      .flatMap(block =>
-        block.type === 'text' && typeof block.text === 'string' ? [block.text] : [],
-      )
-      .join('\n')
     const structured = result['structuredContent']
     return {
       ok: result['isError'] !== true,
-      text,
+      text: textOfContent(content),
       ...(isRecord(structured) ? { structured: toJsonObject(structured) } : {}),
       content,
     }
@@ -304,6 +309,23 @@ export class McpClient {
   }
 }
 
+/** The request options of a call that gives the messages of its progress. */
+function progressOptions(onProgress: ((message: string) => void) | undefined): RequestOptions {
+  if (!onProgress) return {}
+  return {
+    onprogress: progress => {
+      if (progress.message) onProgress(progress.message)
+    },
+    // The caller watches the call, and a person can take long to answer.
+    timeout: NO_TIMEOUT,
+  }
+}
+
+const textOfContent = (content: readonly McpContent[]): string =>
+  content
+    .flatMap(block => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : []))
+    .join('\n')
+
 function toContent(block: Record<string, unknown>): McpContent {
   const type = typeof block['type'] === 'string' ? block['type'] : 'unknown'
   if (type === 'text' && typeof block['text'] === 'string') return { type, text: block['text'] }
@@ -342,6 +364,8 @@ const noStdio: StdioTransportFactory = config => {
   )
 }
 
+const isBlank = (value: string | null): value is null | '' => value === null || value === ''
+
 /** The transport of an MCP server config. Stdio uses `stdio`; the main entry has none. */
 export function createTransport(
   config: McpServerConfig,
@@ -349,12 +373,10 @@ export function createTransport(
   stdio: StdioTransportFactory = noStdio,
 ): Transport {
   if (config.transport === 'stdio') {
-    if (config.command === null || config.command === '')
-      throw new McpError(`The MCP server ${config.name} has no command.`)
+    if (isBlank(config.command)) throw new McpError(`The MCP server ${config.name} has no command.`)
     return stdio({ ...config, command: config.command }, options)
   }
-  if (config.url === null || config.url === '')
-    throw new McpError(`The MCP server ${config.name} has no url.`)
+  if (isBlank(config.url)) throw new McpError(`The MCP server ${config.name} has no url.`)
   return new StreamableHTTPClientTransport(new URL(config.url), {
     ...optional('fetch', options.fetch),
     ...(options.headers === undefined ? {} : { requestInit: { headers: options.headers } }),

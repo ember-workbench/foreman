@@ -11,7 +11,7 @@ import type {
   ToolSet,
   UserModelMessage,
 } from 'ai'
-import type { ProviderMessage } from '@foreman-ts/protocol'
+import type { ContentPart, ProviderMessage } from '@foreman-ts/protocol'
 import { runAgentTurn } from '@foreman-ts/core'
 import type {
   Agent,
@@ -57,8 +57,8 @@ function toolSetOf(bridge: ToolBridge): ToolSet {
   return tools
 }
 
-/** The assistant message of one Foreman message. */
-function assistantModelMessage(message: ProviderMessage): AssistantModelMessage {
+/** The assistant message of one Foreman message, when it has a text or a call. */
+function assistantModelMessages(message: ProviderMessage): AssistantModelMessage[] {
   const content: Exclude<AssistantModelMessage['content'], string> = []
   for (const part of message.content) {
     if (part.type === 'text') content.push({ type: 'text', text: part.text })
@@ -70,23 +70,25 @@ function assistantModelMessage(message: ProviderMessage): AssistantModelMessage 
         input: part.arguments,
       })
   }
-  return { role: 'assistant', content }
+  return content.length > 0 ? [{ role: 'assistant', content }] : []
 }
+
+const resultPart = (
+  part: Extract<ContentPart, { type: 'tool-result' }>,
+  names: Map<string, string>,
+): ToolModelMessage['content'][number] => ({
+  type: 'tool-result',
+  toolCallId: part.id,
+  toolName: names.get(part.id) ?? 'unknown',
+  output: { type: part.isError ? 'error-text' : 'text', value: part.result },
+})
 
 /** The tool message and the user message of one Foreman message, when they have content. */
 function userModelMessages(message: ProviderMessage, names: Map<string, string>): ModelMessage[] {
   const results: ToolModelMessage['content'] = []
   const content: Exclude<UserModelMessage['content'], string> = []
   for (const part of message.content) {
-    if (part.type === 'tool-result')
-      results.push({
-        type: 'tool-result',
-        toolCallId: part.id,
-        toolName: names.get(part.id) ?? 'unknown',
-        output: part.isError
-          ? { type: 'error-text', value: part.result }
-          : { type: 'text', value: part.result },
-      })
+    if (part.type === 'tool-result') results.push(resultPart(part, names))
     if (part.type === 'text') content.push({ type: 'text', text: part.text })
     if (part.type === 'image')
       content.push({ type: 'file', data: part.data, mediaType: part.mediaType })
@@ -102,7 +104,7 @@ export function toModelMessages(history: readonly ProviderMessage[]): ModelMessa
   const names = toolNames(history)
   return history.flatMap(message =>
     message.role === 'assistant'
-      ? [assistantModelMessage(message)]
+      ? assistantModelMessages(message)
       : userModelMessages(message, names),
   )
 }
@@ -164,24 +166,34 @@ function stepUsageEvents(
   })
 }
 
-/** The events of one part of the full stream. A call of a Foreman tool runs in the bridge. */
-function partEvents(turn: AgentTurn, part: TextStreamPart<ToolSet>): AgentEvent[] {
+/** The events of a part of a tool call, and none for the parts that the turn does not use. */
+function toolPartEvents(turn: AgentTurn, part: TextStreamPart<ToolSet>): AgentEvent[] {
   switch (part.type) {
-    case 'text-delta':
-      return turn.text(part.text)
     case 'tool-call':
       return toolCallEvents(turn, part)
     case 'tool-result':
+      // A tool that streams its results gives the last one with no `preliminary`.
+      if (part.preliminary) return []
       return turn.toolResult(part.toolCallId, { ok: true, value: toJson(part.output) })
     case 'tool-error':
       return turn.toolResult(part.toolCallId, { ok: false, error: errorText(part.error) })
     case 'tool-output-denied':
       return turn.toolResult(part.toolCallId, { ok: false, error: 'The call was denied.' })
+    default:
+      return []
+  }
+}
+
+/** The events of one part of the full stream. A call of a Foreman tool runs in the bridge. */
+function partEvents(turn: AgentTurn, part: TextStreamPart<ToolSet>): AgentEvent[] {
+  switch (part.type) {
+    case 'text-delta':
+      return turn.text(part.text)
     case 'finish-step':
       return stepUsageEvents(turn, part.usage)
     case 'error':
       throw new Error(errorText(part.error))
     default:
-      return []
+      return toolPartEvents(turn, part)
   }
 }

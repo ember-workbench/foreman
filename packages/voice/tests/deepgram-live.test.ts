@@ -5,8 +5,8 @@ import {
   RECORDED_DEEPGRAM_STREAM,
   RECORDED_PHRASE,
 } from '@foreman-ts/test-support'
-import { deepgramLive } from '../src/index.ts'
-import type { Transcript } from '../src/index.ts'
+import { deepgramLive, silentAmplitude } from '../src/index.ts'
+import type { PcmMicrophone, Transcript } from '../src/index.ts'
 
 function setup(options: Partial<Parameters<typeof deepgramLive>[0]> = {}) {
   const sockets = FakeWebSocket.sockets()
@@ -144,5 +144,110 @@ describe('deepgramLive', () => {
     vi.advanceTimersByTime(9000)
     expect(socket.sent).toEqual([])
     await expect(session.stop()).resolves.toBe(RECORDED_PHRASE)
+  })
+
+  /** A microphone that opens when the test says so, and counts its stops. */
+  function slowMicrophone() {
+    const opens: (() => void)[] = []
+    let stops = 0
+    const microphone: PcmMicrophone = {
+      start: () =>
+        new Promise(resolve =>
+          opens.push(() => resolve({ amplitude: silentAmplitude, stop: () => void (stops += 1) })),
+        ),
+    }
+    return { microphone, open: () => opens[0]?.(), stops: () => stops }
+  }
+
+  it('stops the microphone when the server closed the socket before it opened', async () => {
+    const slow = slowMicrophone()
+    const { sockets, stt } = setup({ microphone: slow.microphone })
+    const pending = stt.listen()
+    sockets.last?.open()
+    await vi.advanceTimersByTimeAsync(0)
+    sockets.last?.close()
+    slow.open()
+    const session = await pending
+    expect(slow.stops()).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(await session.stop()).toBe('')
+  })
+
+  it('stops the microphone one time on stop', async () => {
+    const slow = slowMicrophone()
+    const { sockets, stt } = setup({ microphone: slow.microphone })
+    const pending = stt.listen()
+    sockets.last?.open()
+    await vi.advanceTimersByTimeAsync(0)
+    slow.open()
+    const session = await pending
+    const stopped = session.stop()
+    sockets.last?.close()
+    await stopped
+    expect(slow.stops()).toBe(1)
+  })
+
+  it('stops the microphone when the signal aborted while it opened', async () => {
+    const slow = slowMicrophone()
+    const abort = new AbortController()
+    const { sockets, stt } = setup({ microphone: slow.microphone })
+    const pending = stt.listen({ signal: abort.signal })
+    sockets.last?.open()
+    await vi.advanceTimersByTimeAsync(0)
+    abort.abort()
+    slow.open()
+    await pending
+    expect(slow.stops()).toBe(1)
+    expect(sockets.last?.readyState).toBe(3)
+  })
+
+  it('fails when the signal aborts while the socket opens', async () => {
+    const abort = new AbortController()
+    const { sockets, microphone, stt } = setup()
+    const pending = stt.listen({ signal: abort.signal })
+    abort.abort()
+    await expect(pending).rejects.toThrow('Deepgram live could not connect')
+    expect(sockets.last?.readyState).toBe(3)
+    expect(microphone.sampleRate).toBe(null)
+  })
+
+  it('closes the socket when the microphone does not open', async () => {
+    const microphone: PcmMicrophone = {
+      start: async () => {
+        throw new Error('The user said no')
+      },
+    }
+    const { sockets, stt } = setup({ microphone })
+    const pending = stt.listen()
+    sockets.last?.open()
+    await expect(pending).rejects.toThrow('The user said no')
+    expect(sockets.last?.readyState).toBe(3)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('sends nothing while the socket closes', async () => {
+    const { socket, microphone, session } = await open({ keepAliveMs: 1000, closeTimeoutMs: 50 })
+    socket.readyState = 2
+    microphone.say(Int16Array.from([1]))
+    vi.advanceTimersByTime(1000)
+    const stopped = session.stop()
+    vi.advanceTimersByTime(50)
+    await stopped
+    expect(socket.binary).toEqual([])
+    expect(socket.sent).toEqual([])
+  })
+
+  it('uses the URL of a proxy, and gives no language when it has none', async () => {
+    const { sockets, stt } = setup({ url: 'wss://proxy.test/listen' })
+    void stt.listen()
+    expect(sockets.last?.url).toMatch(/^wss:\/\/proxy\.test\/listen\?model=nova-3/)
+    expect(sockets.last?.url).not.toContain('language')
+  })
+
+  it('reads no result in other messages', async () => {
+    const { socket, heard } = await open()
+    for (const message of ['no JSON', 'null', '7', { type: 'Metadata' }]) socket.receive(message)
+    socket.receive({ type: 'Results', is_final: false })
+    expect(heard).toEqual([{ text: '', final: false }])
   })
 })

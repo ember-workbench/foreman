@@ -115,7 +115,8 @@ export interface ResourceChange {
 
 /**
  * A check that the service runs before it keeps a create or an update. It throws a
- * ResourceError to refuse the change.
+ * ResourceError to refuse the change. A rule must not change the resource that it checks: that
+ * change would wait for the end of the rule.
  */
 export type ResourceRule = <T extends ResourceType>(
   type: T,
@@ -159,6 +160,8 @@ export class Resources {
   readonly #ids: () => string
   readonly #rules: ResourceRule[]
   readonly #listeners = new Set<(change: ResourceChange) => void>()
+  /** The last write of each resource that has a write now, by `<type>/<id>`. */
+  readonly #writes = new Map<string, Promise<unknown>>()
 
   constructor(options: ResourcesOptions = {}) {
     this.store = options.store ?? new MemoryRecordStore()
@@ -208,9 +211,28 @@ export class Resources {
   /** Creates a resource from a JSON:API body (a client request). */
   async create<T extends ResourceType>(type: T, body: unknown): Promise<RecordOf<T>> {
     const data = checkWrite(type, body)
-    if (data.id !== undefined && (await this.store.get(type, data.id)) !== null)
-      throw new ResourceError('conflict', `A ${type} with the id ${data.id} exists.`, '/data/id')
-    return this.insert(type, data)
+    const { id } = data
+    if (id === undefined) return this.insert(type, data)
+    return this.#inOrder(type, id, async () => {
+      if ((await this.store.get(type, id)) !== null)
+        throw new ResourceError('conflict', `A ${type} with the id ${id} exists.`, '/data/id')
+      return this.insert(type, data)
+    })
+  }
+
+  /**
+   * Runs the writes of one resource one after the other. Each write reads the record first, so
+   * two writes at the same time would lose a change. The order is for this process only.
+   */
+  #inOrder<R>(type: ResourceType, id: string, write: () => Promise<R>): Promise<R> {
+    const key = `${type}/${id}`
+    const run = this.#writes.get(key)?.then(write, write) ?? write()
+    this.#writes.set(key, run)
+    const clear = () => {
+      if (this.#writes.get(key) === run) this.#writes.delete(key)
+    }
+    run.then(clear, clear)
+    return run
   }
 
   /**
@@ -223,7 +245,8 @@ export class Resources {
   ): Promise<RecordOf<T>> {
     const now = this.now()
     const attributes = checkAttributes(type, {
-      ...DEFAULTS[type],
+      // A copy: the caller gets the record, and can change its lists.
+      ...structuredClone(DEFAULTS[type]),
       ...CREATED[type](now),
       ...data.attributes,
     })
@@ -252,6 +275,15 @@ export class Resources {
     attributes: Partial<AttributesOf[T]>,
     relationships?: RelationshipsOf<T>,
   ): Promise<RecordOf<T>> {
+    return this.#inOrder(type, id, () => this.#change(type, id, attributes, relationships))
+  }
+
+  async #change<T extends ResourceType>(
+    type: T,
+    id: string,
+    attributes: Partial<AttributesOf[T]>,
+    relationships: RelationshipsOf<T> | undefined,
+  ): Promise<RecordOf<T>> {
     const before = await this.find(type, id)
     const updated = UPDATED[type]
     const merged = { ...before.attributes, ...attributes }
@@ -270,9 +302,32 @@ export class Resources {
 
   /** Deletes a resource. False when no resource has this id. */
   async delete(type: ResourceType, id: string): Promise<boolean> {
-    const deleted = await this.store.delete(type, id)
-    if (deleted) this.#emit({ op: 'delete', type, id })
-    return deleted
+    return this.#inOrder(type, id, async () => {
+      const deleted = await this.store.delete(type, id)
+      if (deleted) this.#emit({ op: 'delete', type, id })
+      return deleted
+    })
+  }
+
+  /**
+   * Checks that each new identifier of a record exists. An identifier that the record had before
+   * can name a deleted resource, so a tool call can still end when its tool is gone.
+   */
+  async #checkLinks(
+    record: { relationships?: object },
+    before: { relationships?: object } | null,
+  ): Promise<void> {
+    const old = new Map(relationshipEntries(before ?? {}))
+    for (const [name, value] of relationshipEntries(record)) {
+      const kept = identifiersOf(old.get(name)).map(({ type, id }) => `${type}/${id}`)
+      for (const { type, id } of identifiersOf(value))
+        if (!kept.includes(`${type}/${id}`) && !(await this.#exists(type, id)))
+          throw new ResourceError(
+            'invalid',
+            `No ${type} has the id ${id}.`,
+            `/data/relationships/${name}`,
+          )
+    }
   }
 
   async #keep<T extends ResourceType>(
@@ -280,14 +335,7 @@ export class Resources {
     before: RecordOf<T> | null,
     op: 'create' | 'update',
   ): Promise<void> {
-    for (const [name, value] of relationshipEntries(record))
-      for (const identifier of identifiersOf(value))
-        if (!(await this.#exists(identifier.type, identifier.id)))
-          throw new ResourceError(
-            'invalid',
-            `No ${identifier.type} has the id ${identifier.id}.`,
-            `/data/relationships/${name}`,
-          )
+    await this.#checkLinks(record, before)
     for (const rule of this.#rules) await rule(record.type, record, before)
     await this.store.put(record)
     this.#emit({ op, type: record.type, id: record.id })

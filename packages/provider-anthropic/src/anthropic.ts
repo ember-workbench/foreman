@@ -69,10 +69,20 @@ export interface AnthropicBody {
   messages: { role: 'user' | 'assistant'; content: AnthropicBlock[] }[]
 }
 
+/** A text block, or null for an empty text: the API refuses it. */
+const textBlock = (text: string): AnthropicBlock | null => (text ? { type: 'text', text } : null)
+
+const resultBlock = (part: Extract<ContentPart, { type: 'tool-result' }>): AnthropicBlock => ({
+  type: 'tool_result',
+  tool_use_id: part.id,
+  content: part.result,
+  ...(part.isError ? { is_error: true } : {}),
+})
+
 function block(part: ContentPart): AnthropicBlock | null {
   switch (part.type) {
     case 'text':
-      return part.text ? { type: 'text', text: part.text } : null
+      return textBlock(part.text)
     case 'image':
       return {
         type: 'image',
@@ -81,12 +91,7 @@ function block(part: ContentPart): AnthropicBlock | null {
     case 'tool-call':
       return { type: 'tool_use', id: part.id, name: part.name, input: part.arguments }
     case 'tool-result':
-      return {
-        type: 'tool_result',
-        tool_use_id: part.id,
-        content: part.result,
-        ...(part.isError ? { is_error: true } : {}),
-      }
+      return resultBlock(part)
     case 'thinking':
       return { type: 'thinking', thinking: part.text, signature: part.signature }
   }
@@ -95,12 +100,15 @@ function block(part: ContentPart): AnthropicBlock | null {
 type BodyOptions = { maxTokens?: number; cacheTtl?: '5m' | '1h'; thinking?: AnthropicThinking }
 
 function toMessages(request: ProviderRequest, cache: CacheControl): AnthropicBody['messages'] {
-  return request.messages.map(message => {
+  const messages = request.messages.map(message => {
     const content = message.content.flatMap(part => block(part) ?? [])
-    const last = content.at(-1)
+    // The API refuses a cache breakpoint on a thinking block.
+    const last = content.filter(item => item.type !== 'thinking').at(-1)
     if (message.cache && last) last.cache_control = cache
     return { role: message.role, content }
   })
+  // The API refuses a message with no content.
+  return messages.filter(message => message.content.length > 0)
 }
 
 function toThinking(
@@ -113,6 +121,20 @@ function toThinking(
       `The thinking budget (${thinking.budgetTokens}) must be below the max tokens (${maxTokens}).`,
     )
   return { type: 'enabled', budget_tokens: thinking.budgetTokens }
+}
+
+function addThinking(
+  body: AnthropicBody,
+  request: ProviderRequest,
+  thinking: AnthropicThinking | undefined,
+): void {
+  if (thinking) body.thinking = toThinking(thinking, body.max_tokens)
+  // The API refuses a temperature together with thinking.
+  else if (request.temperature !== undefined) body.temperature = request.temperature
+}
+
+function cacheControl(ttl: BodyOptions['cacheTtl']): CacheControl {
+  return ttl ? { type: 'ephemeral', ttl } : { type: 'ephemeral' }
 }
 
 function addPrompt(body: AnthropicBody, request: ProviderRequest, cache: CacheControl): void {
@@ -135,19 +157,14 @@ export function toAnthropicBody(
   request: ProviderRequest,
   options: BodyOptions = {},
 ): AnthropicBody {
-  const cache: CacheControl = options.cacheTtl
-    ? { type: 'ephemeral', ttl: options.cacheTtl }
-    : { type: 'ephemeral' }
+  const cache = cacheControl(options.cacheTtl)
   const body: AnthropicBody = {
     model: request.model,
     max_tokens: request.maxTokens ?? options.maxTokens ?? 4096,
     stream: true,
     messages: toMessages(request, cache),
   }
-  const thinking = options.thinking
-  if (thinking) body.thinking = toThinking(thinking, body.max_tokens)
-  // The API refuses a temperature together with thinking.
-  if (request.temperature !== undefined && !thinking) body.temperature = request.temperature
+  addThinking(body, request, options.thinking)
   addPrompt(body, request, cache)
   return body
 }
@@ -161,6 +178,12 @@ const STOP_REASONS: Record<string, FinishReason> = {
   max_tokens: 'max-tokens',
   model_context_window_exceeded: 'max-tokens',
 }
+
+/**
+ * The stop reasons that come after a whole block. With another reason, or with none, the answer
+ * can be cut (`max_tokens`, `refusal`).
+ */
+const WHOLE = new Set(['tool_use', 'end_turn', 'pause_turn'])
 
 /** The error types of the stream that the runner can try again. */
 const RETRYABLE = new Set(['overloaded_error', 'rate_limit_error', 'api_error'])
@@ -180,6 +203,17 @@ interface StreamState {
   tools: Map<number, ToolBlock>
   usage: { input: number; output: number; read: number; write: number }
   stopReason: string | null
+  /**
+   * The last tool call, when it has no input. Only the stop reason tells if the tool takes no
+   * input or if the answer stopped before the input.
+   */
+  held: Extract<ProviderChunk, { type: 'tool-call' }> | null
+}
+
+/** Gives the held call. */
+function* releaseHeld(state: StreamState): Generator<ProviderChunk> {
+  if (state.held) yield state.held
+  state.held = null
 }
 
 function readUsage(state: StreamState, value: unknown): void {
@@ -233,7 +267,8 @@ function* stopBlock(state: StreamState, data: Record<string, unknown>): Generato
   const input: JsonValue = tool.json.trim() ? JSON.parse(tool.json) : {}
   if (input === null || typeof input !== 'object' || Array.isArray(input))
     throw new Error(`The input of the tool ${tool.name} is not an object.`)
-  yield { type: 'tool-call', id: tool.id, name: tool.name, arguments: input }
+  state.held = { type: 'tool-call', id: tool.id, name: tool.name, arguments: input }
+  if (tool.json.trim()) yield* releaseHeld(state)
 }
 
 function readMessageDelta(state: StreamState, data: Record<string, unknown>): void {
@@ -244,12 +279,19 @@ function readMessageDelta(state: StreamState, data: Record<string, unknown>): vo
 
 function* endMessage(state: StreamState): Generator<ProviderChunk> {
   const { usage, stopReason } = state
+  if (WHOLE.has(stopReason ?? '')) yield* releaseHeld(state)
   yield {
     type: 'usage',
     inputTokens: usage.input + usage.read + usage.write,
     outputTokens: usage.output,
     cacheReadTokens: usage.read,
     cacheWriteTokens: usage.write,
+  }
+  if (state.held) {
+    const message = `The answer stopped before the input of the tool ${state.held.name}.`
+    yield { type: 'error', message }
+    yield { type: 'finish', reason: 'error' }
+    return
   }
   yield { type: 'finish', reason: (stopReason && STOP_REASONS[stopReason]) || 'stop' }
 }
@@ -264,27 +306,35 @@ function* failMessage(data: Record<string, unknown>): Generator<ProviderChunk> {
   yield { type: 'finish', reason: 'error' }
 }
 
+/** Handles an event of a message that goes on. */
+function* readPart(state: StreamState, data: Record<string, unknown>): Generator<ProviderChunk> {
+  // Another block comes after the held call, so its block is whole.
+  if (str(data.type).startsWith('content_block_')) yield* releaseHeld(state)
+  switch (data.type) {
+    case 'message_start':
+      if (isObject(data.message)) readUsage(state, data.message.usage)
+      return
+    case 'content_block_start':
+      startBlock(state, data)
+      return
+    case 'content_block_delta':
+      yield* readDelta(state, data)
+      return
+    case 'content_block_stop':
+      yield* stopBlock(state, data)
+      return
+    case 'message_delta':
+      readMessageDelta(state, data)
+      return
+  }
+}
+
 /** Handles one event. It returns true when the message has ended. */
 function* readEvent(
   state: StreamState,
   data: Record<string, unknown>,
 ): Generator<ProviderChunk, boolean> {
   switch (data.type) {
-    case 'message_start':
-      if (isObject(data.message)) readUsage(state, data.message.usage)
-      return false
-    case 'content_block_start':
-      startBlock(state, data)
-      return false
-    case 'content_block_delta':
-      yield* readDelta(state, data)
-      return false
-    case 'content_block_stop':
-      yield* stopBlock(state, data)
-      return false
-    case 'message_delta':
-      readMessageDelta(state, data)
-      return false
     case 'message_stop':
       yield* endMessage(state)
       return true
@@ -292,6 +342,7 @@ function* readEvent(
       yield* failMessage(data)
       return true
     default:
+      yield* readPart(state, data)
       return false
   }
 }
@@ -304,6 +355,7 @@ export async function* parseAnthropicStream(
     tools: new Map(),
     usage: { input: 0, output: 0, read: 0, write: 0 },
     stopReason: null,
+    held: null,
   }
   for await (const event of readSse(body)) {
     const data: unknown = JSON.parse(event.data)

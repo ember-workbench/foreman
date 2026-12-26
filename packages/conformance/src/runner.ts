@@ -121,6 +121,15 @@ function checkHeaders(
   return { ok: true, captures }
 }
 
+/** Why a request got no answer. The `fetch` of Node keeps the reason in `cause`. */
+function reasonOf(error: unknown): string {
+  const reason = error instanceof Error && error.cause instanceof Error ? error.cause : error
+  // A host name with two addresses, as `localhost`, gives one error for each, with no message.
+  if (reason instanceof AggregateError && reason.message === '')
+    return reason.errors.map(reasonOf).join(', ')
+  return reason instanceof Error ? reason.message : String(reason)
+}
+
 /** Sends the request of one step and matches the answer. */
 async function runStep(
   step: CaseStep,
@@ -131,7 +140,12 @@ async function runStep(
   const fetch: FetchLike = options.fetch ?? ((url, init) => globalThis.fetch(url, init))
   const { expect } = step
   const { url, ...init } = buildRequest(step, { captures, tokens, baseUrl: options.baseUrl })
-  const response = await fetch(url, init)
+  let response: Response
+  try {
+    response = await fetch(url, init)
+  } catch (error) {
+    return fail('request', reasonOf(error))
+  }
   if (response.status !== expect.status)
     return fail('status', `expected ${expect.status}, got ${response.status}`)
   if (expect.body !== undefined) {

@@ -123,6 +123,8 @@ function filterOf(url: string): RelationshipFilter {
 /** The largest page of a list (ADR 0132). A list with no `page[size]` has each resource. */
 const MAX_PAGE_SIZE = 1000
 
+const isPageSize = (size: string) => /^\d+$/.test(size) && +size >= 1 && +size <= MAX_PAGE_SIZE
+
 /**
  * A page of `records` in the order of the store, with the rules of Ruby and Python (ADR 0196):
  * the records after the id `after` (none when no record has it), at most `size` of them, and the
@@ -181,20 +183,142 @@ function serverMade(type: ResourceType): never {
   throw new ResourceError('invalid', `Only the server makes a ${type}.`, '/data/type')
 }
 
-function handlersFor(type: ResourceType, options: HttpOptions): TypeHandlers {
-  const { resources, runtime } = options
-  /**
-   * Sends a turn or a message that a route made or changed to the feed of its session, when
-   * the principal can read the session.
-   */
-  const publish = async (
-    record: RecordOf<'turn'> | RecordOf<'message'>,
-    sessionId: string,
-    principal: Principal,
-  ): Promise<void> => {
-    if (!(await options.authorize(principal, 'read', { type: 'session', id: sessionId }))) return
-    runtime.publish(record, sessionId)
+/** The runtime holds the machine of a session, so its mode changes there too. */
+function sessionHandlers({ resources, runtime, attachments }: HttpOptions): TypeHandlers {
+  return {
+    async create(body) {
+      const session = await resources.create('session', body)
+      await runtime.opened(session)
+      return resources.find('session', session.id)
+    },
+    async update(id, body) {
+      const before = await resources.find('session', id)
+      const mode = attributesOf(body)['mode']
+      const changesMode = mode !== undefined && mode !== before.attributes.mode
+      if (changesMode && !(await runtime.machineOf(id)).can.setMode)
+        throw new ResourceError(
+          'invalid',
+          'The mode can change only when the session is idle.',
+          '/data/attributes/mode',
+        )
+      const session = await resources.update('session', id, body)
+      if (changesMode) await runtime.changeMode(id, session.attributes.mode)
+      return resources.find('session', id)
+    },
+    async remove(id) {
+      if ((await resources.get('session', id)) === null) return false
+      await runtime.closed(id)
+      await deleteSessionResources(resources, attachments, id)
+      return resources.delete('session', id)
+    },
   }
+}
+
+/**
+ * Sends a turn or a message that a route made or changed to the feed of its session, when the
+ * principal can read the session.
+ */
+async function publish(
+  { authorize, runtime }: HttpOptions,
+  record: RecordOf<'turn'> | RecordOf<'message'>,
+  sessionId: string,
+  principal: Principal,
+): Promise<void> {
+  if (!(await authorize(principal, 'read', { type: 'session', id: sessionId }))) return
+  runtime.publish(record, sessionId)
+}
+
+/** A new agent turn runs. A user turn is done at once. */
+function turnHandlers(options: HttpOptions): TypeHandlers {
+  const { resources, runtime } = options
+  return {
+    async create(body, principal, span) {
+      const { sessionId, agents } = await checkTurnBody({ resources, runtime }, body, principal)
+      const attributes = attributesOf(body)
+      if (attributes['author'] === 'agent')
+        await checkAgentTurn({ resources, runtime }, { sessionId, attributes, agents })
+      const turn = await resources.create('turn', body)
+      await publish(options, turn, sessionId, principal)
+      if (turn.attributes.author === 'agent') {
+        const mode = turn.attributes.mode
+        if (mode !== undefined && mode !== null) await runtime.changeMode(sessionId, mode)
+        await runtime.startAgentTurn(turn, sessionId, principal.id, {
+          ...(agents === undefined || agents.length === 0 ? {} : { agents }),
+          link: span.spanContext(),
+        })
+        return resources.find('turn', turn.id)
+      }
+      const done = await resources.patch('turn', turn.id, { state: 'done' })
+      await publish(options, done, sessionId, principal)
+      return done
+    },
+    update: () => {
+      throw new ResourceError('invalid', 'A turn does not change.', '/data/attributes')
+    },
+    remove: id => resources.delete('turn', id),
+  }
+}
+
+/** A client adds a message only to its own user turn. */
+function messageHandlers(options: HttpOptions): TypeHandlers {
+  const { resources } = options
+  return {
+    async create(body, principal) {
+      const turnId = relatedId(body, 'turn')
+      if (turnId === undefined)
+        throw new ResourceError('invalid', 'A message needs a turn.', '/data/relationships/turn')
+      const turn = await resources.get('turn', turnId)
+      if (
+        turn === null ||
+        turn.attributes.author !== 'user' ||
+        turn.attributes.authorId !== principal.id
+      )
+        throw new ResourceError(
+          'invalid',
+          'A client adds a message only to its own user turn.',
+          '/data/relationships/turn',
+        )
+      if (attributesOf(body)['role'] !== 'user')
+        throw new ResourceError(
+          'invalid',
+          'A client adds only user messages.',
+          '/data/attributes/role',
+        )
+      const message = await resources.create('message', body)
+      const session = linkageOf(turn, 'session')
+      if (session !== null && !Array.isArray(session))
+        await publish(options, message, session.id, principal)
+      return message
+    },
+    update: () => {
+      throw new ResourceError(
+        'invalid',
+        'A message does not change. Edit makes a new turn.',
+        '/data/attributes',
+      )
+    },
+    remove: id => resources.delete('message', id),
+  }
+}
+
+/** A client answers an approval of the server. */
+function approvalHandlers({ resources, runtime }: HttpOptions): TypeHandlers {
+  return {
+    create: () => serverMade('approval'),
+    async update(id, body) {
+      const approval = await resources.find('approval', id)
+      const data = checkWrite('approval', body)
+      if (data.id !== undefined && data.id !== id)
+        throw new ResourceError('conflict', `The id must be ${id}.`, '/data/id')
+      const answer: JsonValue = data.attributes?.answer ?? null
+      return runtime.answer(approval, answer)
+    },
+    remove: id => resources.delete('approval', id),
+  }
+}
+
+function handlersFor(type: ResourceType, options: HttpOptions): TypeHandlers {
+  const { resources, attachments } = options
   const defaults: TypeHandlers = {
     create: body => resources.create(type, body),
     update: (id, body) => resources.update(type, id, body),
@@ -202,129 +326,27 @@ function handlersFor(type: ResourceType, options: HttpOptions): TypeHandlers {
   }
   switch (type) {
     case 'session':
-      return {
-        async create(body) {
-          const session = await resources.create('session', body)
-          await runtime.opened(session)
-          return resources.find('session', session.id)
-        },
-        async update(id, body) {
-          const before = await resources.find('session', id)
-          const mode = attributesOf(body)['mode']
-          const changesMode = mode !== undefined && mode !== before.attributes.mode
-          if (changesMode && !(await runtime.machineOf(id)).can.setMode)
-            throw new ResourceError(
-              'invalid',
-              'The mode can change only when the session is idle.',
-              '/data/attributes/mode',
-            )
-          const session = await resources.update('session', id, body)
-          if (changesMode) await runtime.changeMode(id, session.attributes.mode)
-          return resources.find('session', id)
-        },
-        async remove(id) {
-          if ((await resources.get('session', id)) === null) return false
-          await runtime.closed(id)
-          await deleteSessionResources(resources, options.attachments, id)
-          return resources.delete('session', id)
-        },
-      }
+      return sessionHandlers(options)
     case 'turn':
-      return {
-        async create(body, principal, span) {
-          const { sessionId, agents } = await checkTurnBody({ resources, runtime }, body, principal)
-          const attributes = attributesOf(body)
-          if (attributes['author'] === 'agent')
-            await checkAgentTurn({ resources, runtime }, { sessionId, attributes, agents })
-          const turn = await resources.create('turn', body)
-          await publish(turn, sessionId, principal)
-          if (turn.attributes.author === 'agent') {
-            const mode = turn.attributes.mode
-            if (mode !== undefined && mode !== null) await runtime.changeMode(sessionId, mode)
-            await runtime.startAgentTurn(turn, sessionId, principal.id, {
-              ...(agents === undefined || agents.length === 0 ? {} : { agents }),
-              link: span.spanContext(),
-            })
-            return resources.find('turn', turn.id)
-          }
-          const done = await resources.patch('turn', turn.id, { state: 'done' })
-          await publish(done, sessionId, principal)
-          return done
-        },
-        update: () => {
-          throw new ResourceError('invalid', 'A turn does not change.', '/data/attributes')
-        },
-        remove: id => resources.delete('turn', id),
-      }
+      return turnHandlers(options)
     case 'message':
-      return {
-        async create(body, principal) {
-          const turnId = relatedId(body, 'turn')
-          if (turnId === undefined)
-            throw new ResourceError(
-              'invalid',
-              'A message needs a turn.',
-              '/data/relationships/turn',
-            )
-          const turn = await resources.get('turn', turnId)
-          if (
-            turn === null ||
-            turn.attributes.author !== 'user' ||
-            turn.attributes.authorId !== principal.id
-          )
-            throw new ResourceError(
-              'invalid',
-              'A client adds a message only to its own user turn.',
-              '/data/relationships/turn',
-            )
-          if (attributesOf(body)['role'] !== 'user')
-            throw new ResourceError(
-              'invalid',
-              'A client adds only user messages.',
-              '/data/attributes/role',
-            )
-          const message = await resources.create('message', body)
-          const sessionId = linkageOf(turn, 'session')
-          if (sessionId !== null && !Array.isArray(sessionId))
-            await publish(message, sessionId.id, principal)
-          return message
-        },
-        update: () => {
-          throw new ResourceError(
-            'invalid',
-            'A message does not change. Edit makes a new turn.',
-            '/data/attributes',
-          )
-        },
-        remove: id => resources.delete('message', id),
-      }
+      return messageHandlers(options)
     case 'tool-call':
       return {
         create: () => serverMade('tool-call'),
         update: () => serverMade('tool-call'),
-        remove: id => resources.delete('tool-call', id),
+        remove: defaults.remove,
       }
     case 'attachment':
       return {
         ...defaults,
         async remove(id) {
-          await options.attachments.delete(id)
+          await attachments.delete(id)
           return resources.delete('attachment', id)
         },
       }
     case 'approval':
-      return {
-        create: () => serverMade('approval'),
-        async update(id, body) {
-          const approval = await resources.find('approval', id)
-          const data = checkWrite('approval', body)
-          if (data.id !== undefined && data.id !== id)
-            throw new ResourceError('conflict', `The id must be ${id}.`, '/data/id')
-          const answer: JsonValue = data.attributes?.answer ?? null
-          return runtime.answer(approval, answer)
-        },
-        remove: id => resources.delete('approval', id),
-      }
+      return approvalHandlers(options)
     default:
       return defaults
   }
@@ -557,7 +579,7 @@ export function foremanRoutes(options: HttpOptions): Hono<Env> {
       if (!(await allowed(c, 'list'))) return forbidden(c)
       const url = new URL(c.req.url)
       const size = url.searchParams.get('page[size]')
-      if (size !== null && !(/^\d+$/.test(size) && +size >= 1 && +size <= MAX_PAGE_SIZE))
+      if (size !== null && !isPageSize(size))
         return problem(
           c,
           'bad-request',

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { HttpAgent } from '@ag-ui/client'
+import type { AbstractAgent } from '@ag-ui/client'
 import type { ProviderMessage } from '@foreman-ts/protocol'
 import type { AgentEvent, FormRequest, TurnResult } from '@foreman-ts/core'
 import type { ContractContext, ContractSubject } from '@foreman-ts/core/contract'
@@ -376,6 +377,26 @@ describe('AgUiAgent', () => {
     expect(remote.aborted).toBe(1)
   })
 
+  it('calls abortRun of an agent that is not an HttpAgent', async () => {
+    let aborted = 0
+    let unsubscribed = 0
+    // The part of an `AbstractAgent` that the adapter uses: this run gives no event.
+    const remote = {
+      run: () => ({ subscribe: () => ({ unsubscribe: () => (unsubscribed += 1) }) }),
+      abortRun: () => (aborted += 1),
+    } as unknown as AbstractAgent
+    const controller = new AbortController()
+    const agent = new AgUiAgent({ name: 'remote', agent: remote })
+    const turn = collect(
+      agent.run({ turnId: 't1', history: [user('Hi')] }, { signal: controller.signal }),
+    )
+    await new Promise(resolve => setTimeout(resolve, 5))
+    controller.abort()
+    expect((await turn).result.state).toBe('cancelled')
+    await expect.poll(() => unsubscribed).toBe(1)
+    expect(aborted).toBe(1)
+  })
+
   it('takes an AG-UI agent object', async () => {
     const recorded = new RecordedFetch([{ body: recording('text.sse'), headers: SSE }])
     const remote = new HttpAgent({ url: 'https://agent.test', fetch: recorded.fetch })
@@ -385,7 +406,192 @@ describe('AgUiAgent', () => {
   })
 })
 
+describe('two turns at the same time', () => {
+  it('stops only the run of the turn that stops', async () => {
+    const signals: (AbortSignal | null | undefined)[] = []
+    const agent = new AgUiAgent({
+      name: 'remote',
+      url: 'https://agent.test',
+      fetch: async (_url, init) => {
+        signals.push(init.signal)
+        return heldResponse(recording('cancel.sse'), init.signal, { headers: SSE })
+      },
+    })
+    const stops = [new AbortController(), new AbortController()]
+    const turns = stops.map((stop, index) =>
+      agent.run({ turnId: `t${index}`, history: [user('Hi')] }, { signal: stop.signal }),
+    )
+    for (const turn of turns)
+      for (;;) {
+        const { value } = await turn.next()
+        if (value !== undefined && 'type' in value && value.type === 'text-delta') break
+      }
+    stops[0].abort()
+    expect((await collect(turns[0])).result.state).toBe('cancelled')
+    expect(signals.map(signal => signal?.aborted)).toEqual([true, false])
+    stops[1].abort()
+    expect((await collect(turns[1])).result.state).toBe('cancelled')
+    expect(signals.map(signal => signal?.aborted)).toEqual([true, true])
+  })
+})
+
+/** The body of an SSE answer with these events. */
+const sse = (...events: object[]) =>
+  events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('')
+
+const started = { type: 'RUN_STARTED', threadId: 't', runId: 'r' }
+const finished = { type: 'RUN_FINISHED', threadId: 't', runId: 'r' }
+
+/** Runs one turn on an agent that answers with these events, one list for each run. */
+function play(runs: object[][], config: Partial<ConstructorParameters<typeof AgUiAgent>[0]> = {}) {
+  const recorded = new RecordedFetch(runs.map(events => ({ body: sse(...events), headers: SSE })))
+  const agent = new AgUiAgent({
+    name: 'remote',
+    url: 'https://agent.test',
+    fetch: recorded.fetch,
+    ...config,
+  })
+  const turn = collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
+  return turn.then(done => ({ ...done, recorded }))
+}
+
+describe('the events of a run', () => {
+  const calls = (events: AgentEvent[]) =>
+    events.flatMap(e => (e.type === 'tool-call' ? [[e.toolCall, e.name, e.arguments]] : []))
+  const values = (events: AgentEvent[]) =>
+    events.flatMap(e => (e.type === 'tool-result' && e.outcome.ok ? [e.outcome.value] : []))
+  const text = (delta: string) => ({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'm', delta })
+  const start = (toolCallId: string) => ({
+    type: 'TOOL_CALL_START',
+    toolCallId,
+    toolCallName: 'search',
+  })
+  const args = (toolCallId: string, delta: string) => ({
+    type: 'TOOL_CALL_ARGS',
+    toolCallId,
+    delta,
+  })
+  const end = (toolCallId: string) => ({ type: 'TOOL_CALL_END', toolCallId })
+  const chunk = (fields: object) => ({ type: 'TOOL_CALL_CHUNK', ...fields })
+  const result = (toolCallId: string, content: unknown) => ({
+    type: 'TOOL_CALL_RESULT',
+    messageId: 'm2',
+    toolCallId,
+    content,
+  })
+
+  it('fails the turn when the stream ends with no RUN_FINISHED', async () => {
+    const { result } = await play([[started, text('Half of')]])
+    expect(result).toMatchObject({
+      state: 'error',
+      error: 'The AG-UI run stopped before its end.',
+    })
+  })
+
+  it('reads a call from its start, its arguments and its end, and ignores an unknown call', async () => {
+    const { events, result: done } = await play([
+      [
+        started,
+        start('c1'),
+        start('c1'),
+        args('c1', '{"q":'),
+        args('c1', '1}'),
+        args('c9', '{}'),
+        end('c1'),
+        end('c9'),
+        start('c2'),
+        args('c2', ' '),
+        end('c2'),
+        result('c1', 'One'),
+        result('c2', [{ type: 'text', text: 'T' }, { type: 'image' }, 3, { text: 'wo' }]),
+        finished,
+      ],
+    ])
+    expect(done.state).toBe('done')
+    expect(calls(events)).toEqual([
+      ['c1', 'search', { q: 1 }],
+      ['c2', 'search', {}],
+    ])
+    expect(values(events)).toEqual(['One', 'Two'])
+  })
+
+  it('ends a chunk call at the next call and at the next event', async () => {
+    const { events } = await play([
+      [
+        started,
+        chunk({ delta: 'lost' }),
+        chunk({ toolCallId: 'c1', toolCallName: 'one', delta: '{"a":' }),
+        chunk({ delta: '1}' }),
+        chunk({ toolCallId: 'c2', toolCallName: 'two' }),
+        text('x'),
+        chunk({ toolCallId: 'c3', delta: '{}' }),
+        finished,
+      ],
+    ])
+    expect(calls(events)).toEqual([
+      ['c1', 'one', { a: 1 }],
+      ['c2', 'two', {}],
+    ])
+    const kinds = events.map(event => event.type)
+    expect(kinds.lastIndexOf('tool-call')).toBeLessThan(kinds.indexOf('text-delta'))
+  })
+
+  it('fails the turn for bad arguments and for a run error with no message', async () => {
+    const errorOf = async (...events: object[]) => (await play([[started, ...events]])).result.error
+    expect(await errorOf(start('c1'), args('c1', '{'), end('c1'))).toBe(
+      'The AG-UI agent gave arguments for search that are not JSON.',
+    )
+    expect(await errorOf(start('c1'), args('c1', '[]'), end('c1'))).toBe(
+      'The AG-UI agent gave arguments for search that are not an object.',
+    )
+    expect(await errorOf({ type: 'RUN_ERROR', message: '' })).toBe('The AG-UI run failed.')
+  })
+
+  it('stops after the most runs of the config, and sends a call with no arguments as {}', async () => {
+    const call = [started, { ...start('c1'), toolCallName: 'lookup' }, end('c1'), finished]
+    const again = call.map(event =>
+      'toolCallId' in event ? { ...event, toolCallId: 'c2' } : event,
+    )
+    const { result: done, recorded } = await play([call, again], {
+      tools: [contractTool()],
+      maxRuns: 2,
+    })
+    expect(done.error).toBe('The AG-UI agent made more than 2 runs.')
+    expect(recorded.requests).toHaveLength(2)
+    expect(recorded.requests[1].body).toMatchObject({
+      threadId: 't1',
+      forwardedProps: {},
+      messages: [
+        { role: 'user' },
+        { id: 't1-a1', toolCalls: [{ function: { name: 'lookup', arguments: '{}' } }] },
+        { role: 'tool' },
+      ],
+    })
+  })
+})
+
 describe('toAgUiMessages', () => {
+  it('puts the tool results before the text of the same message', () => {
+    const messages = toAgUiMessages(
+      [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Go on.' },
+            { type: 'tool-result', id: 'c1', result: 'ok' },
+          ],
+        },
+        { role: 'assistant', content: [{ type: 'text', text: 'Yes.' }] },
+      ],
+      't1',
+    )
+    expect(messages).toStrictEqual([
+      { id: 't1-h1-c1', role: 'tool', toolCallId: 'c1', content: 'ok' },
+      { id: 't1-h1', role: 'user', content: 'Go on.' },
+      { id: 't1-h2', role: 'assistant', content: 'Yes.' },
+    ])
+  })
+
   it('maps text, tool calls and tool results', () => {
     expect(
       toAgUiMessages(

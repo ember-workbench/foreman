@@ -87,7 +87,7 @@ module ForemanConformance
     if request.key?("auth") && !AUTHS.include?(request["auth"])
       problems << "#{path}.request.auth must be one of #{AUTHS.join(', ')}"
     end
-    check_strings(request["headers"], "#{path}.request.headers", problems)
+    check_strings(request.fetch("headers", {}), "#{path}.request.headers", problems)
   end
 
   def check_expect(expect, path, problems)
@@ -95,7 +95,7 @@ module ForemanConformance
 
     status = expect["status"]
     problems << "#{path}.expect.status must be an HTTP status" unless status.is_a?(Integer) && status.between?(100, 599)
-    check_strings(expect["headers"], "#{path}.expect.headers", problems)
+    check_strings(expect.fetch("headers", {}), "#{path}.expect.headers", problems)
   end
 
   def check_step(step, path, problems)
@@ -107,7 +107,6 @@ module ForemanConformance
   end
 
   def check_strings(value, path, problems)
-    return if value.nil?
     return problems << "#{path} must be an object" unless value.is_a?(Hash)
 
     value.each { |key, item| problems << "#{path}.#{key} must be a string" unless item.is_a?(String) }

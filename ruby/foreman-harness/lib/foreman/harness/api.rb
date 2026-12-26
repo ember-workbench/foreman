@@ -84,7 +84,7 @@ module Foreman
 
         segments = path.split("/", -1).drop(1)
         type = Resources.type_of_plural(segments[0].to_s)
-        if segments.length == 3 && ITEM_ROUTES.include?([type, segments[2]])
+        if action_route?(segments, type)
           return ["#{Protocol::API_BASE}/#{segments[0]}/{id}/#{segments[2]}", type]
         end
         return ["#{Protocol::API_BASE}/*", nil] if type.nil? || segments.length > 2
@@ -94,64 +94,118 @@ module Foreman
       end
 
       def handle(env, method, path)
-        versions = Protocol.parse_version_header(env["HTTP_FOREMAN_VERSION"])
-        header = { "header" => Protocol::VERSION_HEADER }
-        return problem("bad-request", "#{Protocol::VERSION_HEADER} must be a list of versions.", header) if versions.nil?
+        version, refusal = negotiate(env["HTTP_FOREMAN_VERSION"])
+        return refusal if refusal
 
-        version = Protocol.negotiate_version(versions)
-        unless version
-          return problem("unsupported-version",
-                         "This server supports the versions #{Protocol::SUPPORTED_VERSIONS.join(', ')}.", header)
-        end
-
-        token = bearer(env["HTTP_AUTHORIZATION"])
-        principal = token && @authenticate.call(token)
-        unless principal
-          detail = token.nil? ? "The request has no bearer token." : "The server refuses the token."
-          return problem("unauthenticated", detail, nil, "www-authenticate" => "Bearer")
-        end
+        principal, refusal = authenticate_request(env)
+        return refusal if refusal
 
         segments = path.split("/", -1).drop(1)
         type = Resources.type_of_plural(segments[0].to_s)
-        write = !%w[GET HEAD].include?(method)
-        scope = write && type && Resources.registry_kind?(type) ? :registry_write : :request
-        decision = @limiter.check(principal, scope)
-        unless decision[:ok]
-          return problem("rate-limited", "Too many requests.", nil, "retry-after" => decision[:retry_after].to_s)
-        end
+        refusal = rate_limit_problem(method, principal, type) || media_type_problem(env, method, segments, type)
+        return refusal if refusal
 
-        # A stop has no body, and an upload has the media type of its file.
-        item_route = segments.length == 3 && ITEM_ROUTES.include?([type, segments[2]])
-        if %w[POST PATCH].include?(method) && !item_route && env["CONTENT_TYPE"].to_s.strip != Protocol::MEDIA_TYPE
-          return problem("unsupported-media-type", "The body must be #{Protocol::MEDIA_TYPE}.",
-                         { "header" => "Content-Type" })
-        end
-
-        status, headers, body = route(env, method, path, segments, type, principal)
+        status, headers, body = route(env, method, path, principal)
         [status, headers.merge("foreman-version" => version.to_s), body]
       end
 
-      def route(env, method, path, segments, type, principal)
+      # Gives [version, nil], or [nil, the problem answer] for a header that has no version of this
+      # server.
+      def negotiate(value)
+        header = { "header" => Protocol::VERSION_HEADER }
+        versions = Protocol.parse_version_header(value)
+        if versions.nil?
+          return [nil, problem("bad-request", "#{Protocol::VERSION_HEADER} must be a list of versions.", header)]
+        end
+
+        version = Protocol.negotiate_version(versions)
+        return [version, nil] if version
+
+        [nil, problem("unsupported-version",
+                      "This server supports the versions #{Protocol::SUPPORTED_VERSIONS.join(', ')}.", header)]
+      end
+
+      # Gives [principal, nil], or [nil, the problem answer] when the token fails.
+      def authenticate_request(env)
+        token = bearer(env["HTTP_AUTHORIZATION"])
+        principal = token && @authenticate.call(token)
+        return [principal, nil] if principal
+
+        detail = token.nil? ? "The request has no bearer token." : "The server refuses the token."
+        [nil, problem("unauthenticated", detail, nil, "www-authenticate" => "Bearer")]
+      end
+
+      # The problem answer for a request that the rate limiter refuses, or nil.
+      def rate_limit_problem(method, principal, type)
+        write = !%w[GET HEAD].include?(method)
+        scope = write && type && Resources.registry_kind?(type) ? :registry_write : :request
+        decision = @limiter.check(principal, scope)
+        return if decision[:ok]
+
+        problem("rate-limited", "Too many requests.", nil, "retry-after" => decision[:retry_after].to_s)
+      end
+
+      def action_route?(segments, type) = segments.length == 3 && ITEM_ROUTES.include?([type, segments[2]])
+
+      # The problem answer for a body with a wrong media type, or nil.
+      def media_type_problem(env, method, segments, type)
+        # A stop has no body, and an upload has the media type of its file.
+        return unless %w[POST PATCH].include?(method) && !action_route?(segments, type) && env["CONTENT_TYPE"].to_s.strip != Protocol::MEDIA_TYPE
+
+        problem("unsupported-media-type", "The body must be #{Protocol::MEDIA_TYPE}.", { "header" => "Content-Type" })
+      end
+
+      def route(env, method, path, principal)
+        segments = path.split("/", -1).drop(1)
+        type = Resources.type_of_plural(segments[0].to_s)
         return whoami(principal) if path == "/whoami" && method == "GET"
 
-        id = segments.length >= 2 && !segments[1].empty? ? Rack::Utils.unescape_path(segments[1]) : nil
-        if segments.length == 3 && id
-          case [type, segments[2], method]
-          in ["turn", "stop", "POST"] then return stop(id, principal)
-          in ["attachment", "content", "POST"] then return upload(env, id, principal)
-          in ["attachment", "content", "GET"] then return download(id, principal)
-          in [String, String, "GET"] if Schema.relationships(type).key?(segments[2])
-            return related(type, id, segments[2], principal)
-          else return problem("not-found", "No route for #{method} #{Protocol::API_BASE}#{path}.")
-          end
+        target = [type, item_id(segments), segments[2]].first(segments.length)
+        answered = answer_route(env, method, target, principal) unless segments.length > 3 || target.include?(nil)
+        answered || no_route(method, path)
+      end
+
+      # The answer for a collection, an item or a route below an item. Nil when there is no route.
+      def answer_route(env, method, target, principal)
+        case target.length
+        when 1 then collection_route(env, method, target[0], principal)
+        when 2 then item_route(env, method, target, principal)
+        when 3 then nested_route(env, method, target, principal)
         end
-        case [type && segments.length <= 2 && (segments.length == 1 ? :collection : id && :item), method]
-        in [:collection, "GET"] then list(env, type, principal)
-        in [:collection, "POST"] then create(env, type, principal)
-        in [:item, "GET"] then show(type, id, principal)
-        in [:item, "PATCH"] then update(env, type, id, principal)
-        in [:item, "DELETE"] then destroy(type, id, principal)
-        else problem("not-found", "No route for #{method} #{Protocol::API_BASE}#{path}.")
+      end
+
+      # The id of a path, or nil when it is empty or its escapes are not UTF-8. The bytes of a
+      # request have no encoding, so the text gets one.
+      def item_id(segments)
+        id = Rack::Utils.unescape_path(segments[1].to_s).dup.force_encoding(Encoding::UTF_8)
+        id unless id.empty? || !id.valid_encoding?
+      end
+
+      def no_route(method, path) = problem("not-found", "No route for #{method} #{Protocol::API_BASE}#{path}.")
+
+      def nested_route(env, method, target, principal)
+        type, id, name = target
+        case [method, type, name]
+        when %w[POST turn stop] then stop(id, principal)
+        when %w[POST attachment content] then upload(env, id, principal)
+        when %w[GET attachment content] then download(id, principal)
+        else related(type, id, name, principal) if method == "GET" && Schema.relationships(type).key?(name)
+        end
+      end
+
+      def collection_route(env, method, type, principal)
+        case method
+        when "GET" then list(env, type, principal)
+        when "POST" then create(env, type, principal)
+        end
+      end
+
+      def item_route(env, method, target, principal)
+        type, id = target
+        case method
+        when "GET" then show(type, id, principal)
+        when "PATCH" then update(env, type, id, principal)
+        when "DELETE" then destroy(type, id, principal)
         end
       end
 
@@ -185,9 +239,18 @@ module Foreman
           return problem("invalid", "The file is larger than #{@max_upload_bytes} bytes.")
         end
 
+        answer(200, { "data" => present(keep_content(id, bytes)) })
+      end
+
+      # Keeps the bytes of an attachment, and gives the attachment. No bytes stay when the
+      # attachment was deleted during the upload.
+      def keep_content(id, bytes)
         @contents.put(id, bytes)
         url = "#{Resources.path('attachment', id)}/content"
-        answer(200, { "data" => present(@resources.patch("attachment", id, { "size" => bytes.bytesize, "url" => url })) })
+        @resources.patch("attachment", id, { "size" => bytes.bytesize, "url" => url })
+      rescue StandardError
+        delete_content(id) if @resources.get("attachment", id).nil?
+        raise
       end
 
       def download(id, principal)
@@ -203,22 +266,40 @@ module Foreman
       def list(env, type, principal)
         return forbidden unless allowed?(principal, "list", type)
 
-        query = Rack::Utils.parse_query(env["QUERY_STRING"].to_s).transform_values { |value| Array(value).last }
+        query = query_of(env)
+        return problem("bad-request", "The query is not valid.") if query.nil?
+
         filter = query.each_with_object({}) do |(key, value), out|
           match = /\Afilter\[([\w-]+)\]\z/.match(key)
           out[match[1]] = value if match
         end
         size = query["page[size]"]
-        unless size.nil? || (/\A\d+\z/.match?(size) && (1..MAX_PAGE_SIZE).cover?(size.to_i))
+        unless page_size?(size)
           return problem("bad-request", "page[size] must be a whole number from 1 to #{MAX_PAGE_SIZE}.",
                          { "parameter" => "page[size]" })
         end
 
         records, cursor = @resources.page(type, filter, after: query["page[after]"], limit: size&.to_i)
+        page_answer(type, records, cursor, filter.transform_keys { |name| "filter[#{name}]" }.merge("page[size]" => size))
+      end
+
+      # True for no size, and for a whole number in the limits.
+      def page_size?(size) = size.nil? || (/\A\d+\z/.match?(size) && (1..MAX_PAGE_SIZE).cover?(size.to_i))
+
+      # The parameters of the query, the last value of each. Nil when an escape is not valid.
+      def query_of(env)
+        query = Rack::Utils.parse_query(env["QUERY_STRING"].to_s).transform_values { |value| Array(value).last }
+        query if query.to_a.flatten.compact.all?(&:valid_encoding?)
+      rescue ArgumentError
+        nil
+      end
+
+      # The answer of a list: the records, and the link to the next page when there is a cursor.
+      def page_answer(type, records, cursor, params)
         body = { "data" => records.map { |record| present(record) } }
         if cursor
-          params = filter.transform_keys { |name| "filter[#{name}]" }.merge("page[size]" => size, "page[after]" => cursor)
-          body["links"] = { "next" => "#{Resources.path(type)}?#{Rack::Utils.build_query(params)}" }
+          query = Rack::Utils.build_query(params.merge("page[after]" => cursor))
+          body["links"] = { "next" => "#{Resources.path(type)}?#{query}" }
         end
         answer(200, body)
       end
@@ -252,8 +333,7 @@ module Foreman
       def destroy(type, id, principal)
         return forbidden unless allowed?(principal, "delete", type, id)
 
-        deleted = type == "session" ? delete_session(id) : @resources.delete(type, id)
-        return problem("not-found", "No #{type} has the id #{id}.") unless deleted
+        return problem("not-found", "No #{type} has the id #{id}.") unless delete_record(type, id)
 
         [204, {}, []]
       end
@@ -276,44 +356,88 @@ module Foreman
           raise ResourceError.new("invalid", "A message does not change. Edit makes a new turn.", "/data/attributes")
         when "tool-call" then raise ResourceError.new("invalid", "Only the server makes a tool-call.", "/data/type")
         when "approval" then answer_approval(id, body)
+        when "session" then update_session(id, body)
         else @resources.update(type, id, body)
         end
       end
 
-      def create_turn(body, principal)
-        session_id = related_id(body, "session")
-        raise ResourceError.new("invalid", "A turn needs a session.", "/data/relationships/session") if session_id.nil?
+      def update_session(id, body)
+        @resources.lock.synchronize do
+          session = @resources.find("session", id)["attributes"]
+          mode = attributes_of(body)["mode"]
+          if mode && mode != session["mode"] && session["state"] != "idle"
+            raise ResourceError.new("invalid", "The mode can change only when the session is idle.", "/data/attributes/mode")
+          end
 
+          @resources.update("session", id, body)
+        end
+      end
+
+      def create_turn(body, principal)
+        session_id = needed_id(body, "turn", "session")
         attributes = attributes_of(body)
         session = @resources.get("session", session_id)
-        if session && @runtime.busy?(session)
-          raise ResourceError.new("session-busy", "An agent turn of the session #{session_id} runs.")
-        end
-        if attributes["author"] == "user" && attributes["authorId"] != Principal.id(principal)
+        check_turn_allowed(session, session_id, attributes, principal)
+
+        turn = @resources.create("turn", body)
+        return finish_user_turn(turn) if turn["attributes"]["author"] == "user"
+
+        run_agent_turn(turn, session_id)
+      end
+
+      def check_turn_allowed(session, session_id, attributes, principal)
+        check_not_busy(session)
+        check_turn_author(attributes, principal)
+        check_turn_budget(session, session_id, attributes)
+      end
+
+      def check_not_busy(session)
+        return unless session && @runtime.busy?(session)
+
+        raise ResourceError.new("session-busy", "An agent turn of the session #{session['id']} runs.")
+      end
+
+      def check_turn_budget(session, session_id, attributes)
+        return unless session && attributes["author"] == "agent"
+
+        budget = @runtime.budget_of(session)
+        return unless budget && Runtime.spent?(budget)
+
+        raise ResourceError.new("budget-exceeded", "The budget of the session #{session_id} is spent.")
+      end
+
+      def check_turn_author(attributes, principal)
+        author_id = attributes["authorId"]
+        if attributes["author"] == "user" && author_id != Principal.id(principal)
           raise ResourceError.new("invalid", "The authorId of a user turn is the id of the user.",
                                   "/data/attributes/authorId")
         end
-        if attributes["author"] == "agent" && attributes["authorId"].is_a?(String) &&
-           @resources.get("agent", attributes["authorId"]).nil?
-          raise ResourceError.new("invalid", "No agent has the id #{attributes['authorId']}.", "/data/attributes/authorId")
-        end
+        return unless attributes["author"] == "agent" && author_id.is_a?(String) && @resources.get("agent", author_id).nil?
 
-        budget = session && attributes["author"] == "agent" ? @runtime.budget_of(session) : nil
-        if budget && Runtime.spent?(budget)
-          raise ResourceError.new("budget-exceeded", "The budget of the session #{session_id} is spent.")
-        end
+        raise ResourceError.new("invalid", "No agent has the id #{author_id}.", "/data/attributes/authorId")
+      end
 
-        turn = @resources.create("turn", body)
-        if turn["attributes"]["author"] == "user"
-          now = @resources.now
-          return @resources.patch("turn", turn["id"], { "state" => "done", "startedAt" => now, "endedAt" => now })
-        end
+      def finish_user_turn(turn)
+        now = @resources.now
+        @resources.patch("turn", turn["id"], { "state" => "done", "startedAt" => now, "endedAt" => now })
+      end
+
+      def run_agent_turn(turn, session_id)
         return start_turn(turn, session_id) if @run_turn
-        return @runtime.start(turn, session_id, agents_of(turn)) if @runtime.runs_agents?
+        return start_loop(turn, session_id) if @runtime.runs_agents?
 
         @bridge&.emit(session_id, { "type" => "machine", "machine" => "turn", "id" => turn["id"], "event" => "fail",
                                     "args" => [NO_RUNNER] })
         @resources.patch("turn", turn["id"], { "state" => "error", "endedAt" => @resources.now })
+      end
+
+      # Starts the built-in loop. Another turn can have the session since the check of the request.
+      def start_loop(turn, session_id)
+        @runtime.start(turn, session_id, agents_of(turn))
+      rescue Machines::InvalidTransition
+        @resources.delete("turn", turn["id"])
+        check_not_busy(@resources.find("session", session_id))
+        raise ResourceError.new("conflict", "The session is not ready for an agent turn.")
       end
 
       # The agents of a turn: the relationship `agents`, or the author.
@@ -342,10 +466,7 @@ module Foreman
       end
 
       def create_message(body, principal)
-        turn_id = related_id(body, "turn")
-        raise ResourceError.new("invalid", "A message needs a turn.", "/data/relationships/turn") if turn_id.nil?
-
-        turn = @resources.get("turn", turn_id)
+        turn = @resources.get("turn", needed_id(body, "message", "turn"))
         unless turn && turn["attributes"]["author"] == "user" && turn["attributes"]["authorId"] == Principal.id(principal)
           raise ResourceError.new("invalid", "A client adds a message only to its own user turn.",
                                   "/data/relationships/turn")
@@ -358,19 +479,33 @@ module Foreman
       end
 
       def answer_approval(id, body)
-        approval = @resources.find("approval", id)
+        @resources.find("approval", id)
         data = Schema.check_write("approval", body)
         raise ResourceError.new("conflict", "The id must be #{id}.", "/data/id") if data.key?("id") && data["id"] != id
-        unless approval["attributes"]["state"] == "pending"
-          raise ResourceError.new("invalid", "The approval has an answer.", "/data/attributes/answer")
-        end
-
         answer = (data["attributes"] || {})["answer"]
-        answered = @resources.patch("approval", id, { "answer" => answer, "state" => "answered" })
+        answered = keep_answer(id, answer)
         approved = [true, "approve", "approved"].include?(answer)
-        @on_answer&.call(answered, approved)
+        tell_answer(answered, approved)
         resume(answered, approved)
         answered
+      end
+
+      # Calls the hook of the host. The run must get the answer also when the hook fails.
+      def tell_answer(approval, approved)
+        @on_answer&.call(approval, approved)
+      rescue StandardError => e
+        @on_error&.call(e)
+      end
+
+      # Only one of two answers at the same time can pass.
+      def keep_answer(id, answer)
+        @resources.lock.synchronize do
+          unless @resources.find("approval", id)["attributes"]["state"] == "pending"
+            raise ResourceError.new("invalid", "The approval has an answer.", "/data/attributes/answer")
+          end
+
+          @resources.patch("approval", id, { "answer" => answer, "state" => "answered" })
+        end
       end
 
       # Sends `tool.resume` for the tool call of an approval, and wakes the call (ADR 0130).
@@ -388,26 +523,83 @@ module Foreman
         @runtime.resume(approval, approved) unless @run_turn
       end
 
-      # Deletes a session with its turns, messages, tool calls and approvals.
+      def delete_record(type, id)
+        case type
+        when "session" then delete_session(id)
+        when "attachment" then delete_attachment(id)
+        else @resources.delete(type, id)
+        end
+      end
+
+      # Deletes an attachment and its bytes.
+      def delete_attachment(id)
+        return false if @resources.get("attachment", id).nil?
+
+        delete_content(id) # Before the record: when it fails, the client can try again.
+        deleted = @resources.delete("attachment", id)
+        delete_content(id) # An upload can add the bytes until the record is gone.
+        deleted
+      end
+
+      # Deletes the bytes of an attachment. A store can raise for an id that has no bytes.
+      def delete_content(id)
+        @contents.delete(id)
+      rescue StandardError
+        raise unless @contents.get(id).nil?
+      end
+
+      # Deletes a turn with its messages, tool calls and approvals. The lock lets the run that
+      # stops add no message between the deletes.
+      def delete_turn(id)
+        @resources.lock.synchronize do
+          %w[message tool-call approval].each do |type|
+            @resources.list(type, { "turn" => id }).each { |record| @resources.delete(type, record["id"]) }
+          end
+          @resources.delete("turn", id)
+        end
+      end
+
+      # Stops the turns of a session, and deletes it with its turns, messages, tool calls,
+      # approvals and attachments.
       def delete_session(id)
         return false if @resources.get("session", id).nil?
 
-        @resources.list("turn", { "session" => id }).each do |turn|
-          %w[message tool-call approval].each do |type|
-            @resources.list(type, { "turn" => turn["id"] }).each { |record| @resources.delete(type, record["id"]) }
+        delete_parts(id)
+        deleted = @resources.delete("session", id)
+        delete_parts(id) # A request can add a turn or an attachment until the session is gone.
+        deleted
+      end
+
+      # Deletes the attachments and the turns of a session.
+      def delete_parts(session_id)
+        @resources.list("attachment", { "session" => session_id }).each do |attachment|
+          delete_attachment(attachment["id"])
+        end
+        # A run makes the turns of its next agents until it stops, so the list can be old.
+        until (turns = @resources.list("turn", { "session" => session_id })).empty?
+          turns.each do |turn|
+            stop_turn(turn["id"])
+            delete_turn(turn["id"])
           end
-          @resources.delete("turn", turn["id"])
         end
-        @resources.list("attachment", { "session" => id }).each do |attachment|
-          @resources.delete("attachment", attachment["id"])
-          @contents.delete(attachment["id"])
-        end
-        @resources.delete("session", id)
+      end
+
+      # Stops a turn. Another request can delete the turn at the same time.
+      def stop_turn(id)
+        @runtime.stop(id)
+      rescue ResourceError => e
+        raise unless e.code == "not-found"
       end
 
       def attributes_of(body)
         data = body.is_a?(Hash) ? body["data"] : nil
         data.is_a?(Hash) && data["attributes"].is_a?(Hash) ? data["attributes"] : {}
+      end
+
+      # The id of a relationship that a new resource must have.
+      def needed_id(body, type, name)
+        related_id(body, name) ||
+          raise(ResourceError.new("invalid", "A #{type} needs a #{name}.", "/data/relationships/#{name}"))
       end
 
       # The id of a to-one relationship of a JSON:API body, or nil.
@@ -435,23 +627,30 @@ module Foreman
         return forbidden unless allowed?(principal, "read", type, id)
 
         definition = Schema.relationships(type)[name]
-        stored = @resources.find(type, id).dig("relationships", name)
-        # A read-only to-many (`turn.messages`) is not in the record: its resources name the owner.
-        identifiers = if stored.nil? && definition["many"] && definition["read_only"]
-                        @resources.list(definition["type"], { type => id }).map { |r| { "type" => r["type"], "id" => r["id"] } }
-                      else
-                        data = stored && stored["data"]
-                        Array(data.is_a?(Hash) ? [data] : data)
-                      end
+        identifiers = related_identifiers(@resources.find(type, id), name, definition)
         return forbidden unless identifiers.all? { |item| allowed?(principal, "read", item["type"], item["id"]) }
 
         records = identifiers.filter_map { |item| @resources.get(item["type"], item["id"]) }.map { |record| present(record) }
         answer(200, { "data" => definition["many"] ? records : records.first })
       end
 
+      # The identifiers of a relationship of a record. A read-only to-many (`turn.messages`) is not
+      # in the record: its resources name the owner.
+      def related_identifiers(record, name, definition)
+        stored = record.dig("relationships", name)
+        if stored.nil? && definition["many"] && definition["read_only"]
+          owned = @resources.list(definition["type"], { record["type"] => record["id"] })
+          return owned.map { |item| { "type" => item["type"], "id" => item["id"] } }
+        end
+
+        data = stored && stored["data"]
+        Array(data.is_a?(Hash) ? [data] : data)
+      end
+
       def read_body(env)
         input = env["rack.input"]
-        JSON.parse(input ? input.read.to_s : "")
+        text = (input ? input.read.to_s : "").dup.force_encoding(Encoding::UTF_8)
+        text.valid_encoding? ? JSON.parse(text) : :invalid
       rescue JSON::ParserError
         :invalid
       end

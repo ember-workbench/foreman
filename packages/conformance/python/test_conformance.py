@@ -60,6 +60,19 @@ class CasesTest(unittest.TestCase):
         for row in events["invalid"]:
             self.assertIsInstance(row["path"], str, row["name"])
 
+    def test_an_id_with_a_line_end_and_null_headers_are_problems(self):
+        request = {"method": "GET", "path": "/foreman/tools", "headers": None}
+        step = {"request": request, "expect": {"status": 200, "headers": None}}
+        case = {"id": "a\n", "title": "t", "covers": ["errors"], "steps": [step]}
+        self.assertEqual(
+            [
+                "id must be a lower-case name",
+                "steps[0].request.headers must be an object",
+                "steps[0].expect.headers must be an object",
+            ],
+            fc.check_case(case),
+        )
+
     def test_a_poll_step_must_be_a_boolean(self):
         step = {"poll": True, "request": {"method": "GET", "path": "/v"}, "expect": {"status": 200}}
         good = {"id": "x", "title": "t", "covers": ["version"], "steps": [step]}

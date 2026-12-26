@@ -71,6 +71,12 @@ function callsOf(
   })
 }
 
+/** The user message with the results of the calls, when there is one. */
+function resultsOf(calls: Call[], results: ReadonlyMap<string, Result>): ProviderMessage[] {
+  const content = calls.flatMap(call => results.get(call.id) ?? [])
+  return content.length > 0 ? [{ role: 'user', content }] : []
+}
+
 /** The signed thinking parts of a message. An unsigned one is left out. */
 const thinkingOf = (message: StoredMessage): Thinking[] =>
   message.parts.flatMap((part): Thinking[] =>
@@ -104,13 +110,34 @@ export function modelHistory(
     const results = new Map<string, Result>()
     index = collectResults(messages, index, results)
     const calls = callsOf(message, results, toolCall)
-    const thinking = thinkingOf(message)
     if (texts.length + calls.length > 0)
-      history.push({ role: 'assistant', content: [...thinking, ...texts, ...calls] })
-    const kept = calls.flatMap(call => results.get(call.id) ?? [])
-    if (kept.length > 0) history.push({ role: 'user', content: kept })
+      history.push({ role: 'assistant', content: [...thinkingOf(message), ...texts, ...calls] })
+    history.push(...resultsOf(calls, results))
   }
   return history
+}
+
+/** The part to store, or no part for one that a store does not keep (an image). */
+function storedPart(part: ContentPart, toolCallId: (id: string) => string): MessagePart[] {
+  switch (part.type) {
+    case 'text':
+      return [{ type: 'text', text: part.text }]
+    case 'thinking':
+      return [{ type: 'thinking', text: part.text, signature: part.signature }]
+    case 'tool-call':
+      return [{ type: 'tool-call', toolCall: toolCallId(part.id) }]
+    case 'tool-result':
+      return [
+        {
+          type: 'tool-result',
+          toolCall: toolCallId(part.id),
+          result: part.isError ? null : part.result,
+          error: part.isError ? part.result : null,
+        },
+      ]
+    default:
+      return []
+  }
 }
 
 /**
@@ -122,23 +149,7 @@ export function storedMessage(
   message: ProviderMessage,
   toolCallId: (id: string) => string,
 ): { role: 'user' | 'assistant' | 'tool'; parts: MessagePart[] } {
-  const parts: MessagePart[] = []
-  let results = false
-  for (const part of message.content) {
-    if (part.type === 'text') parts.push({ type: 'text', text: part.text })
-    else if (part.type === 'thinking')
-      parts.push({ type: 'thinking', text: part.text, signature: part.signature })
-    else if (part.type === 'tool-call')
-      parts.push({ type: 'tool-call', toolCall: toolCallId(part.id) })
-    else if (part.type === 'tool-result') {
-      results = true
-      parts.push({
-        type: 'tool-result',
-        toolCall: toolCallId(part.id),
-        result: part.isError ? null : part.result,
-        error: part.isError ? part.result : null,
-      })
-    }
-  }
+  const parts = message.content.flatMap(part => storedPart(part, toolCallId))
+  const results = message.content.some(part => part.type === 'tool-result')
   return { role: results ? 'tool' : message.role, parts }
 }

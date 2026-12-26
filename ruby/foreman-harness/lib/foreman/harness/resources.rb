@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "monitor"
 require "securerandom"
 require "erb"
 require "time"
@@ -79,13 +80,16 @@ module Foreman
         end
       end
 
-      attr_reader :store
+      # `lock` is a Monitor. Hold it to read a record and change it in one step. It is for this
+      # process only. The listeners of `on_change` run after a change releases it.
+      attr_reader :store, :lock
 
       def initialize(store: MemoryStore.new, clock: -> { Time.now }, ids: -> { SecureRandom.uuid })
         @store = store
         @clock = clock
         @ids = ids
         @listeners = []
+        @lock = Monitor.new
       end
 
       # The current time, as ISO 8601 with milliseconds.
@@ -117,21 +121,22 @@ module Foreman
       # Creates a resource from a JSON:API body (a client request).
       def create(type, body)
         data = Schema.check_write(type, body)
-        if data.key?("id") && @store.get(type, data["id"])
-          raise ResourceError.new("conflict", "A #{type} with the id #{data['id']} exists.", "/data/id")
-        end
+        record = @lock.synchronize do
+          if data.key?("id") && @store.get(type, data["id"])
+            raise ResourceError.new("conflict", "A #{type} with the id #{data['id']} exists.", "/data/id")
+          end
 
-        insert(type, data)
+          keep(new_record(type, data), nil)
+        end
+        emit(:create, record)
+        record
       end
 
       # Creates a resource from trusted data (the server). It can set the read-only attributes.
       def insert(type, data)
-        attributes = DEFAULTS.fetch(type, {}).merge(CREATED.fetch(type, ->(_) { {} }).call(now))
-                             .merge(data["attributes"] || {})
-        record = { "type" => type, "id" => data["id"] || @ids.call,
-                   "attributes" => Schema.check_attributes(type, attributes),
-                   "relationships" => data["relationships"] || {} }
-        keep(record, nil, :create)
+        record = @lock.synchronize { keep(new_record(type, data), nil) }
+        emit(:create, record)
+        record
       end
 
       # Changes a resource from a JSON:API body (a client request).
@@ -144,23 +149,33 @@ module Foreman
 
       # Changes a resource from trusted data (the server). It can set the read-only attributes.
       def patch(type, id, attributes, relationships = nil)
-        before = find(type, id)
-        updated = UPDATED[type]&.call(now, before["attributes"]) || {}
-        record = { "type" => type, "id" => id,
-                   "attributes" => Schema.check_attributes(type, before["attributes"].merge(attributes).merge(updated)),
-                   "relationships" => before["relationships"].merge(relationships || {}) }
-        keep(record, before, :update)
+        record = @lock.synchronize do
+          before = find(type, id)
+          updated = UPDATED[type]&.call(now, before["attributes"]) || {}
+          changed = { "type" => type, "id" => id,
+                      "attributes" => Schema.check_attributes(type, before["attributes"].merge(attributes).merge(updated)),
+                      "relationships" => before["relationships"].merge(relationships || {}) }
+          keep(changed, before)
+        end
+        emit(:update, record)
+        record
       end
 
       # Deletes a resource. False when no resource has this id.
       def delete(type, id)
-        record = @store.get(type, id)
-        deleted = @store.delete(type, id)
+        record, deleted = @lock.synchronize { [@store.get(type, id), @store.delete(type, id)] }
         emit(:delete, record) if deleted
         deleted
       end
 
       private
+
+      def new_record(type, data)
+        attributes = DEFAULTS.fetch(type, {}).merge(CREATED.fetch(type, ->(_) { {} }).call(now))
+                             .merge(data["attributes"] || {})
+        { "type" => type, "id" => data["id"] || @ids.call, "attributes" => Schema.check_attributes(type, attributes),
+          "relationships" => data["relationships"] || {} }
+      end
 
       def emit(op, record)
         change = { op: op.to_s, type: record["type"], id: record["id"], record: record }
@@ -176,53 +191,76 @@ module Foreman
         end
       end
 
-      def keep(record, before, op)
-        record["relationships"].each do |name, value|
-          identifiers(value).each do |identifier|
-            next if TYPES.key?(identifier["type"]) && @store.get(identifier["type"], identifier["id"])
+      # Each identifier must name a resource that exists.
+      def check_identifiers(name, items)
+        items.each do |identifier|
+          next if TYPES.key?(identifier["type"]) && @store.get(identifier["type"], identifier["id"])
 
-            raise ResourceError.new("invalid", "No #{identifier['type']} has the id #{identifier['id']}.",
-                                    "/data/relationships/#{name}")
-          end
+          raise ResourceError.new("invalid", "No #{identifier['type']} has the id #{identifier['id']}.",
+                                  "/data/relationships/#{name}")
+        end
+      end
+
+      # Checks and keeps a record. The caller holds the lock.
+      def keep(record, before)
+        record["relationships"].each do |name, value|
+          kept = before ? identifiers(before["relationships"][name]).map { |item| item.values_at("type", "id") } : []
+          check_identifiers(name, identifiers(value).reject { |item| kept.include?(item.values_at("type", "id")) })
         end
         registry_rules(record, before) if self.class.registry_kind?(record["type"])
         @store.put(record)
-        emit(op, record)
         record
       end
 
       def invalid(field, message) = ResourceError.new("invalid", message, "/data/attributes/#{field}")
 
       def registry_rules(record, before)
+        check_unique_name(record, before)
         type = record["type"]
         attributes = record["attributes"]
-        name = attributes["name"]
-        if name.is_a?(String) && (before.nil? || before["attributes"]["name"] != name) &&
-           @store.list(type).any? { |other| other["id"] != record["id"] && other["attributes"]["name"] == name }
-          raise ResourceError.new("conflict", "A #{type} with the name #{name} exists.", "/data/attributes/name")
-        end
-
         case type
-        when "tool"
-          if attributes["execution"] == "webhook" && blank?(attributes["webhookUrl"])
-            raise invalid("webhookUrl", "A webhook tool needs a webhookUrl.")
-          end
-        when "provider"
-          ref = attributes["credentialRef"]
-          unless ref.nil? || CREDENTIAL_REF.match?(ref)
-            raise invalid("credentialRef", "A credentialRef names a secret, as vault:<name>. It is never the secret.")
-          end
-        when "mcp-server"
-          if attributes["transport"] == "stdio" && blank?(attributes["command"])
-            raise invalid("command", "A stdio MCP server needs a command.")
-          end
-          if attributes["transport"] == "streamable-http" && blank?(attributes["url"])
-            raise invalid("url", "A Streamable HTTP MCP server needs a url.")
-          end
-        when "livery"
-          problem = Schema.livery_problem(attributes["document"])
-          raise invalid("document", "The livery is not valid: #{problem}") if problem
+        when "tool" then check_tool(attributes)
+        when "provider" then check_provider(attributes)
+        when "mcp-server" then check_mcp_server(attributes)
+        when "livery" then check_livery(attributes)
         end
+      end
+
+      def check_unique_name(record, before)
+        type = record["type"]
+        name = record["attributes"]["name"]
+        return unless name.is_a?(String)
+        return if before && before["attributes"]["name"] == name
+        return unless @store.list(type).any? { |other| other["id"] != record["id"] && other["attributes"]["name"] == name }
+
+        raise ResourceError.new("conflict", "A #{type} with the name #{name} exists.", "/data/attributes/name")
+      end
+
+      def check_tool(attributes)
+        return unless attributes["execution"] == "webhook" && blank?(attributes["webhookUrl"])
+
+        raise invalid("webhookUrl", "A webhook tool needs a webhookUrl.")
+      end
+
+      def check_provider(attributes)
+        ref = attributes["credentialRef"]
+        return if ref.nil? || CREDENTIAL_REF.match?(ref)
+
+        raise invalid("credentialRef", "A credentialRef names a secret, as vault:<name>. It is never the secret.")
+      end
+
+      def check_mcp_server(attributes)
+        if attributes["transport"] == "stdio" && blank?(attributes["command"])
+          raise invalid("command", "A stdio MCP server needs a command.")
+        end
+        return unless attributes["transport"] == "streamable-http" && blank?(attributes["url"])
+
+        raise invalid("url", "A Streamable HTTP MCP server needs a url.")
+      end
+
+      def check_livery(attributes)
+        problem = Schema.livery_problem(attributes["document"])
+        raise invalid("document", "The livery is not valid: #{problem}") if problem
       end
 
       def blank?(value) = value.nil? || value == ""

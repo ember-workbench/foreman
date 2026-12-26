@@ -32,4 +32,25 @@ describe('markdownBlocks', () => {
     expect(table?.rows[0]?.[1]?.[0]).toMatchObject({ text: '2' })
     expect(quote?.children[0]?.kind).toBe('paragraph')
   })
+
+  it('gives the text and the URL of each inline node', () => {
+    const [paragraph] = markdownBlocks('*a* ~~b~~ `c` ![d](/e/g.png)  \nh')
+    const views = paragraph?.inlines ?? []
+    expect(views.find(view => view.kind === 'emphasis')?.children[0]?.text).toBe('a')
+    expect(views.find(view => view.kind === 'delete')?.children[0]?.text).toBe('b')
+    expect(views.find(view => view.kind === 'code')).toMatchObject({ text: 'c', src: '' })
+    expect(views.find(view => view.kind === 'image')).toEqual({
+      kind: 'image',
+      text: 'd',
+      children: [],
+      href: '',
+      src: '/e/g.png',
+    })
+  })
+
+  it('gives empty fields to a rule, and to code with no language', () => {
+    const [rule, code] = markdownBlocks('---\n\n```\nx\n```\n')
+    expect(rule).toMatchObject({ kind: 'rule', inlines: [], text: '', items: [], rows: [] })
+    expect(code).toMatchObject({ kind: 'code', text: 'x', lang: '' })
+  })
 })

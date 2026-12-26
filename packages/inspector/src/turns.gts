@@ -1,6 +1,7 @@
 // <InspectorTurns>: the table of the turns of the session, with the tokens, the cache reads,
 // the cost and the latency of each turn, and a total row. A button opens a turn.
 import Component from '@glimmer/component'
+import { cached } from '@glimmer/tracking'
 import { fn } from '@ember/helper'
 import { on } from '@ember/modifier'
 import { modifier } from 'ember-modifier'
@@ -29,12 +30,14 @@ const focusIf = modifier((element: HTMLElement, [focus]: [boolean]) => {
 const is = (a: unknown, b: unknown): boolean => a === b
 
 export default class InspectorTurns extends Component<InspectorTurnsSignature> {
+  @cached
   get turns() {
     return this.args.session.turns.map((turn, index) =>
       turnView(this.args.session, turn, index, this.args.trace),
     )
   }
 
+  @cached
   get totals() {
     return totalsView(this.args.session, this.args.trace)
   }

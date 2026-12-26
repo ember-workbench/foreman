@@ -49,15 +49,19 @@ function schema<T>(name: string): ValidateFunction<T> {
   return validate
 }
 
+/** A name as one part of a JSON pointer (RFC 6901). */
+const escapePart = (name: string) => name.replaceAll('~', '~0').replaceAll('/', '~1')
+const unescapePart = (part: string) => part.replaceAll('~1', '/').replaceAll('~0', '~')
+
 /** The JSON pointer of the first error of a check. */
 function pointerOf(error: ErrorObject | undefined, prefix = ''): string {
   if (error === undefined) return prefix
   const params: Record<string, unknown> = error.params
   const extra =
     error.keyword === 'additionalProperties'
-      ? `/${String(params['additionalProperty'])}`
+      ? `/${escapePart(String(params['additionalProperty']))}`
       : error.keyword === 'required'
-        ? `/${String(params['missingProperty'])}`
+        ? `/${escapePart(String(params['missingProperty']))}`
         : ''
   return `${prefix}${error.instancePath}${extra}`
 }
@@ -65,7 +69,7 @@ function pointerOf(error: ErrorObject | undefined, prefix = ''): string {
 function invalid(errors: ErrorObject[] | null | undefined, prefix = ''): ResourceError {
   const first = errors?.[0]
   const pointer = pointerOf(first, prefix)
-  const field = pointer.split('/').at(-1) ?? ''
+  const field = unescapePart(pointer.split('/').at(-1) ?? '')
   const reason = first?.keyword === 'additionalProperties' ? 'is not writable' : first?.message
   return new ResourceError('invalid', `${field} ${reason ?? 'is not valid'}`.trim(), pointer)
 }
@@ -84,19 +88,26 @@ export function checkWrite<T extends ResourceType>(type: T, body: unknown): Writ
     throw new ResourceError('conflict', `The type must be ${type}.`, '/data/type')
   const validate = schema<WriteBody<T>>(`${pascal(type)}Write`)
   if (!validate(body)) throw invalid(validate.errors)
-  const data = body.data
-  const definitions: Record<string, { readOnly?: boolean }> = RESOURCES[type].relationships
-  for (const name of Object.keys(data.relationships ?? {})) {
-    if (definitions[name] === undefined)
+  checkRelationships(type, Object.keys(body.data.relationships ?? {}))
+  return body.data
+}
+
+function checkRelationships(type: ResourceType, names: string[]): void {
+  // A Map, because an object also has the names `constructor` and `toString`.
+  const definitions = new Map<string, { readOnly?: boolean }>(
+    Object.entries(RESOURCES[type].relationships),
+  )
+  for (const name of names) {
+    const definition = definitions.get(name)
+    if (definition === undefined)
       throw new ResourceError(
         'invalid',
         `${name} is not a relationship`,
         `/data/relationships/${name}`,
       )
-    if (definitions[name].readOnly === true)
+    if (definition.readOnly === true)
       throw new ResourceError('invalid', `${name} is read-only`, `/data/relationships/${name}`)
   }
-  return data
 }
 
 /** Checks a full set of attributes of `type`: each attribute is there and valid. */

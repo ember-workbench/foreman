@@ -205,6 +205,27 @@ describe('foreman bridge', () => {
     server.close()
   })
 
+  it('tries again to join a session, and tells one time that it cannot', async () => {
+    const outcomes: ToolOutcome[] = []
+    let allowed = false
+    const server = testServer({
+      runTurn: caller('read_file', outcomes),
+      authorize: (_principal, action) => action !== 'join' || allowed,
+    })
+    await tool(server, 'read_file')
+    const { session } = await agentTurn(server)
+    const running = bridge(server, bridgeModule(READ_FILE))
+    await until(() => running.out().includes('The bridge is ready: 2 tools, 0 sessions'))
+    await new Promise(resolve => setTimeout(resolve, 60))
+    expect(running.errors().split(`cannot join the session ${session}`)).toHaveLength(2)
+    allowed = true
+    await until(() => outcomes.length > 0, 5000)
+    expect(outcomes[0]).toMatchObject({ ok: true })
+    running.stop()
+    await running.done
+    server.close()
+  })
+
   it('joins only the sessions of --session', async () => {
     const outcomes: ToolOutcome[] = []
     const server = testServer({ runTurn: caller('read_file', outcomes), clientToolTimeoutMs: 300 })
@@ -217,6 +238,73 @@ describe('foreman bridge', () => {
     running.stop()
     await running.done
     server.close()
+  })
+
+  it('refuses a poll time that is not a positive number', async () => {
+    for (const poll of ['0', '-5', 'x', 'Infinity']) {
+      const result = await run(testServer(), ['bridge', '--module', 'x.mjs', `--poll=${poll}`])
+      expect(result.code).toBe(1)
+      expect(result.stderr).toContain(`The poll time must be a positive number: ${poll}`)
+    }
+  })
+
+  it('tells one time in each look that it cannot list the sessions', async () => {
+    const server = testServer()
+    let down = false
+    let lists = 0
+    let errors = ''
+    let out = ''
+    let stop = () => {}
+    const stopped = new Promise<void>(resolve => {
+      stop = resolve
+    })
+    const done = run(server, ['bridge', '--module', 'tools.mjs', '--poll', '10'], {
+      cwd: bridgeModule(READ_FILE),
+      stopped: () => stopped,
+      fetch: async (input, init) => {
+        if (down && String(input).endsWith('/foreman/sessions')) {
+          lists += 1
+          // A slow answer: the next look waits for it.
+          await new Promise(resolve => setTimeout(resolve, 50))
+          throw new Error('The server is down.')
+        }
+        return server.fetch(new Request(input, init))
+      },
+      stdout: text => {
+        out += text
+      },
+      stderr: text => {
+        errors += text
+      },
+    })
+    await until(() => out.includes('The bridge is ready'))
+    down = true
+    await until(() => lists > 0)
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(lists).toBe(1)
+    await until(() => errors.includes('cannot list the sessions'))
+    expect(errors).toContain('The server is down.')
+    await until(() => lists > 1)
+    stop()
+    expect((await done).code).toBe(0)
+    server.close()
+  })
+
+  it('refuses a module with no tools, or a tool that has no run function', async () => {
+    const { bridgeTools } = await import('../src/bridge.ts')
+    for (const value of [null, 'x', {}, { tools: [] }, { tools: 1 }])
+      expect(() => bridgeTools(value, '/m.mjs')).toThrow(
+        'The module /m.mjs must export an object with tools.',
+      )
+    expect(() => bridgeTools({ tools: {} }, '/m.mjs')).toThrow('The module /m.mjs has no tools.')
+    for (const tool of [1, null, {}, { run: 'x' }])
+      expect(() => bridgeTools({ tools: { x: tool } }, '/m.mjs')).toThrow(
+        'The tools.x of the module /m.mjs must be a function, or an object with a run function.',
+      )
+    const run = () => 1
+    expect(bridgeTools({ tools: { x: { run, approval: 'auto', other: 1 } } }, '/m')).toEqual([
+      { name: 'x', run, entry: { name: 'x', execution: 'bridge', approval: 'auto' } },
+    ])
   })
 
   it('needs a module with tools', async () => {

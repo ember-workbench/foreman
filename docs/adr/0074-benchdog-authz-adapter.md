@@ -29,3 +29,10 @@ feature flags, and have no authorization types to copy.
 
 When `@benchdog-ts/authz` is on npm, the adapter must be checked against it, and this ADR and
 `src/index.ts` must change to fit it.
+
+## Change, 2026-12-24
+
+`@benchdog-ts/authz` is on npm now: `npm view` shows version 0.9.0, and the other Benchdog
+packages are at 0.9.0 too. No one has checked the adapter against it yet. The shape of
+`BenchdogAuthz` is still a guess. The consequence above stays: a later change must check the
+adapter and change this ADR and `src/index.ts` to fit.

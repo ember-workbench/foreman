@@ -27,6 +27,8 @@ module Foreman
     # not open under another name. The format is the format of the Node vault.
     class Vault
       KEY_BYTES = 32
+      # OpenSSL takes a shorter tag also, and a short tag is easy to guess.
+      TAG_BYTES = 16
       DATA_KEY_AAD = "foreman-vault:data-key"
 
       # Wraps the data keys with a host key.
@@ -61,10 +63,13 @@ module Foreman
         end
 
         def open(key, sealed, aad)
+          tag = decode(sealed["tag"])
+          raise ArgumentError, "The tag is short." unless tag.bytesize == TAG_BYTES
+
           cipher = OpenSSL::Cipher.new("aes-256-gcm").decrypt
           cipher.key = key
           cipher.iv = decode(sealed["iv"])
-          cipher.auth_tag = decode(sealed["tag"])
+          cipher.auth_tag = tag
           cipher.auth_data = aad
           cipher.update(decode(sealed["data"])) + cipher.final
         rescue OpenSSL::Cipher::CipherError, ArgumentError

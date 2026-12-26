@@ -68,10 +68,21 @@ export interface ChatSink {
   online(open: boolean): void
 }
 
+/**
+ * The refusal of a command whose message is in the session already: only the agent turn after it
+ * failed, for example because the budget is spent. The chat does not send that message again.
+ */
+export class MessageKeptError extends Error {
+  override readonly name = 'MessageKeptError'
+}
+
 /** The transport of one session. */
 export interface ChatConnection {
   /** Starts to give events and resources to `sink`. Returns a function that stops it. */
   connect(sink: ChatSink): () => void
-  /** Sends a command. It rejects when the server refuses it. */
+  /**
+   * Sends a command. It rejects when the server refuses it, with a `MessageKeptError` when the
+   * session has the message.
+   */
   send(command: ChatCommand): Promise<void>
 }

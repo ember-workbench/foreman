@@ -34,6 +34,7 @@ export type {
   ChatUser,
   ClientTool,
 } from './session.ts'
+export { MessageKeptError } from './connection.ts'
 export type { ChatAttachment, ChatCommand, ChatConnection, ChatSink } from './connection.ts'
 export {
   ApprovalMachine,

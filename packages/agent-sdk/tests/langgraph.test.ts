@@ -198,6 +198,61 @@ describe('LangGraphAgent', () => {
     })
   })
 
+  it('sends the full history to a stateless run, and takes the thread from a function', async () => {
+    const recorded = new RecordedFetch([
+      { body: recording('text'), headers: SSE },
+      { body: recording('text'), headers: SSE },
+    ])
+    const history = [user('Old'), user('Hi')]
+    const config = { name: 'graph', client: clientOf(recorded.fetch), assistantId: 'agent' }
+    await collect(new LangGraphAgent(config).run({ turnId: 't1', history }))
+    const threadId = (input: { turnId: string }) => `thread-of-${input.turnId}`
+    await collect(new LangGraphAgent({ ...config, threadId }).run({ turnId: 't2', history }))
+    expect(humanTexts(recorded.requests)).toEqual(['Old', 'Hi', 'Hi'])
+    expect(recorded.requests[0].body).not.toHaveProperty('input.tools')
+    expect(recorded.requests[1].url).toContain('/threads/thread-of-t2/')
+  })
+
+  it('stops after the most runs, and marks the result of a failed call', async () => {
+    const recorded = new RecordedFetch(
+      [1, 2].map(count => ({
+        body: recording('client-call').replaceAll('call_1', `call_${count}`),
+        headers: SSE,
+      })),
+    )
+    const tool = {
+      ...contractTool(),
+      run: () => {
+        throw new Error('No index.')
+      },
+    }
+    const agent = new LangGraphAgent({
+      name: 'graph',
+      client: clientOf(recorded.fetch),
+      assistantId: 'agent',
+      tools: [tool],
+      maxRuns: 2,
+    })
+    const { result } = await collect(agent.run({ turnId: 't1', history: [user('Hi')] }))
+    expect(result.error).toBe('The LangGraph agent made more than 2 runs.')
+    expect(recorded.requests).toHaveLength(2)
+    expect(recorded.requests[1].body).toMatchObject({
+      input: {
+        messages: [
+          { type: 'human', content: 'Hi' },
+          { type: 'ai', tool_calls: [{ id: 'call_1', name: CONTRACT.toolName }] },
+          {
+            type: 'tool',
+            tool_call_id: 'call_1',
+            name: CONTRACT.toolName,
+            content: 'No index.',
+            status: 'error',
+          },
+        ],
+      },
+    })
+  })
+
   it('gives the usage of the AI messages', async () => {
     const recorded = new RecordedFetch([{ body: recording('tool'), headers: SSE }])
     const agent = new LangGraphAgent({
@@ -246,6 +301,28 @@ describe('LangGraphAgent', () => {
       expect(result.error).toBe('The LangGraph run failed.')
     })
 
+    it('joins the chunks of each call by its index or its id, and skips a bad chunk', async () => {
+      const chunks = (...tool_call_chunks: unknown[]) => message({ tool_call_chunks })
+      const { events } = await run(
+        sse(
+          chunks({ index: 0, id: 'c1', name: 'one', args: '{"a":' }, 'bad'),
+          chunks({ index: 0, args: '1}' }, { id: 'c2', name: 'two', args: null }),
+          message({
+            tool_calls: [null, { id: 3, name: 'x' }, { id: 'c9' }, { id: 'c3', name: 'y' }],
+          }),
+          message({ tool_calls: 'none' }),
+        ),
+      )
+      const calls = events.flatMap(e =>
+        e.type === 'tool-call' ? [[e.toolCall, e.name, e.arguments]] : [],
+      )
+      expect(calls).toEqual([
+        ['c1', 'one', { a: 1 }],
+        ['c2', 'two', {}],
+        ['c3', 'y', {}],
+      ])
+    })
+
     it('gives a tool call that came whole, and a failed tool result', async () => {
       const { events } = await run(
         sse(
@@ -286,6 +363,21 @@ describe('toLangGraphMessages', () => {
       { type: 'human', content: 'Hi' },
       { type: 'ai', content: 'Look.', tool_calls: [{ id: 'c1', name: 'lookup', args: { q: 1 } }] },
       { type: 'tool', content: 'ok', tool_call_id: 'c1', name: 'lookup' },
+    ])
+  })
+
+  it('keeps a failed result, a result of an unknown call and an answer with no call', () => {
+    expect(
+      toLangGraphMessages([
+        { role: 'assistant', content: [{ type: 'text', text: 'Hi' }] },
+        {
+          role: 'user',
+          content: [{ type: 'tool-result', id: 'c9', result: 'No.', isError: true }],
+        },
+      ]),
+    ).toStrictEqual([
+      { type: 'ai', content: 'Hi' },
+      { type: 'tool', content: 'No.', tool_call_id: 'c9', name: 'unknown', status: 'error' },
     ])
   })
 })

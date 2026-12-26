@@ -79,6 +79,18 @@ function writeSchema(type: ResourceType, writable: (readonly [string, JsonSchema
   }
 }
 
+const resourceObjectSchema = (type: ResourceType, name: string): JsonSchema => ({
+  type: 'object',
+  required: ['type', 'id', 'attributes'],
+  properties: {
+    type: { const: type },
+    id: { type: 'string' },
+    attributes: ref(`${name}Attributes`),
+    relationships: ref(`${name}Relationships`),
+    links: { type: 'object', properties: { self: { type: 'string' } } },
+  },
+})
+
 function resourceSchemas(type: ResourceType): Record<string, JsonSchema> {
   const name = pascal(type)
   const definition = RESOURCES[type]
@@ -99,17 +111,7 @@ function resourceSchemas(type: ResourceType): Record<string, JsonSchema> {
         Object.entries(relationships).map(([key, value]) => [key, relationshipSchema(value)]),
       ),
     },
-    [`${name}Resource`]: {
-      type: 'object',
-      required: ['type', 'id', 'attributes'],
-      properties: {
-        type: { const: type },
-        id: { type: 'string' },
-        attributes: ref(`${name}Attributes`),
-        relationships: ref(`${name}Relationships`),
-        links: { type: 'object', properties: { self: { type: 'string' } } },
-      },
-    },
+    [`${name}Resource`]: resourceObjectSchema(type, name),
     [`${name}Write`]: writeSchema(
       type,
       writable.map(key => [key, attributes[key]] as const),
@@ -204,55 +206,57 @@ function collectionPath(type: ResourceType) {
             type === 'turn'
               ? 'A turn with this id exists, or the session is busy (`session-busy`).'
               : 'A resource with this id or name exists.',
-          '415': `The body is not ${MEDIA_TYPE}.`,
-          '422': 'An attribute is not valid.',
+          ...NOT_WRITABLE,
         }),
       },
     },
   }
 }
 
-/** The `GET`, `PATCH` and `DELETE` routes of one resource. */
-function itemPath(type: ResourceType) {
-  const name = pascal(type)
-  const tag = [type]
-  const parameters = [ID_PARAMETER]
-  const notFound = { '404': `No ${type} has this id.` }
-  return {
-    get: {
-      operationId: `get${name}`,
-      tags: tag,
-      parameters,
-      responses: {
-        '200': { description: `The ${type}.`, ...body(document(type)) },
-        ...errorAnswers(notFound),
-      },
-    },
-    patch: {
-      operationId: `update${name}`,
-      tags: tag,
-      parameters,
-      requestBody: { required: true, ...body(ref(`${name}Write`)) },
-      responses: {
-        '200': { description: `The changed ${type}.`, ...body(document(type)) },
-        ...errorAnswers({
-          ...notFound,
-          '415': `The body is not ${MEDIA_TYPE}.`,
-          '422': 'An attribute is not valid.',
-        }),
-      },
-    },
-    delete: {
-      operationId: `delete${name}`,
-      tags: tag,
-      parameters,
-      responses: {
-        '204': { description: `The ${type} is deleted.` },
-        ...errorAnswers(notFound),
-      },
-    },
-  }
+const NOT_WRITABLE = {
+  '415': `The body is not ${MEDIA_TYPE}.`,
+  '422': 'An attribute is not valid.',
 }
+
+const notFound = (type: ResourceType) => ({ '404': `No ${type} has this id.` })
+
+const readItem = (type: ResourceType) => ({
+  operationId: `get${pascal(type)}`,
+  tags: [type],
+  parameters: [ID_PARAMETER],
+  responses: {
+    '200': { description: `The ${type}.`, ...body(document(type)) },
+    ...errorAnswers(notFound(type)),
+  },
+})
+
+const updateItem = (type: ResourceType) => ({
+  operationId: `update${pascal(type)}`,
+  tags: [type],
+  parameters: [ID_PARAMETER],
+  requestBody: { required: true, ...body(ref(`${pascal(type)}Write`)) },
+  responses: {
+    '200': { description: `The changed ${type}.`, ...body(document(type)) },
+    ...errorAnswers({ ...notFound(type), ...NOT_WRITABLE }),
+  },
+})
+
+const deleteItem = (type: ResourceType) => ({
+  operationId: `delete${pascal(type)}`,
+  tags: [type],
+  parameters: [ID_PARAMETER],
+  responses: {
+    '204': { description: `The ${type} is deleted.` },
+    ...errorAnswers(notFound(type)),
+  },
+})
+
+/** The `GET`, `PATCH` and `DELETE` routes of one resource. */
+const itemPath = (type: ResourceType) => ({
+  get: readItem(type),
+  patch: updateItem(type),
+  delete: deleteItem(type),
+})
 
 function resourcePaths(type: ResourceType): Paths {
   return {
@@ -348,52 +352,59 @@ function actionPaths(): OpenApiDocument['paths'] {
   return { ...stopPaths(), ...whoamiPaths(), ...attachmentPaths() }
 }
 
+/** The schemas of an error document. */
+const errorSchemas = (): Record<string, JsonSchema> => ({
+  ErrorDocument: {
+    type: 'object',
+    required: ['errors'],
+    properties: { errors: { type: 'array', minItems: 1, items: ref('ErrorObject') } },
+  },
+  ErrorObject: {
+    type: 'object',
+    required: ['status', 'code', 'title'],
+    properties: {
+      status: { type: 'string' },
+      code: { type: 'string', enum: Object.keys(ERROR_CODES) },
+      title: { type: 'string' },
+      detail: { type: 'string' },
+      source: {
+        type: 'object',
+        properties: {
+          pointer: { type: 'string' },
+          parameter: { type: 'string' },
+          header: { type: 'string' },
+        },
+      },
+    },
+  },
+})
+
+const versionSchema = (): JsonSchema => ({
+  type: 'object',
+  required: ['versions'],
+  properties: { versions: { type: 'array', items: { type: 'integer', minimum: 1 } } },
+})
+
+const principalSchema = (): JsonSchema => ({
+  description: 'The principal of the token of the request.',
+  type: 'object',
+  required: ['data'],
+  properties: {
+    data: {
+      type: 'object',
+      required: ['type', 'id'],
+      properties: { type: { const: 'principal' }, id: { type: 'string' } },
+    },
+  },
+})
+
 /** The schemas that are not the schemas of a resource. */
-function commonSchemas(): Record<string, JsonSchema> {
-  return {
-    ...SHARED_SCHEMAS,
-    ErrorDocument: {
-      type: 'object',
-      required: ['errors'],
-      properties: { errors: { type: 'array', minItems: 1, items: ref('ErrorObject') } },
-    },
-    ErrorObject: {
-      type: 'object',
-      required: ['status', 'code', 'title'],
-      properties: {
-        status: { type: 'string' },
-        code: { type: 'string', enum: Object.keys(ERROR_CODES) },
-        title: { type: 'string' },
-        detail: { type: 'string' },
-        source: {
-          type: 'object',
-          properties: {
-            pointer: { type: 'string' },
-            parameter: { type: 'string' },
-            header: { type: 'string' },
-          },
-        },
-      },
-    },
-    Version: {
-      type: 'object',
-      required: ['versions'],
-      properties: { versions: { type: 'array', items: { type: 'integer', minimum: 1 } } },
-    },
-    PrincipalDocument: {
-      description: 'The principal of the token of the request.',
-      type: 'object',
-      required: ['data'],
-      properties: {
-        data: {
-          type: 'object',
-          required: ['type', 'id'],
-          properties: { type: { const: 'principal' }, id: { type: 'string' } },
-        },
-      },
-    },
-  }
-}
+const commonSchemas = (): Record<string, JsonSchema> => ({
+  ...SHARED_SCHEMAS,
+  ...errorSchemas(),
+  Version: versionSchema(),
+  PrincipalDocument: principalSchema(),
+})
 
 function versionPaths(): OpenApiDocument['paths'] {
   return {

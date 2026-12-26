@@ -116,6 +116,46 @@ describe('toOpenAIBody', () => {
     })
   })
 
+  it('leaves out an assistant message with no text and no call', () => {
+    const thinking = { type: 'thinking' as const, text: 'Hm.', signature: 's' }
+    const { messages } = toOpenAIBody({
+      model: 'm',
+      messages: [{ role: 'assistant', content: [thinking] }, ...request.messages],
+    })
+    expect(messages).toEqual([{ role: 'user', content: 'Hi' }])
+  })
+
+  it('leaves out each field that the request does not have', () => {
+    expect(
+      toOpenAIBody({
+        model: 'm',
+        system: [],
+        tools: [],
+        messages: [
+          { role: 'assistant', content: [{ type: 'text', text: 'Hi' }] },
+          {
+            role: 'assistant',
+            content: [{ type: 'tool-call', id: 'c1', name: 'a', arguments: {} }],
+          },
+          { role: 'user', content: [{ type: 'tool-result', id: 'c1', result: 'ok' }] },
+        ],
+      }),
+    ).toStrictEqual({
+      model: 'm',
+      stream: true,
+      stream_options: { include_usage: true },
+      messages: [
+        { role: 'assistant', content: 'Hi' },
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{ id: 'c1', type: 'function', function: { name: 'a', arguments: '{}' } }],
+        },
+        { role: 'tool', tool_call_id: 'c1', content: 'ok' },
+      ],
+    })
+  })
+
   it('uses max_completion_tokens, no usage option, and extra fields when asked', () => {
     const body = toOpenAIBody(
       { ...request, maxTokens: 10, tools: [] },
@@ -163,6 +203,31 @@ describe('OpenAIProvider', () => {
       headers: { authorization: 'Bearer sk-test', 'content-type': 'application/json' },
       body: { model: 'gpt-4.1', stream: true },
     })
+  })
+
+  it('gives the signal of the options to the fetch of a stream and of the vectors', async () => {
+    const inits: RequestInit[] = []
+    const openai = new OpenAIProvider({
+      fetch: async (_url, init = {}) => {
+        inits.push(init)
+        return new Response('{"data":[{"index":0,"embedding":[1]}]}')
+      },
+    })
+    const { signal } = new AbortController()
+    await openai.embed({ model: 'm', input: ['a'] }, { signal })
+    await collect(openai.stream(request, { signal }))
+    await openai.embed({ model: 'm', input: ['a'] })
+    await collect(openai.stream(request))
+    expect(inits.map(init => init.signal)).toEqual([signal, signal, undefined, undefined])
+    expect(inits.map(init => 'signal' in init)).toEqual([true, true, false, false])
+  })
+
+  it('gives an error for an answer with no body', async () => {
+    const openai = new OpenAIProvider({ fetch: async () => new Response(null) })
+    expect(await collect(openai.stream(request))).toEqual([
+      { type: 'error', message: 'The answer has no body.' },
+      { type: 'finish', reason: 'error' },
+    ])
   })
 
   it('sends no authorization header with no key, for a local server', async () => {

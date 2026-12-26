@@ -145,4 +145,129 @@ describe('the chat view model', () => {
       { kind: 'notice', text: 'The server is busy.' },
     ])
   })
+
+  const tool = (id: string, name: string) =>
+    record('tool-call', id, { name, arguments: { id }, state: 'running' })
+  const thought = (id: string, turn: string, text: string) =>
+    record(
+      'message',
+      id,
+      { role: 'assistant', parts: [{ type: 'thinking', text }] },
+      { turn: { data: { type: 'turn', id: turn } } },
+    )
+  const token = (turn: string, text: string) =>
+    event({ type: 'token.delta', turn, message: 'm', text })
+
+  it('changes only the line of the tool call that changed', () => {
+    const state = run([tool('c1', 'one'), tool('c2', 'two'), record('tool-call', 'c2', {})])
+    expect(state.lines).toEqual([
+      { kind: 'tool', id: 'c1', name: 'one', arguments: '{"id":"c1"}', state: 'running' },
+      { kind: 'tool', id: 'c2', name: 'undefined', arguments: '{}', state: 'undefined' },
+    ])
+  })
+
+  it('keeps a thinking line and a tool line that have the same id', () => {
+    const state = run([thought('x', 't1', 'Hm.'), tool('x', 'one'), thought('x', 't1', 'Aha.')])
+    expect(state.lines.map(line => line.kind)).toEqual(['thinking', 'tool'])
+    expect(state.lines[0]).toEqual({ kind: 'thinking', id: 'x', text: 'Aha.' })
+  })
+
+  it('puts the thinking text before the answer of its own turn, or at the end', () => {
+    const state = run([
+      token('t1', 'One.'),
+      token('t2', 'Two.'),
+      thought('m2', 't2', 'Second.'),
+      thought('m3', 't3', 'Third.'),
+    ])
+    expect(state.lines.map(line => ('text' in line ? line.text : ''))).toEqual([
+      'One.',
+      'Second.',
+      'Two.',
+      'Third.',
+    ])
+  })
+
+  it('starts a line for each turn, with the name of its agent', () => {
+    const author = (id: string, attributes: ApiRecord['attributes']) =>
+      record('turn', id, attributes)
+    const state = run([
+      author('t1', { author: 'agent', authorId: 'a1' }),
+      author('t2', { author: 'agent', authorId: 'unknown' }),
+      author('t3', { author: 'user', authorId: 'a1' }),
+      author('t4', { author: 'agent', authorId: 4 }),
+      ...['t1', 't2', 't3', 't4'].map(id => token(id, id)),
+    ])
+    expect(state.authors).toEqual({ t1: 'a1', t2: 'unknown' })
+    expect(state.lines.map(line => (line.kind === 'agent' ? line.name : ''))).toEqual([
+      'Helper',
+      'Agent',
+      'Agent',
+      'Agent',
+    ])
+    expect(state.current).toBe('t4')
+  })
+
+  it('takes only the thinking parts of an assistant message', () => {
+    const start = initialChat()
+    const message = (attributes: ApiRecord['attributes']) => record('message', 'm1', attributes)
+    const thinking = { type: 'thinking', text: 'Hm.' }
+    const others: ApiRecord['attributes'][] = [
+      { role: 'user', parts: [thinking] },
+      { role: 'assistant', parts: 'x' },
+      { role: 'assistant', parts: [null, 'x', [thinking], { type: 'text', text: 'A' }] },
+      { role: 'assistant', parts: [{ type: 'thinking' }, { type: 'thinking', text: '' }] },
+    ]
+    for (const attributes of others) expect(run([message(attributes)], start)).toBe(start)
+    const two = run([message({ role: 'assistant', parts: [thinking, thinking] })], start)
+    expect(two.lines).toEqual([{ kind: 'thinking', id: 'm1', text: 'Hm.\nHm.' }])
+  })
+
+  it('shows a pending approval with no prompt, no tool call or another tool call', () => {
+    const pending = (data?: ApiRecord['relationships']) =>
+      record('approval', 'p1', { state: 'pending' }, data)
+    const empty = { id: 'p1', prompt: 'Approve?', arguments: '' }
+    const relationships: ApiRecord['relationships'][] = [
+      undefined,
+      {},
+      { toolCall: { data: null } },
+      { toolCall: { data: [{ type: 'tool-call', id: 'c1' }] } },
+      { toolCall: { data: { type: 'tool-call', id: 'c9' } } },
+    ]
+    for (const data of relationships)
+      expect(run([tool('c1', 'one'), pending(data)]).approval).toEqual(empty)
+    // The answer of another approval does not hide this one.
+    const state = run([pending(), record('approval', 'p2', { state: 'answered' })])
+    expect(state.approval).toEqual(empty)
+  })
+
+  it('ignores the events and the records that the chat does not show', () => {
+    const start = run([event({ type: 'machine', machine: 'turn', id: 't1', event: 'stream' })])
+    for (const action of [
+      event({ type: 'machine', machine: 'session', id: 's1', event: 'fail', args: [] }),
+      event({ type: 'machine', machine: 'turn', id: 't1', event: 'queue', args: [] }),
+      event({ type: 'tool.result', toolCall: 'c1', ok: true, result: null }),
+      record('session', 's1', {}),
+    ])
+      expect(run([action], start)).toBe(start)
+  })
+
+  it('ends another turn with no change of the current turn, and tells a missing reason', () => {
+    const start = run([
+      event({ type: 'machine', machine: 'turn', id: 't1', event: 'stream', args: [] }),
+    ])
+    const end = (name: string, id = 't2') =>
+      run([event({ type: 'machine', machine: 'turn', id, event: name, args: [] })], start)
+    expect(end('finish')).toEqual(start)
+    expect(end('finish', 't1')).toEqual({ ...start, current: null })
+    expect(end('fail').lines).toEqual([{ kind: 'notice', text: 'The turn failed: no reason' }])
+  })
+
+  it('shows an error event, and the id of a member that has no name', () => {
+    const state = run([
+      event({ type: 'error', code: 'x', message: 'The server is busy.' }),
+      event({ type: 'presence', members: [{ id: 'joe', kind: 'user' }], holder: null }),
+    ])
+    expect(state.lines).toEqual([{ kind: 'notice', text: 'The server is busy.' }])
+    expect(state.members).toEqual(['joe'])
+  })
 })

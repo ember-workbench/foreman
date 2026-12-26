@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FakeWebSocket } from '@foreman-ts/test-support'
 import { decodePcm16, encodePcm16, geminiLive, openAIRealtime } from '../src/index.ts'
 import type { RealtimeEvent, RealtimeSession } from '../src/index.ts'
@@ -155,6 +155,79 @@ describe('openAIRealtime', () => {
     ])
   })
 
+  it('drops the audio of the interrupted answer that comes late', async () => {
+    const { session, socket, events } = await connect()
+    const delta = (item_id: string) => ({
+      type: 'response.output_audio.delta',
+      item_id,
+      delta: tenthOfASecond,
+    })
+    socket.receive({ type: 'response.created' })
+    socket.receive(delta('item_1'))
+    session.interrupt()
+    socket.receive(delta('item_1'))
+    expect(types(events)).toEqual(['audio', 'interrupted'])
+    socket.receive(delta('item_2'))
+    expect(types(events)).toEqual(['audio', 'interrupted', 'audio'])
+  })
+
+  it('gives no error when the server cancelled the answer first', async () => {
+    const { socket, events } = await connect()
+    socket.receive({
+      type: 'error',
+      error: { code: 'response_cancel_not_active', message: 'Cancellation failed' },
+    })
+    expect(events).toEqual([])
+  })
+
+  it('closes the socket when the signal aborted before the connect', async () => {
+    const sockets = FakeWebSocket.sockets()
+    const pending = openAIRealtime({ apiKey: 'ek', socket: sockets.factory }).connect({
+      signal: AbortSignal.abort(),
+    })
+    await expect(pending).rejects.toThrow('could not connect')
+    expect(sockets.last?.readyState).toBe(3)
+  })
+
+  it('keeps the audio with no item id after an interrupt', async () => {
+    const { session, socket, events } = await connect()
+    const audio = { type: 'response.output_audio.delta', delta: tenthOfASecond }
+    socket.receive(audio)
+    session.interrupt()
+    socket.receive(audio)
+    expect(types(events)).toEqual(['audio', 'interrupted', 'audio'])
+  })
+
+  it('gives the partial transcript of the user, and ignores other messages', async () => {
+    const { socket, events } = await connect()
+    for (const message of ['null', '[1]', { type: 'rate_limits.updated' }]) socket.receive(message)
+    socket.receive({ type: 'conversation.item.input_audio_transcription.delta', delta: 'Boo' })
+    expect(events).toEqual([{ type: 'transcript', role: 'user', text: 'Boo', final: false }])
+  })
+
+  it('gives an error for text that is not JSON, an error with no details, and a failed socket', async () => {
+    const { session, socket, events } = await connect()
+    socket.receive('no JSON')
+    socket.receive({ type: 'error' })
+    socket.fail()
+    expect(events).toEqual([
+      { type: 'error', message: 'The server sent a message that is not JSON' },
+      { type: 'error', message: 'The server sent an error' },
+      { type: 'error', message: 'The realtime connection failed' },
+      { type: 'close' },
+    ])
+    const sent = socket.sent.length
+    session.sendText('Hi')
+    expect(socket.sent).toHaveLength(sent)
+  })
+
+  it('names the URL without its query when the socket closes before it opens', async () => {
+    const sockets = FakeWebSocket.sockets()
+    const pending = geminiLive({ apiKey: 'secret', socket: sockets.factory }).connect()
+    sockets.last?.close()
+    await expect(pending).rejects.toThrow(/could not connect to wss:[^?]*BidiGenerateContent$/)
+  })
+
   it('does not interrupt when no answer plays', async () => {
     const { socket, events } = await connect()
     socket.receive({ type: 'input_audio_buffer.speech_started', item_id: 'u1' })
@@ -266,5 +339,76 @@ describe('geminiLive', () => {
     session.interrupt()
     expect(types(events)).toEqual(['interrupted'])
     expect(socket.sent).toHaveLength(1)
+  })
+
+  it('sends a setup with no voice and no instructions, and reads only audio parts', async () => {
+    const sockets = FakeWebSocket.sockets()
+    const pending = geminiLive({ apiKey: 'k', socket: sockets.factory }).connect()
+    sockets.last?.open()
+    expect(sockets.last?.sentJson()).toEqual([
+      {
+        setup: {
+          model: 'models/gemini-live-2.5-flash-preview',
+          generationConfig: { responseModalities: ['AUDIO'] },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+        },
+      },
+    ])
+    sockets.last?.receive({ setupComplete: {} })
+    const events = record(await pending)
+    const turn = (parts: unknown) => ({ serverContent: { modelTurn: { parts } } })
+    sockets.last?.receive(turn('text'))
+    sockets.last?.receive(
+      turn([null, { text: 'Hi' }, { inlineData: { mimeType: 'image/png', data: 'AA==' } }]),
+    )
+    sockets.last?.receive({ toolCall: {} })
+    expect(events).toEqual([])
+  })
+
+  it('interrupt drops the rest of the turn, and the next turn plays', async () => {
+    const { session, socket, events } = await connect()
+    const audio = {
+      serverContent: {
+        modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm', data: tenthOfASecond } }] },
+      },
+    }
+    session.interrupt()
+    socket.receive(audio)
+    session.interrupt()
+    socket.receive(audio)
+    expect(types(events)).toEqual(['interrupted', 'audio', 'interrupted'])
+    socket.receive({ serverContent: { turnComplete: true } })
+    socket.receive(audio)
+    expect(types(events).slice(3)).toEqual(['response-done', 'audio'])
+    session.interrupt()
+    socket.receive({ serverContent: { interrupted: true } })
+    socket.receive(audio)
+    expect(types(events).slice(5)).toEqual([
+      'interrupted',
+      'speech-started',
+      'interrupted',
+      'audio',
+    ])
+  })
+})
+
+describe('the socket of the browser', () => {
+  afterEach(() => void vi.unstubAllGlobals())
+
+  it('reads binary messages as an ArrayBuffer, so they stay in order', () => {
+    const made: { binaryType?: string }[] = []
+    vi.stubGlobal(
+      'WebSocket',
+      class {
+        binaryType = 'blob'
+        constructor() {
+          made.push(this)
+        }
+        addEventListener() {}
+      },
+    )
+    void openAIRealtime({ apiKey: 'ek' }).connect()
+    expect(made[0]?.binaryType).toBe('arraybuffer')
   })
 })

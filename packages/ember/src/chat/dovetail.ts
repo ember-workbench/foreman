@@ -17,6 +17,7 @@
 // @dovetail-ts/core.
 import { API_BASE, MEDIA_TYPE, PROTOCOL_VERSION, VERSION_HEADER } from '@foreman-ts/protocol'
 import type { JsonValue, TurnMode } from '@foreman-ts/protocol'
+import { MessageKeptError } from './connection.ts'
 import type { ChatAttachment, ChatCommand, ChatConnection, ChatSink } from './connection.ts'
 
 /** A JSON:API document of the store feed. */
@@ -63,6 +64,8 @@ export interface ForemanConnectionOptions {
   /** The token of the user, for `Authorization: Bearer <token>`. */
   getToken?: () => string | undefined | Promise<string | undefined>
 }
+
+type CommandOf<T extends ChatCommand['type']> = Extract<ChatCommand, { type: T }>
 
 /** The resource types that the chat session reads. */
 const CHAT_TYPES = new Set(['session', 'turn', 'message', 'tool-call', 'approval'])
@@ -259,7 +262,6 @@ class ForemanConnection implements ChatConnection {
   }
 
   async send(command: ChatCommand): Promise<void> {
-    const { session } = this.#options
     switch (command.type) {
       case 'message':
       case 'edit':
@@ -268,29 +270,39 @@ class ForemanConnection implements ChatConnection {
       case 'regenerate':
         await this.#agentTurn([command.agent], command.parent)
         return
-      case 'answer':
-        await this.#patch('approval', command.approval, { answer: command.answer })
-        return
-      case 'mode':
-        await this.#patch('session', session, { mode: command.mode })
-        return
-      case 'skill':
-        await this.#patch('session', session, {
-          skills: { enabled: command.skills.enabled, disabled: command.skills.disabled },
-        })
-        return
       case 'stop':
-        if (command.turn === undefined) throw new Error('No agent turn runs, so nothing stops.')
-        await this.#request('POST', `${API_BASE}/turns/${encodeURIComponent(command.turn)}/stop`)
+        await this.#stop(command.turn)
         return
       case 'tool-result':
         await this.#sendToolResult(command)
         return
+      default:
+        await this.#change(command)
+    }
+  }
+
+  async #stop(turn: string | undefined): Promise<void> {
+    if (turn === undefined) throw new Error('No agent turn runs, so nothing stops.')
+    await this.#request('POST', `${API_BASE}/turns/${encodeURIComponent(turn)}/stop`)
+  }
+
+  /** The commands that are a PATCH of a resource. */
+  #change(command: CommandOf<'answer' | 'mode' | 'skill'>): Promise<void> {
+    const { session } = this.#options
+    switch (command.type) {
+      case 'answer':
+        return this.#patch('approval', command.approval, { answer: command.answer })
+      case 'mode':
+        return this.#patch('session', session, { mode: command.mode })
+      case 'skill': {
+        const { enabled, disabled } = command.skills
+        return this.#patch('session', session, { skills: { enabled, disabled } })
+      }
     }
   }
 
   /** Makes the user turn and its message, and then the agent turns. */
-  async #sendUserTurn(command: Extract<ChatCommand, { type: 'message' | 'edit' }>): Promise<void> {
+  async #sendUserTurn(command: CommandOf<'message' | 'edit'>): Promise<void> {
     const parts: JsonValue[] = [{ type: 'text', text: command.text }]
     if (command.type === 'message') {
       for (const file of command.attachments) {
@@ -311,11 +323,17 @@ class ForemanConnection implements ChatConnection {
       },
     )
     await this.#create('message', { role: 'user', parts }, { turn: ref('turn', turn) })
-    if (command.agents.length > 0) await this.#agentTurn(command.agents, turn, command.mode)
+    if (command.agents.length === 0) return
+    try {
+      await this.#agentTurn(command.agents, turn, command.mode)
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error)
+      throw new MessageKeptError(text, { cause: error })
+    }
   }
 
   /** Writes the result of a client tool as a `foreman-event` resource. */
-  async #sendToolResult(command: Extract<ChatCommand, { type: 'tool-result' }>): Promise<void> {
+  async #sendToolResult(command: CommandOf<'tool-result'>): Promise<void> {
     const { session } = this.#options
     const { type: _type, ...result } = command
     const event = {
@@ -402,25 +420,42 @@ class ForemanConnection implements ChatConnection {
   ): Promise<unknown> {
     const { baseUrl = '', getToken } = this.#options
     const fetch = this.#options.fetch ?? globalThis.fetch.bind(globalThis)
-    const headers: Record<string, string> = {
-      Accept: MEDIA_TYPE,
-      [VERSION_HEADER]: String(PROTOCOL_VERSION),
-    }
-    const init: RequestInit = { method, headers }
-    if (mediaType !== undefined && body instanceof Blob) {
-      headers['Content-Type'] = mediaType
-      init.body = body
-    } else if (body !== undefined) {
-      headers['Content-Type'] = MEDIA_TYPE
-      init.body = JSON.stringify(body)
-    }
+    const init = requestOf(method, body, mediaType)
     const token = await getToken?.()
-    if (token !== undefined) headers['Authorization'] = `Bearer ${token}`
+    if (token !== undefined) init.headers['Authorization'] = `Bearer ${token}`
     const response = await fetch(`${baseUrl}${path}`, init)
-    const text = await response.text()
-    const document: unknown = text === '' ? null : JSON.parse(text)
+    const document = parsed(await response.text())
     if (!response.ok) throw new Error(errorText(document, response.status))
+    if (document === undefined)
+      throw new Error(`The server answered ${response.status} with no JSON.`)
     return document
+  }
+}
+
+/** The options of a request, with its body and the headers of the protocol. */
+function requestOf(method: string, body: unknown, mediaType: string | undefined) {
+  const headers: Record<string, string> = {
+    Accept: MEDIA_TYPE,
+    [VERSION_HEADER]: String(PROTOCOL_VERSION),
+  }
+  const init: RequestInit & { headers: Record<string, string> } = { method, headers }
+  if (mediaType !== undefined && body instanceof Blob) {
+    headers['Content-Type'] = mediaType
+    init.body = body
+  } else if (body !== undefined) {
+    headers['Content-Type'] = MEDIA_TYPE
+    init.body = JSON.stringify(body)
+  }
+  return init
+}
+
+/** The value of JSON text. No text gives null, and text that is not JSON gives undefined. */
+function parsed(text: string): unknown {
+  if (text === '') return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
   }
 }
 

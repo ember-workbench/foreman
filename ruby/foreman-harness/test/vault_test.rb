@@ -48,4 +48,18 @@ class VaultTest < Minitest::Test
     assert_raises(H::VaultError) { H::Vault.new(key: "short") }
     assert_raises(H::VaultError) { H::Vault.new }
   end
+
+  def test_a_short_tag_does_not_open_the_secret
+    store = Foreman::Harness::MemoryVaultStore.new
+    vault = Foreman::Harness::Vault.new(key: "k" * 32, store: store)
+    vault.put("a", "secret")
+    sealed = JSON.parse(store.get("a"))
+    tag = sealed["tag"].unpack1("m0")
+    [1, 4, 12, 15].each do |size|
+      store.set("a", JSON.generate(sealed.merge("tag" => [tag[0, size]].pack("m0"))))
+      assert_raises(Foreman::Harness::VaultError) { vault.reveal("a") }
+    end
+    store.set("a", JSON.generate(sealed))
+    assert_equal "secret", vault.reveal("a")
+  end
 end

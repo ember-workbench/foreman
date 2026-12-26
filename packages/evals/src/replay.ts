@@ -91,6 +91,13 @@ export class ReplayProvider implements Provider {
       yield { type: 'finish', reason: 'error' }
       return
     }
+    yield* this.#play(exchange, signal)
+  }
+
+  async *#play(
+    exchange: RecordedExchange,
+    signal: AbortSignal | undefined,
+  ): AsyncGenerator<ProviderChunk> {
     const delay = this.#options.chunkDelayMs ?? 0
     const sleep = this.#options.sleep ?? defaultSleep
     for (const chunk of exchange.chunks) {

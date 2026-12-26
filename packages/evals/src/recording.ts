@@ -111,26 +111,36 @@ function optional<K extends string, T>(
   return out
 }
 
+/** The value when it is one of `values`, or an error that names them. */
+function oneOf<T extends string>(values: readonly T[], value: unknown, path: string): T {
+  const found = values.find(candidate => candidate === value)
+  if (found === undefined) throw new RecordingError(path, `must be one of ${values.join(', ')}`)
+  return found
+}
+
+/** The fields of a tool call, in a chunk and in a message part. */
+function callAt(fields: Fields, path: string) {
+  return {
+    id: stringAt(fields['id'], `${path}.id`),
+    name: stringAt(fields['name'], `${path}.name`),
+    arguments: jsonObjectAt(fields['arguments'], `${path}.arguments`),
+  }
+}
+
+type TextChunkType = 'text-delta' | 'thinking-delta' | 'thinking-signature'
+
+function textChunkAt(type: TextChunkType, fields: Fields, path: string): ProviderChunk {
+  return type === 'thinking-signature'
+    ? { type, signature: stringAt(fields['signature'], `${path}.signature`) }
+    : { type, text: stringAt(fields['text'], `${path}.text`) }
+}
+
 function chunkAt(value: unknown, path: string): ProviderChunk {
   const fields = objectAt(value, path)
-  const type = PROVIDER_CHUNK_TYPES.find(candidate => candidate === fields['type'])
-  if (type === undefined)
-    throw new RecordingError(`${path}.type`, `must be one of ${PROVIDER_CHUNK_TYPES.join(', ')}`)
+  const type = oneOf(PROVIDER_CHUNK_TYPES, fields['type'], `${path}.type`)
   switch (type) {
-    case 'text-delta':
-      return { type, text: stringAt(fields['text'], `${path}.text`) }
-    case 'thinking-delta':
-      return { type, text: stringAt(fields['text'], `${path}.text`) }
-    case 'thinking-signature':
-      return { type, signature: stringAt(fields['signature'], `${path}.signature`) }
-    case 'tool-call': {
-      return {
-        type,
-        id: stringAt(fields['id'], `${path}.id`),
-        name: stringAt(fields['name'], `${path}.name`),
-        arguments: jsonObjectAt(fields['arguments'], `${path}.arguments`),
-      }
-    }
+    case 'tool-call':
+      return { type, ...callAt(fields, path) }
     case 'usage':
       return {
         type,
@@ -139,18 +149,16 @@ function chunkAt(value: unknown, path: string): ProviderChunk {
         ...optional(fields, 'cacheReadTokens', path, numberAt),
         ...optional(fields, 'cacheWriteTokens', path, numberAt),
       }
-    case 'finish': {
-      const reason = FINISH_REASONS.find(candidate => candidate === fields['reason'])
-      if (reason === undefined)
-        throw new RecordingError(`${path}.reason`, `must be one of ${FINISH_REASONS.join(', ')}`)
-      return { type, reason }
-    }
+    case 'finish':
+      return { type, reason: oneOf(FINISH_REASONS, fields['reason'], `${path}.reason`) }
     case 'error':
       return {
         type,
         message: stringAt(fields['message'], `${path}.message`),
         ...optional(fields, 'retryAfterMs', path, numberAt),
       }
+    default:
+      return textChunkAt(type, fields, path)
   }
 }
 
@@ -160,12 +168,7 @@ function partAt(value: unknown, path: string): ContentPart {
     case 'text':
       return { type: 'text', text: stringAt(fields['text'], `${path}.text`) }
     case 'tool-call':
-      return {
-        type: 'tool-call',
-        id: stringAt(fields['id'], `${path}.id`),
-        name: stringAt(fields['name'], `${path}.name`),
-        arguments: jsonObjectAt(fields['arguments'], `${path}.arguments`),
-      }
+      return { type: 'tool-call', ...callAt(fields, path) }
     case 'tool-result':
       return {
         type: 'tool-result',

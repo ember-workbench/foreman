@@ -24,11 +24,14 @@ import type {
   SessionEvent,
   SessionSkills,
   SessionState,
+  TokenDeltaEvent,
+  ToolCallEvent,
   ToolCallState,
   TurnMode,
   TurnState,
   Usage,
 } from '@foreman-ts/protocol'
+import { MessageKeptError } from './connection.ts'
 import type { ChatAttachment, ChatCommand, ChatConnection, ChatSink } from './connection.ts'
 import { ApprovalMachine, ComposerMachine, OutboxMachine, OutboxStates } from './machines.ts'
 import type { QueuedMessage } from './machines.ts'
@@ -38,6 +41,7 @@ import {
   applyToolCallFields,
   applyTurnFields,
   isObject,
+  isResource,
   noticeOf,
   related,
   restore,
@@ -296,6 +300,11 @@ export class ChatSession {
   /** The cost of the session in US dollars (`session.costUsd`), or null. */
   @tracked costUsd: number | null = null
 
+  /** True when the session does not have the last message or edit, because the server refused it. */
+  messageRefused = false
+  /** The messages of the offline queue that wait for their turn after the connection opened. */
+  @tracked private unsent: readonly QueuedMessage[] = []
+
   readonly #connection: ChatConnection
   readonly #tools: Record<string, ClientTool>
   readonly #toolCalls = new Map<string, ChatToolCall>()
@@ -303,6 +312,7 @@ export class ChatSession {
   readonly #listeners = new Set<(notice: ChatNotice) => void>()
   #disconnect: (() => void) | null = null
   #queued = 0
+  #sendsUnsent = false
 
   constructor(options: ChatSessionOptions) {
     this.id = options.id
@@ -372,10 +382,10 @@ export class ChatSession {
     return this.machine.queue
   }
 
-  /** The messages in the offline queue. */
+  /** The messages that wait: for the connection, or for the end of the agent turn. */
   get queued(): readonly QueuedMessage[] {
     void this.outbox.state
-    return this.outbox.queue
+    return [...this.unsent, ...this.outbox.queue]
   }
 
   /** True while the connection is closed. */
@@ -466,23 +476,15 @@ export class ChatSession {
 
   #apply(event: SessionEvent): void {
     switch (event.type) {
-      case 'token.delta': {
-        const turn = this.#turn(event.turn)
-        turn.startedAt ??= event.at
-        turn.firstTokenAt ??= event.at
-        turn.message(event.message, 'assistant').appendText(event.text)
+      case 'token.delta':
+        this.#applyToken(event)
         return
-      }
       case 'machine':
         this.#applyMachine(event)
         return
-      case 'tool.call': {
-        const call = this.#toolCall(event.toolCall, event.turn)
-        call.name = event.name
-        call.arguments = event.arguments
-        void this.#runTool(call)
+      case 'tool.call':
+        this.#applyToolCall(event)
         return
-      }
       case 'presence':
         this.members = event.members
         return
@@ -497,10 +499,26 @@ export class ChatSession {
     }
   }
 
+  #applyToken(event: TokenDeltaEvent): void {
+    const turn = this.#turn(event.turn)
+    turn.startedAt ??= event.at
+    turn.firstTokenAt ??= event.at
+    turn.message(event.message, 'assistant').appendText(event.text)
+  }
+
+  /** Keeps the call, and runs its tool when this client has it. */
+  #applyToolCall(event: ToolCallEvent): void {
+    const call = this.#toolCall(event.toolCall, event.turn)
+    call.name = event.name
+    call.arguments = event.arguments
+    void this.#runTool(call)
+  }
+
   /** Applies an event of a machine to the machine of the session, of a turn or of a tool call. */
   #applyMachine(event: MachineEvent): void {
     if (event.machine === 'session') {
       applyMachineEvent(this.machine, event)
+      void this.#sendUnsent()
     } else if (event.machine === 'turn') {
       const turn = this.#turn(event.id)
       stampTurnEvent(turn, event)
@@ -519,12 +537,11 @@ export class ChatSession {
 
   /** Puts a resource of the store feed in the session. Other types do not change it. */
   upsert(raw: unknown): void {
-    if (!isObject(raw) || typeof raw['id'] !== 'string' || !isObject(raw['attributes'])) return
-    const id = raw['id']
-    const a = raw['attributes']
+    if (!isResource(raw)) return
+    const { id, attributes: a } = raw
     switch (raw['type']) {
       case 'session':
-        if (id === this.id) this.#upsertSession(a)
+        this.#upsertSession(id, a)
         return
       case 'turn':
         this.#upsertTurn(id, a, related(raw, 'parent'))
@@ -541,12 +558,20 @@ export class ChatSession {
     }
   }
 
-  #upsertSession(a: Record<string, unknown>): void {
+  #upsertSession(id: string, a: Record<string, unknown>): void {
+    if (id !== this.id) return
     if (typeof a['mode'] === 'string' && a['mode'] !== this.machine.mode) {
       setContext(this.machine, { mode: a['mode'] })
     }
-    if (typeof a['state'] === 'string') restore(this.machine, a['state'])
+    if (typeof a['state'] === 'string') {
+      restore(this.machine, a['state'])
+      void this.#sendUnsent()
+    }
     if (isObject(a['skills'])) this.#applySkills(a['skills'])
+    this.#applyCost(a)
+  }
+
+  #applyCost(a: Record<string, unknown>): void {
     if (isObject(a['usage'])) this.usage = a['usage'] as unknown as Usage
     if (typeof a['costUsd'] === 'number') this.costUsd = a['costUsd']
   }
@@ -647,7 +672,7 @@ export class ChatSession {
   }
 
   async #runTool(call: ChatToolCall): Promise<void> {
-    const tool = this.#tools[call.name]
+    const tool = Object.hasOwn(this.#tools, call.name) ? this.#tools[call.name] : undefined
     if (tool === undefined) return
     let command: ChatCommand
     try {
@@ -667,23 +692,44 @@ export class ChatSession {
   #online(open: boolean): void {
     if (open && this.outbox.can.connect) {
       this.outbox.connect()
-      const queued = this.outbox.queue
+      this.unsent = [...this.unsent, ...this.outbox.queue]
       this.outbox.drain()
-      for (const message of queued) void this.#sendMessage(message.text, [...message.attachments])
+      void this.#sendUnsent()
     } else if (!open && this.outbox.can.disconnect) {
       this.outbox.disconnect()
     }
+  }
+
+  /**
+   * Sends the messages that wait, one after the other. The server takes a message only when no
+   * agent holds the turn, so the next one goes when the session is idle again. A message that
+   * the server refuses stays the first one.
+   */
+  async #sendUnsent(): Promise<void> {
+    if (this.#sendsUnsent) return
+    this.#sendsUnsent = true
+    for (;;) {
+      const [message] = this.unsent
+      if (message === undefined || !this.canSend || this.isOffline) break
+      await this.#sendMessage(message.text, [...message.attachments])
+      if (this.messageRefused) break
+      this.unsent = this.unsent.slice(1)
+    }
+    this.#sendsUnsent = false
   }
 
   // ---- the commands of the user ----
 
   /** Sends a command. A refusal goes in `commandError`, so the chat shows it. */
   async #command(command: ChatCommand): Promise<void> {
+    const hasText = command.type === 'message' || command.type === 'edit'
     try {
       await this.#connection.send(command)
       this.commandError = null
+      if (hasText) this.messageRefused = false
     } catch (error) {
       this.commandError = error instanceof Error ? error.message : String(error)
+      if (hasText) this.messageRefused = !(error instanceof MessageKeptError)
     }
   }
 

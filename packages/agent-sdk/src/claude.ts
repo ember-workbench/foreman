@@ -124,17 +124,20 @@ function* blockEvents(
   streamed: boolean,
 ): Generator<AgentEvent> {
   if (block.type === 'text' && !streamed) yield* state.turn.text(block.text)
-  if (block.type !== 'tool_use') return
+  if (block.type === 'tool_use') yield* toolUseEvents(state, block)
+}
+
+/** The events of a `tool_use` block. A Foreman tool runs in the bridge: only its id is kept. */
+function toolUseEvents(
+  { turn, pending }: MessageState,
+  block: { id: string; name: string; input: unknown },
+): AgentEvent[] {
   const local = block.name.startsWith(PREFIX) ? block.name.slice(PREFIX.length) : null
-  if (local !== null && state.turn.isLocalTool(local)) {
-    state.pending.set(local, [...(state.pending.get(local) ?? []), block.id])
-    return
+  if (local !== null && turn.isLocalTool(local)) {
+    pending.set(local, [...(pending.get(local) ?? []), block.id])
+    return []
   }
-  yield* state.turn.toolCall(
-    block.id,
-    block.name,
-    isRecord(block.input) ? toJsonObject(block.input) : {},
-  )
+  return turn.toolCall(block.id, block.name, isRecord(block.input) ? toJsonObject(block.input) : {})
 }
 
 function* assistantEvents(state: MessageState, message: MessageOf<'assistant'>) {

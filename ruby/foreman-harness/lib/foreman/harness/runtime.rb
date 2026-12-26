@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "json"
 require "monitor"
 require "securerandom"
 
@@ -27,6 +28,9 @@ module Foreman
       RESTARTED = "The server restarted during the turn. Start a new turn to go on."
       # A spent budget: the turn fails with this message.
       class BudgetSpent < StandardError; end
+      # The context of one agent turn: the ids and objects that each step of the loop needs.
+      TurnRun = Struct.new(:session_id, :turn, :machine, :cancel)
+      private_constant :TurnRun
 
       def initialize(resources:, bridge: nil, provider_for: nil, tools: {}, webhooks: nil, tracer: nil, prices: {},
                      spawn: ->(&work) { Thread.new(&work) }, max_steps: 20, tool_timeout: 300)
@@ -62,8 +66,7 @@ module Foreman
 
       # The budget of a session, or nil.
       def budget_of(session)
-        id = session.dig("relationships", "budget", "data", "id")
-        id && @resources.get("budget", id)
+        related_one(session, "budget", "budget")
       end
 
       # Starts an agent turn: the session gets the mode of the turn and fires `submit`, and the
@@ -79,7 +82,7 @@ module Foreman
           @signals[turn["id"]] = cancel
         end
         thread = @spawn.call { run_agents(turn, session_id, agents, cancel) }
-        @lock.synchronize { @threads << thread } if thread.is_a?(Thread)
+        @lock.synchronize { @threads = @threads.select(&:alive?) << thread } if thread.is_a?(Thread)
         turn
       end
 
@@ -93,14 +96,10 @@ module Foreman
           @signals.delete(turn_id)&.cancel!
           @answers.each_value { |answer| answer[:queue] << :cancelled if answer[:turn] == turn_id }
           session_id = turn.dig("relationships", "session", "data", "id")
-          @resources.list("tool-call", { "turn" => turn_id }).each do |call|
-            machine = Machines::ToolCall.new(call["attributes"]["state"])
-            fire(session_id, "tool-call", call["id"], machine, "cancel") unless machine.final?
-          end
-          stopped = fire(session_id, "turn", turn_id, Machines::Turn.new(turn["attributes"]["state"]), "cancel",
+          cancel_tool_calls(session_id, turn_id)
+          stopped = fire(session_id, ["turn", turn_id], Machines::Turn.new(turn["attributes"]["state"]), "cancel",
                          extra: { "humanKind" => nil, "endedAt" => @resources.now })
-          session = session_id && @resources.get("session", session_id)
-          fire_session(session_id, session_machine(session), "stop") if session && busy?(session)
+          stop_session(session_id)
           stopped
         end
       end
@@ -133,38 +132,47 @@ module Foreman
 
       private
 
+      def cancel_tool_calls(session_id, turn_id)
+        @resources.list("tool-call", { "turn" => turn_id }).each do |call|
+          machine = Machines::ToolCall.new(call["attributes"]["state"])
+          fire(session_id, ["tool-call", call["id"]], machine, "cancel") unless machine.final?
+        end
+      end
+
+      # Stops the session when it is busy. Does nothing for a session that does not exist.
+      def stop_session(session_id)
+        session = session_id && @resources.get("session", session_id)
+        fire_session(session_id, session_machine(session), "stop") if session && busy?(session)
+      end
+
       def resume_orphan(approval, approved, reason)
-        call = (id = approval.dig("relationships", "toolCall", "data", "id")) && @resources.get("tool-call", id)
-        turn = (id = approval.dig("relationships", "turn", "data", "id")) && @resources.get("turn", id)
-        return if call.nil? || turn.nil? || FINAL_TURN.include?(turn["attributes"]["state"])
+        call = related_one(approval, "toolCall", "tool-call")
+        turn = related_one(approval, "turn", "turn")
+        return if call.nil? || ended?(turn)
         return unless call["attributes"]["state"] == "awaitingApproval"
 
         session_id = turn.dig("relationships", "session", "data", "id")
         turn_machine = Machines::Turn.new(pending_tools: [call["id"]])
-        fire(session_id, "turn", turn["id"], turn_machine, "answerHuman", extra: { "humanKind" => nil })
-        result, error = orphan_result(session_id, turn, call, approved, reason)
-        @resources.insert("message", { "attributes" => { "role" => "tool", "parts" => [
-                                         { "type" => "tool-result", "toolCall" => call["id"], "result" => result, "error" => error }
-                                       ] },
-                                       "relationships" => { "turn" => { "data" => { "type" => "turn", "id" => turn["id"] } } } })
-        fire(session_id, "turn", turn["id"], turn_machine, "receiveToolResult", call["id"])
-        fire(session_id, "turn", turn["id"], turn_machine, "fail", RESTARTED, extra: { "endedAt" => @resources.now })
-        session = @resources.get("session", session_id)
-        fire_session(session_id, session_machine(session), "stop") if session && busy?(session)
+        fire(session_id, ["turn", turn["id"]], turn_machine, "answerHuman", extra: { "humanKind" => nil })
+        result, error = orphan_result(session_id, turn, call, { approved: approved, reason: reason })
+        store_tool_results(turn, [{ "type" => "tool-result", "toolCall" => call["id"], "result" => result, "error" => error }])
+        fire(session_id, ["turn", turn["id"]], turn_machine, "receiveToolResult", call["id"])
+        fire(session_id, ["turn", turn["id"]], turn_machine, "fail", RESTARTED, extra: { "endedAt" => @resources.now })
+        stop_session(session_id)
       end
 
       # Runs or denies the tool call of an orphan approval. Gives [result, error message or nil].
-      def orphan_result(session_id, turn, call, approved, reason)
+      def orphan_result(session_id, turn, call, answer)
         machine = Machines::ToolCall.new(call["attributes"]["state"])
-        tool = (id = call.dig("relationships", "tool", "data", "id")) && @resources.get("tool", id)
-        unless approved && tool
-          error = reason || "The tool of the call does not exist."
-          fire(session_id, "tool-call", call["id"], machine, "deny", error)
+        tool = related_one(call, "tool", "tool")
+        unless answer[:approved] && tool
+          error = answer[:reason] || "The tool of the call does not exist."
+          fire(session_id, ["tool-call", call["id"]], machine, "deny", error)
           return [nil, error]
         end
-        fire(session_id, "tool-call", call["id"], machine, "approve")
+        fire(session_id, ["tool-call", call["id"]], machine, "approve")
         result, error = execute(session_id, turn, tool, call)
-        fire(session_id, "tool-call", call["id"], machine, error ? "fail" : "succeed", *[error].compact,
+        fire(session_id, ["tool-call", call["id"]], machine, error ? "fail" : "succeed", *[error].compact,
              extra: { "result" => result, "error" => error })
         [result, error]
       end
@@ -174,15 +182,17 @@ module Foreman
       end
 
       def fire_session(session_id, machine, event, *args)
-        fire(session_id, "session", session_id, machine, event, *args, extra: event == "setMode" ? { "mode" => args[0] } : {})
+        fire(session_id, ["session", session_id], machine, event, *args, extra: event == "setMode" ? { "mode" => args[0] } : {})
       end
 
       # Fires an event on the machine of a resource, keeps the new state, and sends the machine
-      # event. A turn in a final state refuses each event with Cancelled.
-      def fire(session_id, type, id, machine, event, *args, extra: {})
+      # event. `resource` is [type, id]. A turn in a final state refuses each event with Cancelled.
+      def fire(session_id, resource, machine, event, *args, extra: {})
+        type, id = resource
         @lock.synchronize do
+          raise Cancelled, "The turn has ended." if type == "turn" && ended?(@resources.get("turn", id))
+
           record = @resources.find(type, id)
-          raise Cancelled, "The turn has ended." if type == "turn" && FINAL_TURN.include?(record["attributes"]["state"])
 
           machine.state = record["attributes"]["state"]
           machine.fire(event, *args)
@@ -193,27 +203,43 @@ module Foreman
         end
       end
 
+      # A turn that is deleted has ended also.
+      def ended?(turn) = turn.nil? || FINAL_TURN.include?(turn["attributes"]["state"])
+
       def run_agents(turn, session_id, agents, cancel)
         current = turn
         agents.each_with_index do |agent_id, index|
           current = next_turn(current, session_id, agent_id, cancel) if index.positive?
           break unless run_turn(current, session_id, agent_id, cancel) == "done"
 
-          @lock.synchronize do
-            session = @resources.get("session", session_id)
-            if session && busy?(session)
-              fire_session(session_id, Machines::Session.new(session["attributes"]["state"], mode: session["attributes"]["mode"],
-                                                                                             queue: agents.drop(index)), "agentDone")
-            end
-          end
+          agent_done(session_id, agents.drop(index))
         end
       rescue Cancelled
         nil
+      rescue StandardError => e
+        fail_turn(session_id, current, Machines::Turn.new, e)
       ensure
+        end_run(session_id, cancel)
+      end
+
+      # Ends a run: the session stops, unless a stop already did it.
+      def end_run(session_id, cancel)
         @lock.synchronize do
           @signals.delete_if { |_, signal| signal.equal?(cancel) }
           session = @resources.get("session", session_id)
           fire_session(session_id, session_machine(session), "stop") if session && busy?(session) && !cancel.cancelled?
+        end
+      end
+
+      # Tells the session that an agent is done. `queue` has the agents that are left, with the
+      # one that is done first.
+      def agent_done(session_id, queue)
+        @lock.synchronize do
+          session = @resources.get("session", session_id)
+          next unless session && busy?(session)
+
+          machine = Machines::Session.new(session["attributes"]["state"], mode: session["attributes"]["mode"], queue: queue)
+          fire_session(session_id, machine, "agentDone")
         end
       end
 
@@ -225,8 +251,8 @@ module Foreman
                                      "attributes" => { "author" => "agent", "authorId" => agent_id,
                                                        "mode" => previous["attributes"]["mode"] },
                                      "relationships" => {
-                                       "session" => { "data" => { "type" => "session", "id" => session_id } },
-                                       "parent" => { "data" => { "type" => "turn", "id" => previous["id"] } }
+                                       "session" => to_one("session", session_id),
+                                       "parent" => to_one("turn", previous["id"])
                                      }
                                    })
           @signals[turn["id"]] = cancel
@@ -249,36 +275,58 @@ module Foreman
 
       def loop_turn(turn, session_id, agent, cancel)
         machine = Machines::Turn.new
-        fire(session_id, "turn", turn["id"], machine, "stream", extra: { "startedAt" => @resources.now })
-        provider_record = (id = agent.dig("relationships", "provider", "data", "id")) && @resources.get("provider", id)
-        provider = @provider_for.call(agent, provider_record)
+        fire(session_id, ["turn", turn["id"]], machine, "stream", extra: { "startedAt" => @resources.now })
+        provider = @provider_for.call(agent, related_one(agent, "provider", "provider"))
         tools = related(agent, "tools", "tool")
+        run = TurnRun.new(session_id, turn, machine, cancel)
         started = monotonic
         @max_steps.times do
           check_budget(session_id, started)
-          response = chat(provider, agent, session_id, turn, tools, cancel)
-          uses = response["parts"].select { |part| part["type"] == "tool-use" }
-          return finish(session_id, turn, machine) if uses.empty?
-
-          results = uses.map { |use| run_tool(session_id, turn, machine, tools, use, cancel) }
-          @resources.insert("message", { "attributes" => { "role" => "tool", "parts" => results },
-                                         "relationships" => { "turn" => { "data" => { "type" => "turn", "id" => turn["id"] } } } })
+          return finish(session_id, turn, machine) unless step(run, provider, agent, tools)
         end
         raise BudgetSpent, "The turn used its #{@max_steps} steps."
       rescue Cancelled
         "cancelled"
       rescue StandardError => e
-        begin
-          fire(session_id, "turn", turn["id"], machine, "fail", e.message.empty? ? e.class.name : e.message,
-               extra: { "humanKind" => nil, "endedAt" => @resources.now })
-          "error"
-        rescue Cancelled
-          "cancelled"
-        end
+        fail_turn(session_id, turn, machine, e)
+      end
+
+      # One model call and its tool calls. Gives false when the model called no tool.
+      def step(run, provider, agent, tools)
+        uses = chat(run, provider, agent, tools)["parts"].select { |part| part["type"] == "tool-use" }
+        return false if uses.empty?
+
+        store_tool_results(run.turn, uses.map { |use| run_tool(run, tools, use) })
+        true
+      end
+
+      # Fails the turn with the message of the error, and cancels its open tool calls. Gives the
+      # final state of the turn.
+      def fail_turn(session_id, turn, machine, error)
+        cancel_tool_calls(session_id, turn["id"])
+        fire(session_id, ["turn", turn["id"]], machine, "fail", text_of(error),
+             extra: { "humanKind" => nil, "endedAt" => @resources.now })
+        "error"
+      rescue Cancelled
+        "cancelled"
+      end
+
+      # The value of a to-one relationship.
+      def to_one(type, id) = { "data" => { "type" => type, "id" => id } }
+
+      # The resource of a to-one relationship, or nil.
+      def related_one(record, name, type)
+        id = record.dig("relationships", name, "data", "id")
+        id && @resources.get(type, id)
+      end
+
+      def store_tool_results(turn, results)
+        @resources.insert("message", { "attributes" => { "role" => "tool", "parts" => results },
+                                       "relationships" => { "turn" => to_one("turn", turn["id"]) } })
       end
 
       def finish(session_id, turn, machine)
-        fire(session_id, "turn", turn["id"], machine, "finish", extra: { "endedAt" => @resources.now })
+        fire(session_id, ["turn", turn["id"]], machine, "finish", extra: { "endedAt" => @resources.now })
         "done"
       end
 
@@ -299,26 +347,48 @@ module Foreman
       end
 
       # One model call: it writes the assistant message and adds the usage.
-      def chat(provider, agent, session_id, turn, tools, cancel)
+      def chat(run, provider, agent, tools)
+        session_id = run.session_id
+        turn = run.turn
         model = agent["attributes"]["model"]
         request = { "model" => model, "system" => agent["attributes"]["instructions"],
                     "messages" => history(session_id),
                     "tools" => tools.map { |tool| tool["attributes"].slice("name", "description", "inputSchema") } }
         message_id = SecureRandom.uuid
+        response = streamed_chat(run, provider, request, message_id)
+        account(session_id, turn["id"], model, response["usage"])
+        store_message(turn, message_id, response["parts"])
+        response
+      end
+
+      # Calls the provider. When a stop or an error cuts the answer, the store keeps the text that
+      # the clients have.
+      def streamed_chat(run, provider, request, message_id)
+        texts = []
+        traced_chat(run, provider, request, message_id, texts).tap { run.cancel.check! }
+      rescue StandardError
+        text = texts.join
+        kept = !text.empty? && @resources.get("turn", run.turn["id"])
+        store_message(run.turn, message_id, [{ "type" => "text", "text" => text }]) if kept
+        raise
+      end
+
+      # Calls the provider in a `chat` span, and sends the text of the model to the room and to
+      # `texts`.
+      def traced_chat(run, provider, request, message_id, texts)
+        model = request["model"]
         attributes = { Telemetry::OPERATION_NAME => Telemetry::CHAT }
         attributes[Telemetry::REQUEST_MODEL] = model if model
-        response = Telemetry.span(@tracer, "#{Telemetry::CHAT} #{model}".strip, :client, attributes) do |span|
-          provider.chat(request, cancel) do |text|
-            @bridge&.emit(session_id, { "type" => "token.delta", "turn" => turn["id"], "message" => message_id, "text" => text })
+        Telemetry.span(@tracer, "#{Telemetry::CHAT} #{model}".strip, :client, attributes) do |span|
+          provider.chat(request, run.cancel) do |text|
+            texts << text
+            @bridge&.emit(run.session_id,
+                          { "type" => "token.delta", "turn" => run.turn["id"], "message" => message_id, "text" => text })
           end.tap do |answer|
             span.set_attribute(Telemetry::INPUT_TOKENS, answer["usage"]["inputTokens"])
             span.set_attribute(Telemetry::OUTPUT_TOKENS, answer["usage"]["outputTokens"])
           end
         end
-        cancel.check!
-        account(session_id, turn["id"], model, response["usage"])
-        store_message(turn, message_id, response["parts"])
-        response
       end
 
       # The history of the session for the model: the messages of its turns, in order. A
@@ -338,14 +408,21 @@ module Foreman
           history << { "role" => "user", "parts" => message["parts"] } if message["role"] == "user"
           next unless message["role"] == "assistant"
 
-          results = {}
-          while index < messages.length && messages[index]["role"] == "tool"
-            messages[index]["parts"].each { |part| results[part["toolCall"]] = part if part["type"] == "tool-result" }
-            index += 1
-          end
+          results, index = tool_results(messages, index)
           history.concat(assistant_history(message["parts"], results))
         end
         history
+      end
+
+      # The tool-result parts of the tool messages that start at `index`, by tool call, and the
+      # index after them.
+      def tool_results(messages, index)
+        results = {}
+        while index < messages.length && messages[index]["role"] == "tool"
+          messages[index]["parts"].each { |part| results[part["toolCall"]] = part if part["type"] == "tool-result" }
+          index += 1
+        end
+        [results, index]
       end
 
       # One assistant message and the results of its calls, for the model: [] or the assistant
@@ -353,13 +430,7 @@ module Foreman
       def assistant_history(parts, results)
         thinking = parts.select { |part| part["type"] == "thinking" && part["signature"] }
         others = parts.reject { |part| %w[thinking tool-call].include?(part["type"]) }
-        uses = parts.filter_map do |part|
-          next unless part["type"] == "tool-call" && results.key?(part["toolCall"])
-
-          call = @resources.get("tool-call", part["toolCall"])
-          call && { "type" => "tool-use", "id" => call["id"], "name" => call["attributes"]["name"],
-                    "arguments" => call["attributes"]["arguments"] }
-        end
+        uses = parts.filter_map { |part| tool_use_of(part) if part["type"] == "tool-call" && results.key?(part["toolCall"]) }
         return [] if others.empty? && uses.empty?
 
         answer = [{ "role" => "assistant", "parts" => thinking + others + uses }]
@@ -367,9 +438,16 @@ module Foreman
         answer
       end
 
+      # The tool-use part of a tool-call part, or nil when the call is gone.
+      def tool_use_of(part)
+        call = @resources.get("tool-call", part["toolCall"])
+        call && { "type" => "tool-use", "id" => call["id"], "name" => call["attributes"]["name"],
+                  "arguments" => call["attributes"]["arguments"] }
+      end
+
       # Keeps the assistant message. Each tool-use part gets a tool-call resource first.
       def store_message(turn, message_id, parts)
-        turn_ref = { "data" => { "type" => "turn", "id" => turn["id"] } }
+        turn_ref = to_one("turn", turn["id"])
         stored = parts.map do |part|
           next part unless part["type"] == "tool-use"
 
@@ -383,25 +461,32 @@ module Foreman
       def account(session_id, turn_id, model, usage)
         cost = cost_of(model, usage)
         @lock.synchronize do
-          add = lambda do |type, id, steps: false|
-            record = @resources.find(type, id)
-            field = type == "budget" ? "used" : "usage"
-            total = record["attributes"][field] || Resources::NO_USAGE.dup
-            total = total.merge(usage.to_h { |key, value| [key, total[key].to_i + value] })
-            changes = { field => total }
-            if type == "budget"
-              total["costUsd"] += cost
-              total["steps"] += 1 if steps
-            else
-              changes["costUsd"] = (record["attributes"]["costUsd"] || 0) + cost
-            end
-            @resources.patch(type, id, changes)
-          end
-          add.call("turn", turn_id)
-          session = add.call("session", session_id)
+          add_usage("turn", turn_id, usage, cost)
+          session = add_usage("session", session_id, usage, cost)
           budget = budget_of(session)
-          add.call("budget", budget["id"], steps: true) if budget
+          add_usage("budget", budget["id"], usage, cost, steps: true) if budget
         end
+      end
+
+      # Adds the usage and the cost to a turn, a session or a budget. Gives the new record.
+      def add_usage(type, id, usage, cost, steps: false)
+        record = @resources.find(type, id)
+        return add_budget_usage(record, usage, cost, steps) if type == "budget"
+
+        total = summed_usage(record["attributes"]["usage"], usage)
+        @resources.patch(type, id, { "usage" => total, "costUsd" => (record["attributes"]["costUsd"] || 0) + cost })
+      end
+
+      def add_budget_usage(record, usage, cost, steps)
+        total = summed_usage(record["attributes"]["used"], usage)
+        total["costUsd"] += cost
+        total["steps"] += 1 if steps
+        @resources.patch("budget", record["id"], { "used" => total })
+      end
+
+      def summed_usage(current, usage)
+        total = current || Resources::NO_USAGE.dup
+        total.merge(usage.to_h { |key, value| [key, total[key].to_i + value] })
       end
 
       def cost_of(model, usage)
@@ -416,99 +501,148 @@ module Foreman
 
       # Runs one tool call of the model with the approval policy of its tool. Gives the
       # tool-result part.
-      def run_tool(session_id, turn, turn_machine, tools, use, cancel)
+      def run_tool(run, tools, use)
+        session_id = run.session_id
+        turn = run.turn
         tool = tools.find { |candidate| candidate["attributes"]["name"] == use["name"] }
-        relationships = { "turn" => { "data" => { "type" => "turn", "id" => turn["id"] } } }
-        relationships["tool"] = { "data" => { "type" => "tool", "id" => tool["id"] } } if tool
-        call = @resources.insert("tool-call", { "id" => use["toolCall"], "relationships" => relationships,
-                                                "attributes" => { "name" => use["name"], "arguments" => use["arguments"] } })
+        call = insert_tool_call(turn, tool, use)
         id = call["id"]
-        fire(session_id, "turn", turn["id"], turn_machine, "requestTool", id)
-        machine = Machines::ToolCall.new
-        # The check comes before the approval, so nobody approves a call that cannot run.
-        invalid = tool && Schema.tool_arguments_problem(use["name"], tool["attributes"]["inputSchema"], use["arguments"])
-        if invalid
-          fire(session_id, "tool-call", id, machine, "run")
-          fire(session_id, "tool-call", id, machine, "fail", invalid, extra: { "result" => nil, "error" => invalid })
-          result = nil
-          error = invalid
-        elsif approved?(session_id, turn, turn_machine, tool, call, machine, cancel)
-          fire(session_id, "tool-call", id, machine, "run") if machine.state == "proposed"
-          result, error = execute(session_id, turn, tool, call)
-          fire(session_id, "tool-call", id, machine, error ? "fail" : "succeed", *[error].compact,
-               extra: { "result" => result, "error" => error })
-        else
-          result = nil
-          error = machine.reason || "The tool call was denied."
-        end
-        fire(session_id, "turn", turn["id"], turn_machine, "receiveToolResult", id)
+        fire(session_id, ["turn", turn["id"]], run.machine, "requestTool", id)
+        result, error = call_outcome(run, tool, call, use)
+        fire(session_id, ["turn", turn["id"]], run.machine, "receiveToolResult", id)
         { "type" => "tool-result", "toolCall" => id, "result" => result, "error" => error }
       end
 
+      # Checks, approves and runs a call. Gives [result, error message or nil].
+      def call_outcome(run, tool, call, use)
+        machine = Machines::ToolCall.new
+        # The check comes before the approval, so nobody approves a call that cannot run.
+        invalid = tool && Schema.tool_arguments_problem(use["name"], tool["attributes"]["inputSchema"], use["arguments"])
+        return fail_invalid_call(run.session_id, call["id"], machine, invalid) if invalid
+        return run_approved_call(run.session_id, run.turn, tool, call, machine) if approved?(run, tool, call, machine)
+
+        [nil, machine.reason || "The tool call was denied."]
+      end
+
+      def insert_tool_call(turn, tool, use)
+        relationships = { "turn" => to_one("turn", turn["id"]) }
+        relationships["tool"] = to_one("tool", tool["id"]) if tool
+        @resources.insert("tool-call", { "id" => use["toolCall"], "relationships" => relationships,
+                                         "attributes" => { "name" => use["name"], "arguments" => use["arguments"] } })
+      end
+
+      # Fails a call whose arguments are not valid. Gives [nil, error message].
+      def fail_invalid_call(session_id, id, machine, invalid)
+        fire(session_id, ["tool-call", id], machine, "run")
+        fire(session_id, ["tool-call", id], machine, "fail", invalid, extra: { "result" => nil, "error" => invalid })
+        [nil, invalid]
+      end
+
+      # Runs an approved call. Gives [result, error message or nil].
+      def run_approved_call(session_id, turn, tool, call, machine)
+        id = call["id"]
+        fire(session_id, ["tool-call", id], machine, "run") if machine.state == "proposed"
+        result, error = execute(session_id, turn, tool, call)
+        fire(session_id, ["tool-call", id], machine, error ? "fail" : "succeed", *[error].compact,
+             extra: { "result" => result, "error" => error })
+        [result, error]
+      end
+
       # The approval policy: auto runs, deny denies, ask waits for the answer of an approval.
-      def approved?(session_id, turn, turn_machine, tool, call, machine, cancel)
+      def approved?(run, tool, call, machine)
         policy = tool ? tool["attributes"]["approval"] : "deny"
         return true if policy == "auto"
 
         if policy == "deny"
           reason = tool ? "The tool policy denies the call." : "The agent has no tool #{call['attributes']['name']}."
-          fire(session_id, "tool-call", call["id"], machine, "deny", reason)
-          return false
+          return answer_call(run.session_id, call, machine, { approved: false, reason: reason })
         end
-        answer = wait_for_approval(session_id, turn, turn_machine, call, machine, cancel)
-        if answer[:approved]
-          fire(session_id, "tool-call", call["id"], machine, "approve")
-          true
-        else
-          fire(session_id, "tool-call", call["id"], machine, "deny", answer[:reason] || "The user denied the tool call.")
-          false
-        end
+        answer_call(run.session_id, call, machine, wait_for_approval(run, call, machine))
       end
 
-      def wait_for_approval(session_id, turn, turn_machine, call, machine, cancel)
-        queue = Queue.new
-        approval = @lock.synchronize do
-          fire(session_id, "tool-call", call["id"], machine, "requestApproval")
-          record = @resources.insert("approval", {
-                                       "attributes" => { "kind" => "approval", "prompt" => "Run the tool #{call['attributes']['name']}?" },
-                                       "relationships" => { "turn" => { "data" => { "type" => "turn", "id" => turn["id"] } },
-                                                            "toolCall" => { "data" => { "type" => "tool-call", "id" => call["id"] } } }
-                                     })
-          @answers[record["id"]] = { queue: queue, turn: turn["id"] }
-          fire(session_id, "turn", turn["id"], turn_machine, "requestHuman", "approval", extra: { "humanKind" => "approval" })
-          record
+      # Approves or denies the call. Gives true for an approval.
+      def answer_call(session_id, call, machine, answer)
+        if answer[:approved]
+          fire(session_id, ["tool-call", call["id"]], machine, "approve")
+        else
+          fire(session_id, ["tool-call", call["id"]], machine, "deny", answer[:reason] || "The user denied the tool call.")
         end
+        answer[:approved] ? true : false
+      end
+
+      def wait_for_approval(run, call, machine)
+        session_id = run.session_id
+        turn = run.turn
+        queue = Queue.new
+        approval = @lock.synchronize { request_approval(run, call, machine, queue) }
         answer = queue.pop
         @lock.synchronize { @answers.delete(approval["id"]) }
-        raise Cancelled, "The turn was stopped." if answer == :cancelled || cancel.cancelled?
+        raise Cancelled, "The turn was stopped." if answer == :cancelled || run.cancel.cancelled?
 
-        fire(session_id, "turn", turn["id"], turn_machine, "answerHuman", extra: { "humanKind" => nil })
+        fire(session_id, ["turn", turn["id"]], run.machine, "answerHuman", extra: { "humanKind" => nil })
         answer
+      end
+
+      # Makes the approval resource and sets the turn to wait for it. The caller holds the lock.
+      def request_approval(run, call, machine, queue)
+        turn = run.turn
+        fire(run.session_id, ["tool-call", call["id"]], machine, "requestApproval")
+        record = @resources.insert("approval", {
+                                     "attributes" => { "kind" => "approval", "prompt" => "Run the tool #{call['attributes']['name']}?" },
+                                     "relationships" => { "turn" => to_one("turn", turn["id"]),
+                                                          "toolCall" => to_one("tool-call", call["id"]) }
+                                   })
+        @answers[record["id"]] = { queue: queue, turn: turn["id"] }
+        fire(run.session_id, ["turn", turn["id"]], run.machine, "requestHuman", "approval", extra: { "humanKind" => "approval" })
+        record
       end
 
       # Runs the tool. Gives [result, error message or nil].
       def execute(session_id, turn, tool, call)
         name = call["attributes"]["name"]
-        arguments = call["attributes"]["arguments"]
-        execution = tool["attributes"]["execution"]
         attributes = { Telemetry::OPERATION_NAME => Telemetry::EXECUTE_TOOL, Telemetry::TOOL_NAME => name,
-                       Telemetry::TOOL_CALL_ID => call["id"], Telemetry::TOOL_EXECUTION => execution }
+                       Telemetry::TOOL_CALL_ID => call["id"], Telemetry::TOOL_EXECUTION => tool["attributes"]["execution"] }
         Telemetry.span(@tracer, "#{Telemetry::EXECUTE_TOOL} #{name}", :internal, attributes) do
-          case execution
-          when "server"
-            handler = @tools[name]
-            handler ? [handler.call(arguments), nil] : [nil, "The server has no handler for the tool #{name}."]
-          when "webhook"
-            return [nil, "The server has no webhook client."] if @webhooks.nil?
-
-            [@webhooks.call(tool["attributes"]["webhookUrl"],
-                            { "session" => session_id, "turn" => turn["id"], "toolCall" => call["id"], "name" => name,
-                              "arguments" => arguments }), nil]
-          else client_tool(session_id, turn, call)
-          end
+          call_tool(session_id, turn, tool, call).tap { |result, _error| check_json(name, result) }
         end
       rescue StandardError => e
-        [nil, e.message]
+        [nil, text_of(e)]
+      end
+
+      def call_tool(session_id, turn, tool, call)
+        case tool["attributes"]["execution"]
+        when "server" then server_tool(call["attributes"]["name"], call["attributes"]["arguments"])
+        when "webhook" then webhook_tool(session_id, turn, tool, call)
+        else client_tool(session_id, turn, call)
+        end
+      end
+
+      # The store, the clients and the model get the result as JSON.
+      def check_json(name, result)
+        JSON.generate(result)
+      rescue JSON::GeneratorError, EncodingError
+        raise "The result of the tool #{name} is not JSON."
+      end
+
+      # The message of an error as UTF-8. The text of an operating system can have other bytes.
+      def text_of(error)
+        text = error.message.dup
+        text.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
+        text = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
+        text.empty? ? error.class.name : text
+      end
+
+      def server_tool(name, arguments)
+        handler = @tools[name]
+        handler ? [handler.call(arguments), nil] : [nil, "The server has no handler for the tool #{name}."]
+      end
+
+      def webhook_tool(session_id, turn, tool, call)
+        return [nil, "The server has no webhook client."] if @webhooks.nil?
+
+        body = { "session" => session_id, "turn" => turn["id"], "toolCall" => call["id"],
+                 "name" => call["attributes"]["name"], "arguments" => call["attributes"]["arguments"] }
+        [@webhooks.call(tool["attributes"]["webhookUrl"], body), nil]
       end
 
       def client_tool(session_id, turn, call)

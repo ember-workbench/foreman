@@ -2,12 +2,13 @@
 // answer comes back as a remote audio track, and the events go over the `oai-events` data
 // channel. The SDP offer goes to the server over HTTP, and the answer SDP comes back. The
 // session carries its audio itself, so it gives `media` and sends no PCM16.
+import { onAbort } from './abort'
 import { mediaStreamAmplitude, silentAmplitude, switchAmplitude } from './amplitude'
 import type { AmplitudeSource, ClosableAmplitude } from './amplitude'
 import { VoiceHttpError } from './http'
 import { Listeners } from './listeners'
-import { isRecord, messageText, openAIEvent, openAISessionUpdate, openAIText } from './realtime'
-import type { OpenAISessionOptions, RealtimeEvent, RealtimeVoice } from './realtime'
+import { openAIEvent, openAISessionUpdate, openAIText, readMessage } from './realtime'
+import type { Json, OpenAISessionOptions, RealtimeEvent, RealtimeVoice } from './realtime'
 import type { Fetch } from './types'
 
 /** The members of a media stream that the adapter uses. */
@@ -106,6 +107,92 @@ const browserPlay = (stream: MediaStreamLike): (() => void) => {
   }
 }
 
+/** The event of a message of the data channel, or null. */
+function callEvent(message: Json): RealtimeEvent | null {
+  switch (message['type']) {
+    case 'input_audio_buffer.speech_started':
+      // The server cuts the remote audio itself, and sends output_audio_buffer.cleared.
+      return { type: 'speech-started' }
+    case 'response.done':
+      return { type: 'response-done' }
+    case 'output_audio_buffer.started':
+      return { type: 'output-started' }
+    case 'output_audio_buffer.stopped':
+      return { type: 'output-stopped' }
+    case 'output_audio_buffer.cleared':
+      return { type: 'interrupted' }
+    default:
+      return openAIEvent(message)
+  }
+}
+
+/**
+ * Makes the peer connection and the level of the microphone. When one of them fails (no WebRTC,
+ * no audio context), it stops the microphone and closes the connection.
+ */
+function connectionFor(
+  microphone: MediaStreamLike,
+  make: () => PeerConnectionLike,
+  analyse: (stream: MediaStreamLike) => ClosableAmplitude,
+): { pc: PeerConnectionLike; input: ClosableAmplitude } {
+  let pc: PeerConnectionLike | null = null
+  try {
+    pc = make()
+    return { pc, input: analyse(microphone) }
+  } catch (error) {
+    for (const track of microphone.getTracks()) track.stop()
+    pc?.close()
+    throw error
+  }
+}
+
+/** Plays the first remote track of the call, and gives its level. */
+function remoteAudio(
+  pc: PeerConnectionLike,
+  analyse: (stream: MediaStreamLike) => ClosableAmplitude,
+  play: (stream: MediaStreamLike) => () => void,
+): { amplitude: AmplitudeSource; stop: () => void } {
+  let output: ClosableAmplitude | null = null
+  let stopPlay: (() => void) | null = null
+  pc.addEventListener('track', event => {
+    const stream = event.streams[0]
+    if (!stream || output) return
+    output = analyse(stream)
+    stopPlay = play(stream)
+  })
+  return {
+    amplitude: switchAmplitude(() => output ?? silentAmplitude),
+    stop: () => {
+      stopPlay?.()
+      output?.close()
+    },
+  }
+}
+
+/** Sends messages over the channel while it is open. */
+const sendJson = (channel: DataChannelLike) => (message: Json) => {
+  if (channel.readyState === 'open') channel.send(JSON.stringify(message))
+}
+
+/** Resolves when the channel opens. `end` runs when the channel closes or the signal aborts. */
+function channelOpened(
+  channel: DataChannelLike,
+  signal: AbortSignal | undefined,
+  end: () => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    channel.addEventListener('open', () => resolve())
+    channel.addEventListener('close', () => {
+      reject(new Error('The realtime data channel closed before it opened'))
+      end()
+    })
+    onAbort(signal, () => {
+      reject(signal?.reason)
+      end()
+    })
+  })
+}
+
 /** OpenAI Realtime over WebRTC, with server voice detection and barge-in. */
 export function openAIRealtimeWebRTC(options: OpenAIRealtimeWebRTCOptions): RealtimeVoice {
   const fetch = options.fetch ?? globalThis.fetch
@@ -115,14 +202,24 @@ export function openAIRealtimeWebRTC(options: OpenAIRealtimeWebRTCOptions): Real
     options.getUserMedia ?? (constraints => navigator.mediaDevices.getUserMedia(constraints))
   const analyse = options.analyse ?? browserAnalyse()
   const play = options.play ?? browserPlay
+  /** Posts the SDP offer, and gives the SDP answer of the server. */
+  const answerOf = async (offer: string, signal: AbortSignal | undefined): Promise<string> => {
+    const response = await fetch(url, {
+      method: 'POST',
+      body: offer,
+      headers: { Authorization: `Bearer ${options.apiKey}`, 'Content-Type': 'application/sdp' },
+      ...(signal && { signal }),
+    })
+    const sdp = await response.text()
+    if (!response.ok) throw new VoiceHttpError(response.status, sdp, url)
+    return sdp
+  }
   return {
     async connect({ signal } = {}) {
       const microphone = await getUserMedia({ audio: true })
-      const pc = makeConnection()
+      const { pc, input } = connectionFor(microphone, makeConnection, analyse)
       const events = new Listeners<RealtimeEvent>()
-      const input = analyse(microphone)
-      let output: ClosableAmplitude | null = null
-      let stopPlay: (() => void) | null = null
+      const remote = remoteAudio(pc, analyse, play)
       let closed = false
       /** The answer that the server makes now, between response.created and response.done. */
       let responseActive = false
@@ -131,87 +228,38 @@ export function openAIRealtimeWebRTC(options: OpenAIRealtimeWebRTCOptions): Real
         if (closed) return
         closed = true
         for (const track of microphone.getTracks()) track.stop()
-        stopPlay?.()
-        output?.close()
+        remote.stop()
         input.close()
         pc.close()
       }
+      const end = () => {
+        if (closed) return
+        release()
+        events.emit({ type: 'close' })
+        events.clear()
+      }
 
-      pc.addEventListener('track', event => {
-        const stream = event.streams[0]
-        if (!stream || output) return
-        output = analyse(stream)
-        stopPlay = play(stream)
-      })
       for (const track of microphone.getTracks()) pc.addTrack(track, microphone)
       // The data channel must exist before the offer, or the SDP has no data channel.
       const channel = pc.createDataChannel('oai-events')
-      const send = (message: Record<string, unknown>) => {
-        if (channel.readyState === 'open') channel.send(JSON.stringify(message))
-      }
-      const opened = new Promise<void>((resolve, reject) => {
-        channel.addEventListener('open', () => resolve())
-        channel.addEventListener('close', () => {
-          reject(new Error('The realtime data channel closed before it opened'))
-          if (closed) return
-          release()
-          events.emit({ type: 'close' })
-          events.clear()
-        })
-      })
+      const send = sendJson(channel)
+      const opened = channelOpened(channel, signal, end)
       // A failure before the answer closes the channel; `connect` gives that failure instead.
       opened.catch(() => undefined)
       channel.addEventListener('message', event =>
-        messageText(event.data, text => {
-          let message: unknown
-          try {
-            message = JSON.parse(text)
-          } catch {
-            return events.emit({
-              type: 'error',
-              message: 'The server sent a message that is not JSON',
-            })
-          }
-          if (!isRecord(message)) return
-          switch (message['type']) {
-            case 'input_audio_buffer.speech_started':
-              // The server cuts the remote audio itself, and sends output_audio_buffer.cleared.
-              return events.emit({ type: 'speech-started' })
-            case 'response.created':
-              responseActive = true
-              return
-            case 'response.done':
-              responseActive = false
-              return events.emit({ type: 'response-done' })
-            case 'output_audio_buffer.started':
-              return events.emit({ type: 'output-started' })
-            case 'output_audio_buffer.stopped':
-              return events.emit({ type: 'output-stopped' })
-            case 'output_audio_buffer.cleared':
-              return events.emit({ type: 'interrupted' })
-            default: {
-              const mapped = openAIEvent(message)
-              if (mapped) events.emit(mapped)
-            }
-          }
+        readMessage(event.data, events, message => {
+          if (message['type'] === 'response.created') responseActive = true
+          if (message['type'] === 'response.done') responseActive = false
+          const mapped = callEvent(message)
+          if (mapped) events.emit(mapped)
         }),
       )
-      signal?.addEventListener('abort', release, { once: true })
 
       try {
+        signal?.throwIfAborted()
         const offer = await pc.createOffer()
         await pc.setLocalDescription(offer)
-        const response = await fetch(url, {
-          method: 'POST',
-          body: offer.sdp ?? '',
-          headers: {
-            Authorization: `Bearer ${options.apiKey}`,
-            'Content-Type': 'application/sdp',
-          },
-          ...(signal && { signal }),
-        })
-        const sdp = await response.text()
-        if (!response.ok) throw new VoiceHttpError(response.status, sdp, url)
+        const sdp = await answerOf(offer.sdp ?? '', signal)
         await pc.setRemoteDescription({ type: 'answer', sdp })
         await opened
       } catch (error) {
@@ -220,14 +268,10 @@ export function openAIRealtimeWebRTC(options: OpenAIRealtimeWebRTCOptions): Real
       }
       send(openAISessionUpdate(options))
 
-      const media: { input: AmplitudeSource; output: AmplitudeSource } = {
-        input,
-        output: switchAmplitude(() => output ?? silentAmplitude),
-      }
       return {
         // The microphone track carries the audio, so `sendAudio` sends nothing.
         inputRate: 0,
-        media,
+        media: { input, output: remote.amplitude },
         on: listener => events.add(listener),
         sendAudio: () => {},
         sendText: text => openAIText(text).forEach(send),
@@ -235,12 +279,7 @@ export function openAIRealtimeWebRTC(options: OpenAIRealtimeWebRTCOptions): Real
           if (responseActive) send({ type: 'response.cancel' })
           send({ type: 'output_audio_buffer.clear' })
         },
-        close: () => {
-          if (closed) return
-          release()
-          events.emit({ type: 'close' })
-          events.clear()
-        },
+        close: end,
       }
     },
   }

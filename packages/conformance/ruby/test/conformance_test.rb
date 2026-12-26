@@ -75,6 +75,14 @@ class ConformanceTest < Minitest::Test
     events["invalid"].each { |row| assert_kind_of String, row["path"], row["name"] }
   end
 
+  def test_an_id_with_a_line_end_and_null_headers_are_problems
+    request = { "method" => "GET", "path" => "/foreman/tools", "headers" => nil }
+    step = { "request" => request, "expect" => { "status" => 200, "headers" => nil } }
+    test_case = { "id" => "a\n", "title" => "t", "covers" => ["errors"], "steps" => [step] }
+    assert_equal ["id must be a lower-case name", "steps[0].request.headers must be an object",
+                  "steps[0].expect.headers must be an object"], ForemanConformance.check_case(test_case)
+  end
+
   def test_a_poll_step_must_be_a_boolean
     good = { "id" => "x", "title" => "t", "covers" => ["version"],
              "steps" => [{ "poll" => true, "request" => { "method" => "GET", "path" => "/v" }, "expect" => { "status" => 200 } }] }

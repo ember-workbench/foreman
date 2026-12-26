@@ -232,6 +232,25 @@ describe('clipSpeechToText with endOnSilence', () => {
   })
 })
 
+describe('clipSpeechToText with a signal', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  it('stops the watch of the pauses when the signal aborts', async () => {
+    const { microphone, transcriber } = clipMicrophone()
+    const abort = new AbortController()
+    const stt = clipSpeechToText({
+      microphone,
+      transcriber,
+      endOnSilence: { ms: 1000, level: 0.1 },
+    })
+    await stt.listen({ signal: abort.signal })
+    expect(vi.getTimerCount()).toBe(1)
+    abort.abort()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
 describe('clipTextToSpeech', () => {
   it('makes a clip and plays it', async () => {
     const played: Blob[] = []
@@ -269,5 +288,20 @@ describe('wasmTranscriber', () => {
     expect(await transcriber.transcribe(clip)).toBe('16000 samples')
     expect(await transcriber.transcribe(clip)).toBe('16000 samples')
     expect(loads).toBe(1)
+  })
+
+  it('loads the model again after a load that failed', async () => {
+    let loads = 0
+    const transcriber = wasmTranscriber({
+      load: async () => {
+        loads += 1
+        if (loads === 1) throw new Error('The network is down')
+        return { transcribe: async () => 'hello' }
+      },
+      decode: async () => new Float32Array(1),
+    })
+    await expect(transcriber.transcribe(clip)).rejects.toThrow('The network is down')
+    expect(await transcriber.transcribe(clip)).toBe('hello')
+    expect(loads).toBe(2)
   })
 })

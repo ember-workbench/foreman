@@ -72,6 +72,23 @@ describe('webSpeechRecognition', () => {
     await expect(session.stop()).rejects.toThrow('not-allowed')
   })
 
+  it('gives the text when the browser heard no more speech', async () => {
+    const recognition = new FakeRecognition()
+    const session = await webSpeechRecognition({ recognition: () => recognition }).listen()
+    recognition.onerror?.({ error: 'no-speech' })
+    recognition.onend?.()
+    expect(await session.stop()).toBe(RECORDED_PHRASE)
+  })
+
+  it('aborts when the signal aborted before it listens', async () => {
+    const recognition = new FakeRecognition()
+    await webSpeechRecognition({ recognition: () => recognition }).listen({
+      signal: AbortSignal.abort(),
+    })
+    expect(recognition.started).toBe(true)
+    expect(recognition.aborted).toBe(true)
+  })
+
   it('aborts on cancel', async () => {
     const recognition = new FakeRecognition()
     const session = await webSpeechRecognition({ recognition: () => recognition }).listen()
@@ -135,6 +152,14 @@ describe('webSpeechSynthesis', () => {
     const tts = webSpeechSynthesis({ synthesis: fake.synthesis, utterance: fake.utterance })
     const playback = await tts.speak('Hello')
     playback.stop()
+    await playback.done
+    expect(fake.cancelled()).toBe(1)
+  })
+
+  it('cancels the speech when the signal aborted before it speaks', async () => {
+    const fake = fakeSynthesis()
+    const tts = webSpeechSynthesis({ synthesis: fake.synthesis, utterance: fake.utterance })
+    const playback = await tts.speak('Hello', { signal: AbortSignal.abort() })
     await playback.done
     expect(fake.cancelled()).toBe(1)
   })

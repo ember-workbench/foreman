@@ -33,8 +33,9 @@ export function check(
 const quoted = (needle: string | RegExp) =>
   typeof needle === 'string' ? JSON.stringify(needle) : String(needle)
 
+// `search` starts at the beginning each time. `test` keeps its place in a pattern with the flag g.
 const matches = (text: string, needle: string | RegExp) =>
-  typeof needle === 'string' ? text.includes(needle) : needle.test(text)
+  typeof needle === 'string' ? text.includes(needle) : text.search(needle) !== -1
 
 const theText = (run: CaseRun) => `The text is ${JSON.stringify(run.text)}.`
 

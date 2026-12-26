@@ -52,6 +52,8 @@ const contentText = (content: unknown): JsonValue =>
           .join('')
       : ''
 
+const runError = (message: string) => new Error(message || 'The AG-UI run failed.')
+
 interface OpenCall {
   id: string
   name: string
@@ -80,6 +82,8 @@ export function toolMessages(
 export class RunState {
   readonly assistant = { text: '', calls: [] as AgUiToolCall[] }
   interrupts: readonly Interrupt[] = []
+  /** True after `RUN_FINISHED`. A stream that ends before it was cut. */
+  finished = false
   readonly #open = new Map<string, OpenCall>()
   #chunkCall: string | null = null
   readonly #turn: AgentTurn
@@ -126,6 +130,7 @@ export class RunState {
   }
 
   *#finished(data: Extract<AgUiEvent, { type: typeof EventType.RUN_FINISHED }>) {
+    this.finished = true
     const usage = usageOf(data.usage)
     if (usage) yield* this.#turn.usage(usage)
     if (data.outcome?.type === 'interrupt') this.interrupts = data.outcome.interrupts
@@ -145,14 +150,29 @@ export class RunState {
       case EventType.TEXT_MESSAGE_CHUNK:
         yield* this.#text(data.delta)
         break
+      case EventType.RUN_ERROR:
+        throw runError(data.message)
+      case EventType.RUN_FINISHED:
+        yield* this.#finished(data)
+        break
+      default:
+        yield* this.#handleCall(data)
+    }
+  }
+
+  #addArguments(id: string, delta: string) {
+    const call = this.#open.get(id)
+    if (call) call.args += delta
+  }
+
+  *#handleCall(data: AgUiEvent): Generator<AgentEvent, void> {
+    switch (data.type) {
       case EventType.TOOL_CALL_START:
         this.#openCall(data.toolCallId, data.toolCallName)
         break
-      case EventType.TOOL_CALL_ARGS: {
-        const call = this.#open.get(data.toolCallId)
-        if (call) call.args += data.delta
+      case EventType.TOOL_CALL_ARGS:
+        this.#addArguments(data.toolCallId, data.delta)
         break
-      }
       case EventType.TOOL_CALL_END:
         yield* this.#endCall(data.toolCallId)
         break
@@ -164,11 +184,6 @@ export class RunState {
           ok: true,
           value: contentText(data.content),
         })
-        break
-      case EventType.RUN_ERROR:
-        throw new Error(data.message || 'The AG-UI run failed.')
-      case EventType.RUN_FINISHED:
-        yield* this.#finished(data)
         break
     }
   }

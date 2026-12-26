@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ProviderMessage } from '@foreman-ts/protocol'
 import { ScriptedAgent } from '@foreman-ts/core/contract'
 import { ToolRouter } from '@foreman-ts/core'
-import type { AgentEvent } from '@foreman-ts/core'
+import type { Agent, AgentEvent } from '@foreman-ts/core'
 import {
   HashEmbedder,
   InMemoryMemoryStore,
@@ -198,5 +198,89 @@ describe('withMemory', () => {
     await collect(quiet.run({ turnId: 'tq', history: [user('Hello there')] }))
     const hits = await store.search('Hello there Hi', { scope: { user: 'u1' }, limit: 10 })
     expect(hits.map(h => h.memory.id).sort()).toEqual(['dog', 'tea'])
+  })
+
+  it('keeps the session of the wrapped agent, and closes it', async () => {
+    const store = await seeded()
+    let closed = 0
+    const inner = new ScriptedAgent('helper', [[{ text: 'Hi.' }]])
+    const kept: Agent = {
+      name: 'cli',
+      perSession: true,
+      run: (input, options) => inner.run(input, options),
+      close: () => void (closed += 1),
+    }
+    const agent = withMemory(kept, { store, scope: { user: 'u1' } })
+    expect(agent.perSession).toBe(true)
+    await agent.close?.()
+    expect(closed).toBe(1)
+    const plain = withMemory(inner, { store, scope: { user: 'u1' } })
+    expect(plain.perSession).not.toBe(true)
+    expect(plain.close).toBeUndefined()
+  })
+
+  it('gives the done event also when the write into memory fails, then throws', async () => {
+    const store = await seeded()
+    store.add = () => Promise.reject(new Error('The embedder is down.'))
+    const agent = withMemory(new ScriptedAgent('a', [[{ text: 'Hi.' }]]), {
+      store,
+      scope: { user: 'u1' },
+    })
+    const seen: AgentEvent[] = []
+    await expect(
+      (async () => {
+        for await (const event of agent.run({ turnId: 't1', history: [user('Hello')] }))
+          seen.push(event)
+      })(),
+    ).rejects.toThrow('The embedder is down.')
+    expect(seen.at(-1)).toMatchObject({ type: 'done', result: { state: 'done' } })
+  })
+
+  /** A store that keeps the options of each call, and finds nothing. */
+  function spyStore() {
+    const searches: unknown[][] = []
+    const adds: unknown[][] = []
+    const store: MemoryStore = {
+      search: async (...args) => (searches.push(args), []),
+      add: async (...args) => (adds.push(args), []),
+      delete: async () => false,
+      clear: async () => 0,
+    }
+    return { store, searches, adds }
+  }
+
+  it('searches with the options of the host and the signal of the run', async () => {
+    const { store, searches, adds } = spyStore()
+    const { signal } = new AbortController()
+    const full = withMemory(new ScriptedAgent('a', [[{ text: 'Hi.' }]]), {
+      store,
+      scope: input => ({ session: input.turnId }),
+      limit: 2,
+      minScore: 0.4,
+    })
+    await collect(full.run({ turnId: 't1', history: [user('Hello')] }, { signal }))
+    expect(searches).toStrictEqual([
+      ['Hello', { scope: { session: 't1' }, limit: 2, minScore: 0.4, signal }],
+    ])
+    expect(adds[0][1]).toStrictEqual({ signal })
+    const small = withMemory(new ScriptedAgent('a', [[{ text: 'Hi.' }]]), { store, scope: {} })
+    await collect(small.run({ turnId: 't2', history: [user('Hello')] }))
+    expect(searches[1]).toStrictEqual(['Hello', { scope: {}, limit: 5 }])
+    expect(adds[1][1]).toStrictEqual({})
+  })
+
+  it('does not search for a turn with no user text, and writes only the answer', async () => {
+    const { store, searches, adds } = spyStore()
+    const agent = withMemory(new ScriptedAgent('a', [[{ text: 'Hi.' }], [{ text: 'Hi.' }]]), {
+      store,
+      scope: {},
+    })
+    await collect(agent.run({ turnId: 't1', history: [assistant('Hello')] }))
+    await collect(agent.run({ turnId: 't2', history: [user(' ')] }))
+    expect(searches).toEqual([])
+    expect(adds.map(([inputs]) => (inputs as { id: string }[]).map(input => input.id))).toEqual([
+      ['t1:0'],
+      ['t2:1'],
+    ])
   })
 })

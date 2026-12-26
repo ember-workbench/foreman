@@ -75,7 +75,7 @@ describe('toOllamaBody', () => {
       },
       { keepAlive: '10m', options: { num_ctx: 8192 } },
     )
-    expect(body).toEqual({
+    expect(body).toStrictEqual({
       model: 'qwen3',
       stream: true,
       keep_alive: '10m',
@@ -101,11 +101,28 @@ describe('toOllamaBody', () => {
   })
 
   it('leaves out the options, the tools and keep-alive when there are none', () => {
-    expect(toOllamaBody(request, {})).toEqual({
+    expect(toOllamaBody(request, {})).toStrictEqual({
       model: 'llama3.2',
       stream: true,
       messages: [{ role: 'user', content: 'Hi' }],
     })
+  })
+})
+
+describe('toOllamaBody, for one message', () => {
+  const messagesOf = (message: ProviderRequest['messages'][number]) =>
+    toOllamaBody({ model: 'm', messages: [message] }, {}).messages
+
+  it('gives an assistant message with no calls, and an image with no text', () => {
+    expect(
+      messagesOf({ role: 'assistant', content: [{ type: 'text', text: 'Hi' }] }),
+    ).toStrictEqual([{ role: 'assistant', content: 'Hi' }])
+    expect(
+      messagesOf({
+        role: 'user',
+        content: [{ type: 'image', mediaType: 'image/png', data: 'iVBOR' }],
+      }),
+    ).toStrictEqual([{ role: 'user', content: '', images: ['iVBOR'] }])
   })
 })
 
@@ -195,8 +212,9 @@ describe('parseOllamaStream', () => {
   })
 
   it('reads empty arguments of a tool call as an empty object', async () => {
-    for (const args of ['""', 'null'])
-      expect((await parse(toolLine(args), '{"done":true}'))[0]).toEqual({
+    const none = '{"message":{"tool_calls":[{"function":{"name":"time"}}]},"done":false}'
+    for (const line of [toolLine('""'), toolLine('null'), none])
+      expect((await parse(line, '{"done":true}'))[0]).toEqual({
         type: 'tool-call',
         id: 'new',
         name: 'time',
@@ -211,6 +229,24 @@ describe('parseOllamaStream', () => {
         { type: 'error', message },
         { type: 'finish', reason: 'error' },
       ])
+  })
+
+  it('stops at the first bad call, and gives the calls before it', async () => {
+    const calls =
+      '[{"function":{"name":"a","arguments":{}}},{"function":{"name":"b","arguments":5}}'
+    const line = `{"message":{"tool_calls":${calls},{"function":{"name":"c"}}]},"done":false}`
+    expect(await parse(line, '{"done":true}')).toEqual([
+      { type: 'tool-call', id: 'new', name: 'a', arguments: {} },
+      { type: 'error', message: 'The arguments of the tool call b are not JSON.' },
+      { type: 'finish', reason: 'error' },
+    ])
+  })
+
+  it('skips a null line', async () => {
+    expect((await parse('null', '{"done":true}')).at(-1)).toEqual({
+      type: 'finish',
+      reason: 'stop',
+    })
   })
 
   it('skips a line that is not an object, and an item that is not an object', async () => {
@@ -253,6 +289,33 @@ describe('OllamaProvider models', () => {
       total: 2019377376,
       completed: 1009688688,
     })
+  })
+
+  it('skips a line of a pull that is not an object, and gives only the known fields', async () => {
+    const recorded = new RecordedFetch([
+      { body: 'null\n{"status":"a","total":"x"}\n{"status":"success"}\n' },
+      { body: '{"error":{"code":1}}\n' },
+    ])
+    const provider = new OllamaProvider({ fetch: recorded.fetch })
+    expect(await collect(provider.pull('m'))).toStrictEqual([
+      { status: 'a' },
+      { status: 'success' },
+    ])
+    await expect(collect(provider.pull('m'))).rejects.toThrow('{"code":1}')
+  })
+
+  it('throws when the server ends a pull before its last line', async () => {
+    const recorded = new RecordedFetch([{ body: '{"status":"pulling manifest"}\n' }])
+    const provider = new OllamaProvider({ fetch: recorded.fetch })
+    const seen: string[] = []
+    await expect(
+      (async () => {
+        for await (const progress of provider.pull('m')) seen.push(progress.status)
+      })(),
+    ).rejects.toThrow('The pull of m stopped before the end.')
+    expect(seen).toEqual(['pulling manifest'])
+    const noBody = new OllamaProvider({ fetch: async () => new Response(null) })
+    await expect(collect(noBody.pull('m'))).rejects.toThrow('The pull of m stopped before the end.')
   })
 
   it('throws when a pull fails', async () => {

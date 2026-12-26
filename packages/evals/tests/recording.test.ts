@@ -150,6 +150,52 @@ describe('the recording format', () => {
     expect(() => parseRecording(bad)).toThrow('exchanges[0].chunks[0].type')
   })
 
+  it('reads each kind of chunk and of message part', () => {
+    const full: Recording = {
+      ...recording,
+      exchanges: [
+        {
+          provider: 'p',
+          request: {
+            model: 'm',
+            messages: [
+              { role: 'user', content: [{ type: 'image', mediaType: 'image/png', data: 'AA' }] },
+              {
+                role: 'assistant',
+                content: [{ type: 'tool-call', id: 'c1', name: 'f', arguments: { a: [1] } }],
+              },
+              {
+                role: 'user',
+                content: [{ type: 'tool-result', id: 'c1', result: 'no', isError: true }],
+              },
+            ],
+          },
+          chunks: [
+            { type: 'tool-call', id: 'c1', name: 'f', arguments: { a: null } },
+            { type: 'usage', inputTokens: 1, outputTokens: 2, cacheReadTokens: 3 },
+            { type: 'error', message: 'Slow down.', retryAfterMs: 5 },
+            { type: 'finish', reason: 'error' },
+          ],
+        },
+      ],
+    }
+    expect(parseRecording(stringifyRecording(full))).toStrictEqual(full)
+  })
+
+  it('refuses a finish chunk with an unknown reason, and an unknown message part', () => {
+    const withExchange = (exchange: object) => ({
+      ...recording,
+      exchanges: [{ provider: 'p', request: request('x'), chunks: [], ...exchange }],
+    })
+    expect(() =>
+      parseRecording(withExchange({ chunks: [{ type: 'finish', reason: 'bored' }] })),
+    ).toThrow('exchanges[0].chunks[0].reason must be one of stop')
+    const messages = [{ role: 'user', content: [{ type: 'video' }] }]
+    expect(() => parseRecording(withExchange({ request: { model: 'm', messages } }))).toThrow(
+      'messages[0].content[0].type must be text, tool-call, tool-result, image or thinking',
+    )
+  })
+
   it('refuses a request with no model', () => {
     const bad = {
       ...recording,
@@ -230,6 +276,28 @@ describe('ReplayProvider', () => {
     await expect(
       chunksOf(replay.stream(request('x'), { signal: controller.signal })),
     ).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('stops before the first request and between two chunks when the signal aborts', async () => {
+    const controller = new AbortController()
+    const sleeps: number[] = []
+    const provider = new ReplayProvider(two, {
+      chunkDelayMs: 5,
+      sleep: async ms => {
+        sleeps.push(ms)
+        controller.abort()
+      },
+    })
+    const read = async () => {
+      for await (const chunk of provider.stream(request('one'), { signal: controller.signal }))
+        throw new Error(`a chunk came: ${chunk.type}`)
+    }
+    await expect(read()).rejects.toMatchObject({ name: 'AbortError' })
+    expect(sleeps).toEqual([5])
+    expect(provider.remaining).toBe(1)
+    // The signal is aborted now: the request takes no exchange.
+    await expect(read()).rejects.toMatchObject({ name: 'AbortError' })
+    expect(provider.remaining).toBe(1)
   })
 
   it('throws an AbortError after the chunks of a stopped exchange', async () => {

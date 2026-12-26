@@ -101,6 +101,67 @@ describe('browserMicrophone', () => {
     expect(stopped).toEqual(['track'])
     expect(log).toContain('mic disconnect')
   })
+
+  it('stops the track when the browser cannot record', async () => {
+    const { context, log } = fakeContext()
+    const { stream, stopped } = fakeStream()
+    const microphone = browserMicrophone({
+      getUserMedia: async () => stream,
+      context: () => context,
+      recorder: () => {
+        throw new Error('No recorder')
+      },
+    })
+    await expect(microphone.record()).rejects.toThrow('No recorder')
+    expect(stopped).toEqual(['track'])
+    expect(log).toContain('close')
+  })
+
+  it('stops the track when the recorder does not start', async () => {
+    const { context, log } = fakeContext()
+    const { stream, stopped } = fakeStream()
+    const recorder = new FakeRecorder()
+    recorder.start = () => {
+      throw new Error('No codec')
+    }
+    const microphone = browserMicrophone({
+      getUserMedia: async () => stream,
+      context: () => context,
+      recorder: () => recorder,
+    })
+    await expect(microphone.record()).rejects.toThrow('No codec')
+    expect(stopped).toEqual(['track'])
+    expect(log).toContain('close')
+  })
+
+  it('stops the track when the browser gives no audio context', async () => {
+    const { stream, stopped } = fakeStream()
+    const microphone = browserMicrophone({
+      getUserMedia: async () => stream,
+      context: () => {
+        throw new Error('No context')
+      },
+      recorder: () => new FakeRecorder(),
+    })
+    await expect(microphone.record()).rejects.toThrow('No context')
+    expect(stopped).toEqual(['track'])
+  })
+
+  it('closes the context one time when the signal aborts after the stop', async () => {
+    const { context, log } = fakeContext()
+    const { stream } = fakeStream()
+    const abort = new AbortController()
+    const microphone = browserMicrophone({
+      getUserMedia: async () => stream,
+      context: () => context,
+      recorder: () => new FakeRecorder(),
+    })
+    const recording = await microphone.record({ signal: abort.signal })
+    await recording.stop()
+    abort.abort()
+    recording.cancel()
+    expect(log.filter(line => line === 'close')).toHaveLength(1)
+  })
 })
 
 describe('browserPlayer', () => {
@@ -112,6 +173,19 @@ describe('browserPlayer', () => {
     expect(playback.amplitude.level()).toBeGreaterThan(0.9)
     playback.stop()
     await playback.done
+  })
+
+  it('stops a clip when the signal aborted while the clip decoded', async () => {
+    const { context, log } = fakeContext()
+    const abort = new AbortController()
+    const playing = browserPlayer({ context: () => context }).play(new Blob(['x']), {
+      signal: abort.signal,
+    })
+    abort.abort()
+    await (
+      await playing
+    ).done
+    expect(log.filter(line => line === 'stop')).toHaveLength(1)
   })
 })
 
@@ -132,6 +206,24 @@ describe('browserPcmPlayer', () => {
     sources[1]?.end()
     expect(idle).toBe(1)
     expect(player.playing).toBe(false)
+  })
+
+  it('counts all of the answer when each chunk played', () => {
+    const { context, sources } = fakeContext()
+    const player = browserPcmPlayer({ context: () => context })
+    expect(player.playedMs()).toBe(0)
+    context.currentTime = 1
+    player.enqueue(new Int16Array(2400), 24000)
+    context.currentTime = 1.1
+    sources[0]?.end()
+    context.currentTime = 5
+    expect(player.playedMs()).toBeCloseTo(100)
+    player.enqueue(new Int16Array(2400), 24000)
+    context.currentTime = 5.05
+    expect(player.playedMs()).toBeCloseTo(50)
+    sources[1]?.end()
+    player.clear()
+    expect(player.playedMs()).toBe(0)
   })
 
   it('clears the chunks that wait (barge-in)', () => {
@@ -173,6 +265,52 @@ describe('browserPcmMicrophone', () => {
     ports[0]?.onmessage?.({ data: Float32Array.from([0, 1, -1]) })
     expect(Array.from(chunks[0] ?? [])).toEqual([0, 32767, -32768])
     capture.stop()
+    expect(stopped).toEqual(['track'])
+  })
+
+  it('stops the track when the worklet does not load', async () => {
+    const { context, log } = fakeContext()
+    const { stream, stopped } = fakeStream()
+    const microphone = browserPcmMicrophone({
+      getUserMedia: async () => stream,
+      context: () => ({
+        ...context,
+        audioWorklet: {
+          addModule: async () => {
+            throw new Error('The policy blocks the module')
+          },
+        },
+      }),
+    })
+    await expect(microphone.start(16000, () => {})).rejects.toThrow('The policy blocks')
+    expect(stopped).toEqual(['track'])
+    expect(log).toContain('close')
+  })
+
+  it('stops the track when the browser gives no context at the rate', async () => {
+    const { stream, stopped } = fakeStream()
+    const microphone = browserPcmMicrophone({
+      getUserMedia: async () => stream,
+      context: () => {
+        throw new Error('No such rate')
+      },
+    })
+    await expect(microphone.start(16000, () => {})).rejects.toThrow('No such rate')
+    expect(stopped).toEqual(['track'])
+  })
+
+  it('closes the context one time when it stops two times', async () => {
+    const { context, log } = fakeContext()
+    const { stream, stopped } = fakeStream()
+    const microphone = browserPcmMicrophone({
+      getUserMedia: async () => stream,
+      context: () => ({ ...context, audioWorklet: { addModule: async () => {} } }),
+      worklet: () => ({ port: { onmessage: null }, connect: () => {}, disconnect: () => {} }),
+    })
+    const capture = await microphone.start(16000, () => {})
+    capture.stop()
+    capture.stop()
+    expect(log.filter(line => line === 'close')).toHaveLength(1)
     expect(stopped).toEqual(['track'])
   })
 

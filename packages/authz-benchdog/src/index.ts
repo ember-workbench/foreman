@@ -1,11 +1,10 @@
 // The optional Benchdog Authz adapter of the Foreman `authorize` hook (ADR 0074). It gives an
 // `Authorize` function of `@foreman-ts/server` from a Benchdog Authz object.
 //
-// `@benchdog-ts/authz` is not on npm, and the Benchdog packages on npm (`@benchdog-ts/ember`,
-// `@benchdog-ts/core` 0.4.0) are feature flags with no authorization types. So the adapter takes
-// the Authz object by injection, on the small structural type `BenchdogAuthz` below. THE SHAPE OF
-// `BenchdogAuthz` IS A GUESS until `@benchdog-ts/authz` is on npm. Then this file checks the type
-// against the real package, and changes to fit it.
+// The adapter takes the Authz object by injection, on the small structural type `BenchdogAuthz`
+// below. `@benchdog-ts/authz` 0.9.0 is on npm now, but no one has checked this adapter against
+// it. Thus THE SHAPE OF `BenchdogAuthz` IS STILL A GUESS. A later change checks the type against
+// the real package, and changes it to fit.
 import type { ResourceType } from '@foreman-ts/protocol'
 import type { Action, Authorize, Principal } from '@foreman-ts/server'
 

@@ -16,7 +16,7 @@ CLIENT_TYPES = ["tool.result"]
 NOTIFICATION_KINDS = ["run-done", "approval-needed", "error"]
 TURN_MODES = ["strict", "round-robin", "moderator", "handoff"]
 HUMAN_KINDS = ["approval", "form", "choice"]
-ISO_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$")
+ISO_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})\Z")
 MAX_SAFE_INTEGER = 2**53 - 1
 
 # The events of each machine, with the type of each argument (ADR 0003, ADR 0013).
@@ -62,7 +62,10 @@ def _no_constant(name):
 
 def loads(text):
     """JSON.parse of JavaScript: NaN and Infinity are not JSON."""
-    return json.loads(text, parse_constant=_no_constant)
+    try:
+        return json.loads(text, parse_constant=_no_constant)
+    except RecursionError as error:
+        raise ValueError("The JSON is nested too deep") from error
 
 
 class _Failure(Exception):
@@ -96,16 +99,23 @@ def _check_argument(kind, value, path):
     return None if ok(value) else f"{path} must be {text}"
 
 
+def _count_problem(event, kinds, args):
+    required = len([kind for kind in kinds if kind != "name?"])
+    if required <= len(args) <= len(kinds):
+        return None
+    count = str(required) if required == len(kinds) else f"{required} to {len(kinds)}"
+    return f"{event} takes {count} arguments, not {len(args)}"
+
+
 def check_machine_event(machine, event, args):
     """Checks the name and the arguments of a machine event. Gives None, or the problem."""
     events = MACHINES[machine]
     if event not in events:
         return f"{machine} has no event {event}"
     kinds = events[event]
-    required = len([kind for kind in kinds if kind != "name?"])
-    if len(args) < required or len(args) > len(kinds):
-        count = str(required) if required == len(kinds) else f"{required} to {len(kinds)}"
-        return f"{event} takes {count} arguments, not {len(args)}"
+    problem = _count_problem(event, kinds, args)
+    if problem:
+        return problem
     for index, value in enumerate(args):
         problem = _check_argument(kinds[index], value, f"args[{index}]")
         if problem:
@@ -124,8 +134,17 @@ class _Checker:
     def fail(self, path, message, code="invalid-event"):
         raise _Failure(code, path, message)
 
-    def too_large(self):
-        self.fail("", f"is larger than {self.limits['max_event_bytes']} bytes", "too-large")
+    def size(self, text):
+        if len(text.encode("utf-8")) > self.limits["max_event_bytes"]:
+            self.fail("", f"is larger than {self.limits['max_event_bytes']} bytes", "too-large")
+
+    def text(self, text):
+        """The value of an event that arrived as JSON text."""
+        self.size(text)
+        try:
+            return loads(text)
+        except ValueError:
+            return self.fail("", "is not JSON")
 
     @staticmethod
     def join(path, key):
@@ -153,15 +172,17 @@ class _Checker:
             self.fail(path, f"must be one of {', '.join(choices)}")
         return value
 
+    def scalar(self, value, path):
+        """True for null, a text, a boolean or a number. A number must be finite."""
+        if isinstance(value, float) and not math.isfinite(value):
+            self.fail(path, "must be JSON data")
+        return value is None or isinstance(value, (str, bool, int, float))
+
     def json(self, value, path, depth):
         """A copy of a JSON value, within the depth limit."""
         if depth > self.limits["max_depth"]:
             self.fail(path, f"is nested deeper than {self.limits['max_depth']} levels")
-        if value is None or isinstance(value, (str, bool, int)):
-            return value
-        if isinstance(value, float):
-            if not math.isfinite(value):
-                self.fail(path, "must be JSON data")
+        if self.scalar(value, path):
             return value
         if isinstance(value, list):
             return [self.json(item, self.join(path, index), depth + 1) for index, item in enumerate(value)]
@@ -216,26 +237,11 @@ class _Checker:
 
     def body(self, kind, source):
         if kind == "token.delta":
-            return {
-                "type": kind,
-                "turn": self.name(source.get("turn"), "turn"),
-                "message": self.name(source.get("message"), "message"),
-                "text": self.string(source.get("text"), "text"),
-            }
+            return self.token_delta(source)
         if kind == "machine":
             return self.machine(source)
-        if kind == "tool.call":
-            return {
-                "type": kind,
-                "toolCall": self.name(source.get("toolCall"), "toolCall"),
-                "turn": self.name(source.get("turn"), "turn"),
-                "name": self.name(source.get("name"), "name"),
-                "arguments": self.json_object(source.get("arguments"), "arguments", 2),
-            }
-        if kind == "tool.result":
-            return self.tool_result(source)
-        if kind == "tool.resume":
-            return self.tool_resume(source)
+        if kind.startswith("tool."):
+            return self.tool_event(kind, source)
         if kind == "presence":
             return self.presence(source)
         if kind == "notification":
@@ -244,6 +250,30 @@ class _Checker:
             "type": "error",
             "code": self.name(source.get("code"), "code"),
             "message": self.string(source.get("message"), "message"),
+        }
+
+    def tool_event(self, kind, source):
+        if kind == "tool.call":
+            return self.tool_call(source)
+        if kind == "tool.result":
+            return self.tool_result(source)
+        return self.tool_resume(source)
+
+    def token_delta(self, source):
+        return {
+            "type": "token.delta",
+            "turn": self.name(source.get("turn"), "turn"),
+            "message": self.name(source.get("message"), "message"),
+            "text": self.string(source.get("text"), "text"),
+        }
+
+    def tool_call(self, source):
+        return {
+            "type": "tool.call",
+            "toolCall": self.name(source.get("toolCall"), "toolCall"),
+            "turn": self.name(source.get("turn"), "turn"),
+            "name": self.name(source.get("name"), "name"),
+            "arguments": self.json_object(source.get("arguments"), "arguments", 2),
         }
 
     def machine(self, source):
@@ -341,19 +371,11 @@ def parse_event(value, sender=None, limits=None):
     """
     checker = _Checker({**DEFAULT_LIMITS, **(limits or {})})
     try:
-        parsed = value
         if isinstance(value, str):
-            if len(value.encode("utf-8")) > checker.limits["max_event_bytes"]:
-                checker.too_large()
-            try:
-                parsed = loads(value)
-            except ValueError:
-                checker.fail("", "is not JSON")
-        event = checker.event(parsed, sender)
-        if not isinstance(value, str):
-            text = json.dumps(event, separators=(",", ":"), ensure_ascii=False)
-            if len(text.encode("utf-8")) > checker.limits["max_event_bytes"]:
-                checker.too_large()
+            event = checker.event(checker.text(value), sender)
+        else:
+            event = checker.event(value, sender)
+            checker.size(json.dumps(event, separators=(",", ":"), ensure_ascii=False))
         return {"ok": True, "event": event}
     except _Failure as failure:
         return {"ok": False, "error": {"code": failure.code, "path": failure.path, "message": failure.message}}

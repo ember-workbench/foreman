@@ -9,8 +9,26 @@ import {
   RECORDED_PHRASE,
   RecordedFetch,
 } from '@foreman-ts/test-support'
-import { VoiceSession, encodePcm16, openAIRealtime, openAIRealtimeWebRTC } from '../src/index.ts'
-import type { PcmMicrophone, PcmPlayer } from '../src/index.ts'
+import {
+  VoiceSession,
+  encodePcm16,
+  openAIRealtime,
+  openAIRealtimeWebRTC,
+  silentAmplitude,
+} from '../src/index.ts'
+import type {
+  PcmMicrophone,
+  PcmPlayer,
+  Playback,
+  RealtimeConnectOptions,
+  RealtimeEvent,
+  RealtimeSession,
+  RealtimeVoice,
+  SpeechSession,
+  SpeechToText,
+  TextToSpeech,
+  VoiceSessionOptions,
+} from '../src/index.ts'
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
@@ -128,6 +146,417 @@ describe('VoiceSession, turn by turn', () => {
   })
 })
 
+describe('VoiceSession, races and failures', () => {
+  /** A text to speech that waits until the test gives the playback. */
+  function slowSpeech() {
+    const starts: (() => void)[] = []
+    const fails: ((error: Error) => void)[] = []
+    const stopped: string[] = []
+    const tts: TextToSpeech = {
+      speak: text =>
+        new Promise((resolve, reject) => {
+          const playback: Playback = {
+            done: new Promise(() => {}),
+            stop: () => void stopped.push(text),
+            amplitude: silentAmplitude,
+          }
+          starts.push(() => resolve(playback))
+          fails.push(reject)
+        }),
+    }
+    return { tts, starts, fails, stopped }
+  }
+
+  it('does not play a speech that the user stopped before its audio came', async () => {
+    const { tts, starts, stopped } = slowSpeech()
+    const voice = new VoiceSession({ tts })
+    const first = voice.speak('First')
+    voice.stopSpeaking()
+    expect(voice.state).toBe('idle')
+    const second = voice.speak('Second')
+    starts[0]?.()
+    await first
+    expect(stopped).toEqual(['First'])
+    expect(voice.state).toBe('speaking')
+    starts[1]?.()
+    await flush()
+    voice.stopSpeaking()
+    await flush()
+    expect(stopped).toEqual(['First', 'Second'])
+    expect(voice.state).toBe('idle')
+    void second
+  })
+
+  it('does not show the failure of a speech that the user stopped', async () => {
+    const { tts, fails } = slowSpeech()
+    const voice = new VoiceSession({ tts })
+    const first = voice.speak('First')
+    voice.stopSpeaking()
+    void voice.speak('Second')
+    fails[0]?.(new Error('The server is gone'))
+    await first
+    expect(voice.state).toBe('speaking')
+  })
+
+  it('stopListening waits for the second listen when a cancelled one opens late', async () => {
+    const opens: ((session: SpeechSession) => void)[] = []
+    const stt: SpeechToText = { listen: () => new Promise(resolve => opens.push(resolve)) }
+    const speech = (text: string): SpeechSession => ({
+      onTranscript: () => () => {},
+      stop: async () => text,
+      cancel: () => {},
+      amplitude: silentAmplitude,
+    })
+    const voice = new VoiceSession({ stt })
+    void voice.listen()
+    voice.cancel()
+    void voice.listen()
+    opens[0]?.(speech('old'))
+    await flush()
+    const stopped = voice.stopListening()
+    opens[1]?.(speech('new'))
+    expect(await stopped).toBe('new')
+    expect(voice.state).toBe('idle')
+  })
+})
+
+describe('VoiceSession, each step at its limit', () => {
+  /** A session of speech to text that the test ends. */
+  function openSpeech() {
+    let resolve: (text: string) => void = () => {}
+    let reject: (error: Error) => void = () => {}
+    const text = new Promise<string>((ok, no) => {
+      resolve = ok
+      reject = no
+    })
+    const session: SpeechSession = {
+      onTranscript: () => () => {},
+      stop: () => text,
+      cancel: () => {},
+      amplitude: silentAmplitude,
+    }
+    return { stt: { listen: async () => session }, resolve, reject }
+  }
+
+  it('is silent when no output has a level', () => {
+    const voice = new VoiceSession({ tts: { speak: () => new Promise(() => {}) } })
+    expect(voice.amplitude.level()).toBe(0)
+    void voice.speak('Hello')
+    expect(voice.state).toBe('speaking')
+    expect(voice.amplitude.level()).toBe(0)
+  })
+
+  it('is silent while the microphone opens', () => {
+    const voice = new VoiceSession({ stt: { listen: () => new Promise(() => {}) } })
+    void voice.listen()
+    expect(voice.state).toBe('listening')
+    expect(voice.amplitude.level()).toBe(0)
+  })
+
+  it('stopListening does nothing when no microphone is open', async () => {
+    const voice = new VoiceSession({ stt: openSpeech().stt })
+    expect(await voice.stopListening()).toBe(null)
+    expect(voice.state).toBe('idle')
+  })
+
+  it('gives no text to the host when the user cancels while the text comes', async () => {
+    const { stt, resolve } = openSpeech()
+    const heard: string[] = []
+    const voice = new VoiceSession({ stt, onTranscript: text => void heard.push(text) })
+    await voice.listen()
+    const stopped = voice.stopListening()
+    await flush()
+    voice.cancel()
+    resolve('Hi')
+    expect(await stopped).toBe(null)
+    expect(heard).toEqual([])
+    expect(voice.state).toBe('idle')
+  })
+
+  it('shows no failure when the user cancels while the text comes', async () => {
+    const { stt, reject } = openSpeech()
+    const voice = new VoiceSession({ stt })
+    await voice.listen()
+    const stopped = voice.stopListening()
+    await flush()
+    voice.cancel()
+    void voice.listen()
+    reject(new Error('The server is gone'))
+    expect(await stopped).toBe(null)
+    expect(voice.state).toBe('listening')
+  })
+
+  it('does not speak the reply when the user cancels while the host works', async () => {
+    const { stt, resolve } = openSpeech()
+    const tts = new FakeTextToSpeech()
+    let reply: (text: string) => void = () => {}
+    const onTranscript = () => new Promise<string>(ok => (reply = ok))
+    const voice = new VoiceSession({ stt, tts, onTranscript })
+    await voice.listen()
+    const stopped = voice.stopListening()
+    resolve('Hi')
+    await flush()
+    voice.cancel()
+    reply('Hello')
+    expect(await stopped).toBe('Hi')
+    expect(voice.state).toBe('idle')
+  })
+
+  it.each([
+    ['an empty reply', '', new FakeTextToSpeech()],
+    ['no speech adapter', 'Hello', undefined],
+  ])('goes back to idle with %s', async (_name, reply, tts) => {
+    const { stt, resolve } = openSpeech()
+    const voice = new VoiceSession({ stt, ...(tts && { tts }), onTranscript: () => reply })
+    await voice.listen()
+    resolve('Hi')
+    await voice.stopListening()
+    expect(voice.state).toBe('idle')
+  })
+
+  it('fails to speak with no text-to-speech adapter', async () => {
+    const voice = new VoiceSession({})
+    await voice.speak('Hello')
+    expect(voice.error).toMatch(/no text-to-speech adapter/)
+  })
+
+  it('does not speak while it listens, and gives the voice to the adapter', async () => {
+    const asked: unknown[] = []
+    const tts: TextToSpeech = {
+      speak: async (text, options) => {
+        asked.push([text, options])
+        return { done: Promise.resolve(), stop: () => {}, amplitude: silentAmplitude }
+      },
+    }
+    const voice = new VoiceSession({ stt: openSpeech().stt, tts, voice: 'nova' })
+    await voice.speak('One')
+    await voice.listen()
+    await voice.speak('Two')
+    expect(asked).toEqual([['One', { voice: 'nova' }]])
+    expect(voice.state).toBe('listening')
+    const plain = new VoiceSession({ tts })
+    await plain.speak('Three')
+    expect(asked[1]).toStrictEqual(['Three', {}])
+  })
+})
+
+describe('VoiceSession, the end of a turn', () => {
+  it('gives no empty text to the host', async () => {
+    const heard: string[] = []
+    const session: SpeechSession = {
+      onTranscript: () => () => {},
+      stop: async () => '',
+      cancel: () => {},
+      amplitude: silentAmplitude,
+    }
+    const voice = new VoiceSession({
+      stt: { listen: async () => session },
+      onTranscript: text => void heard.push(text),
+    })
+    await voice.listen()
+    expect(await voice.stopListening()).toBe('')
+    expect(heard).toEqual([])
+    expect(voice.state).toBe('idle')
+  })
+
+  it('the end of a speech that the user stopped does not end the next one', async () => {
+    const ends: (() => void)[] = []
+    const tts: TextToSpeech = {
+      speak: async () => {
+        const done = new Promise<void>(resolve => ends.push(resolve))
+        return { done, stop: () => {}, amplitude: silentAmplitude }
+      },
+    }
+    const voice = new VoiceSession({ tts })
+    const first = voice.speak('First')
+    await flush()
+    voice.stopSpeaking()
+    const second = voice.speak('Second')
+    await flush()
+    ends[0]?.()
+    await first
+    expect(voice.state).toBe('speaking')
+    ends[1]?.()
+    await second
+    expect(voice.state).toBe('idle')
+  })
+})
+
+describe('VoiceSession, a realtime session that the test drives', () => {
+  /** A realtime model that opens when the test says so. */
+  function slowRealtime(media?: RealtimeSession['media']) {
+    const opens: (() => void)[] = []
+    const asked: (RealtimeConnectOptions | undefined)[] = []
+    let emit: (event: RealtimeEvent) => void = () => {}
+    let closes = 0
+    const session: RealtimeSession = {
+      inputRate: 24000,
+      on: listener => ((emit = listener), () => {}),
+      sendAudio: () => {},
+      sendText: () => {},
+      interrupt: () => {},
+      close: () => void (closes += 1),
+      ...(media && { media }),
+    }
+    const realtime: RealtimeVoice = {
+      connect: options => {
+        asked.push(options)
+        return new Promise(resolve => opens.push(() => resolve(session)))
+      },
+    }
+    return {
+      realtime,
+      asked,
+      open: () => opens[0]?.(),
+      emit: (event: RealtimeEvent) => emit(event),
+      closes: () => closes,
+    }
+  }
+  const media = { input: silentAmplitude, output: silentAmplitude }
+
+  it('says which adapter is missing', async () => {
+    const voice = new VoiceSession({})
+    await voice.connect()
+    expect(voice.error).toBe('The voice session has no realtime adapter')
+  })
+
+  it.each([
+    ['the microphone', { pcmPlayer: fakePcm().player }],
+    ['the player', { pcmMicrophone: fakePcm().microphone }],
+  ])('fails to connect without %s', async (_name, options) => {
+    const model = slowRealtime()
+    const voice = new VoiceSession({ realtime: model.realtime, ...options })
+    const connecting = voice.connect()
+    model.open()
+    await connecting
+    expect(voice.error).toBe('The voice session needs a PCM microphone and a PCM player')
+    expect(model.closes()).toBe(1)
+  })
+
+  it('gives the played time of the player to the model, and only when it has a player', async () => {
+    const model = slowRealtime(media)
+    void new VoiceSession({ realtime: model.realtime, pcmPlayer: fakePcm().player }).connect()
+    void new VoiceSession({ realtime: model.realtime }).connect()
+    expect(model.asked[0]?.playedMs?.()).toBe(50)
+    expect(model.asked[1]).toEqual({})
+  })
+
+  it('connects one time only', async () => {
+    const model = slowRealtime(media)
+    const voice = new VoiceSession({ realtime: model.realtime })
+    const connecting = voice.connect()
+    await voice.connect()
+    expect(model.asked).toHaveLength(1)
+    model.open()
+    await connecting
+    expect(voice.state).toBe('listening')
+  })
+
+  it('closes a session that opens after the user cancelled', async () => {
+    const model = slowRealtime(media)
+    const voice = new VoiceSession({ realtime: model.realtime })
+    const connecting = voice.connect()
+    voice.cancel()
+    model.open()
+    await connecting
+    expect(model.closes()).toBe(1)
+    expect(voice.state).toBe('idle')
+  })
+
+  it('stops a microphone that opens after the user cancelled', async () => {
+    const model = slowRealtime()
+    const pcm = fakePcm()
+    let allow = () => {}
+    const allowed = new Promise<void>(resolve => (allow = resolve))
+    const voice = new VoiceSession({
+      realtime: model.realtime,
+      pcmPlayer: pcm.player,
+      pcmMicrophone: {
+        start: async (rate, onChunk) => {
+          await allowed
+          return pcm.microphone.start(rate, onChunk)
+        },
+      },
+    })
+    const connecting = voice.connect()
+    model.open()
+    await flush()
+    voice.cancel()
+    void voice.connect()
+    allow()
+    await connecting
+    expect(pcm.stopped()).toBe(true)
+    expect(voice.state).toBe('connecting')
+  })
+
+  it('shows no failure of a connect that the user cancelled', async () => {
+    let refuse: (error: Error) => void = () => {}
+    const realtime: RealtimeVoice = {
+      connect: () => new Promise((_resolve, reject) => (refuse = reject)),
+    }
+    const voice = new VoiceSession({ realtime })
+    const first = voice.connect()
+    const refuseFirst = refuse
+    voice.cancel()
+    void voice.connect()
+    refuseFirst(new Error('Refused'))
+    await first
+    expect(voice.state).toBe('connecting')
+  })
+
+  async function call() {
+    const model = slowRealtime(media)
+    const heard: string[] = []
+    const voice = new VoiceSession({
+      realtime: model.realtime,
+      onTranscript: text => void heard.push(text),
+    })
+    const connecting = voice.connect()
+    model.open()
+    await connecting
+    return { ...model, voice, heard }
+  }
+
+  it('keeps its state on an event that does not fit the turn', async () => {
+    const { voice, emit } = await call()
+    emit({ type: 'speech-started' })
+    emit({ type: 'interrupted' })
+    emit({ type: 'output-stopped' })
+    emit({ type: 'response-done' })
+    expect(voice.state).toBe('listening')
+    expect(voice.bargeIns).toBe(0)
+    emit({ type: 'output-started' })
+    emit({ type: 'output-started' })
+    emit({ type: 'speech-stopped' })
+    expect(voice.state).toBe('speaking')
+  })
+
+  it('listens again when the answer has no audio', async () => {
+    const { voice, emit } = await call()
+    emit({ type: 'speech-stopped' })
+    expect(voice.state).toBe('thinking')
+    emit({ type: 'response-done' })
+    expect(voice.state).toBe('listening')
+  })
+
+  it('gives only the final words of the user to the host', async () => {
+    const { heard, emit } = await call()
+    emit({ type: 'transcript', role: 'user', text: 'H', final: false })
+    emit({ type: 'transcript', role: 'assistant', text: 'Hello', final: true })
+    emit({ type: 'transcript', role: 'user', text: 'Hi', final: true })
+    expect(heard).toEqual(['Hi'])
+  })
+
+  it('stays in error when the server closes after an error, and ignores later events', async () => {
+    const { voice, emit } = await call()
+    emit({ type: 'error', message: 'Bad' })
+    emit({ type: 'close' })
+    emit({ type: 'output-started' })
+    expect(voice.state).toBe('error')
+    expect(voice.error).toBe('Bad')
+  })
+})
+
 /** A PCM microphone and player that the test drives. */
 function fakePcm() {
   const chunks: Int16Array[] = []
@@ -176,10 +605,11 @@ function fakePcm() {
 }
 
 describe('VoiceSession, duplex', () => {
-  async function connect() {
+  async function connect(options: VoiceSessionOptions = {}) {
     const sockets = FakeWebSocket.sockets()
     const pcm = fakePcm()
     const voice = new VoiceSession({
+      ...options,
       realtime: openAIRealtime({ apiKey: 'ek', socket: sockets.factory }),
       pcmMicrophone: pcm.microphone,
       pcmPlayer: pcm.player,
@@ -263,6 +693,33 @@ describe('VoiceSession, duplex', () => {
     const second = await connect()
     second.socket.close()
     expect(second.voice.state).toBe('idle')
+  })
+
+  it('ends an answer with no audio, and an answer that played before its end', async () => {
+    const { voice, socket, pcm } = await connect()
+    socket.receive({ type: 'input_audio_buffer.speech_stopped' })
+    socket.receive({ type: 'response.done' })
+    expect(voice.state).toBe('listening')
+    socket.receive({ type: 'response.output_audio.delta', item_id: 'item_1', delta: audio })
+    pcm.drain()
+    expect(voice.state).toBe('speaking')
+    socket.receive({ type: 'response.done' })
+    expect(voice.state).toBe('listening')
+  })
+
+  it('goes to error when onTranscript fails', async () => {
+    const { voice, socket } = await connect({
+      onTranscript: async () => {
+        throw new Error('The chat is closed')
+      },
+    })
+    socket.receive({
+      type: 'conversation.item.input_audio_transcription.completed',
+      transcript: 'Hi',
+    })
+    await flush()
+    expect(voice.state).toBe('error')
+    expect(voice.error).toBe('The chat is closed')
   })
 
   it('fails to connect with no realtime adapter', async () => {

@@ -3,8 +3,7 @@
 // makes its own layout. It shows the notifications of the session as toasts (ADR 0033).
 import Component from '@glimmer/component'
 import { hash } from '@ember/helper'
-import { registerDestructor } from '@ember/destroyable'
-import type Owner from '@ember/owner'
+import { modifier } from 'ember-modifier'
 import { toastsFor } from '@ember-joinery/ember'
 import { ToastBridge } from '@dovetail-ts/notifications'
 import type { ToastBridgeSignature, ToastSink } from '@dovetail-ts/notifications'
@@ -68,12 +67,11 @@ function show(toasts: ToastSink, notice: ChatNotice): void {
 }
 
 export default class Chat extends Component<ChatSignature> {
-  constructor(owner: Owner, args: ChatSignature['Args']) {
-    super(owner, args)
-    const toasts = args.toasts ?? toastsFor(this)
-    const stop = args.session.onNotice(notice => show(toasts, notice))
-    registerDestructor(this, stop)
-  }
+  /** Shows the notifications of the session as toasts, also after `@session` changes. */
+  notices = modifier((_element: HTMLElement, [session]: [ChatSession]) => {
+    const toasts = this.args.toasts ?? toastsFor(this)
+    return session.onNotice(notice => show(toasts, notice))
+  })
 
   <template>
     <section
@@ -81,6 +79,7 @@ export default class Chat extends Component<ChatSignature> {
       aria-label='Chat'
       data-state={{@session.state}}
       data-test-foreman-chat
+      {{this.notices @session}}
       ...attributes
     >
       {{#if @syncClient}}

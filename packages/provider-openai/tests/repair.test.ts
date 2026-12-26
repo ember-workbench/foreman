@@ -27,6 +27,17 @@ describe('repairJson', () => {
     })
   })
 
+  it('keeps the escapes of a string, and ends a string that is not closed', () => {
+    expect(repairJson(String.raw`{'a': 'it\'s \n \"x\"', "b": "c\\",}`)).toEqual({
+      a: 'it\'s \n "x"',
+      b: 'c\\',
+    })
+    expect(repairJson(String.raw`{'a': '\\'}`)).toEqual({ a: '\\' })
+    // A single backslash at the end is not an escape, so the text stays broken.
+    expect(repairJson(String.raw`{"a": "b\ `.trimEnd())).toBeUndefined()
+    expect(repairJson('{"a": nothing}')).toBeUndefined()
+  })
+
   it('parses JSON that is in a JSON string', () => {
     expect(repairJson('"{\\"zone\\": \\"UTC\\"}"')).toEqual({ zone: 'UTC' })
   })

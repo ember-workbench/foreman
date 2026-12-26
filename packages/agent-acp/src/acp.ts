@@ -62,6 +62,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 /** The open process and session of an agent (ADR 0153). */
 interface Live {
   child: AgentProcess
+  written(): Promise<void>
   connection: ReturnType<ReturnType<typeof client>['connect']>
   sessionId: string
   state: LiveState
@@ -82,7 +83,34 @@ function closeLive(live: Live, graceMs = 0) {
   void live.child.exited.then(() => clearTimeout(timer))
 }
 
-/** Starts the process, then `initialize` and `session/new`. */
+function exitError(child: AgentProcess, code: number | null): Error {
+  const tail = child.stderrTail()
+  return new Error(`The agent process stopped with the code ${code}${tail ? `: ${tail}` : ''}`)
+}
+
+/** Sends `initialize` and `session/new`, and gives the id of the session. */
+async function newSession(live: Live, config: AcpAgentConfig): Promise<string> {
+  const { agent } = live.connection
+  try {
+    await agent.request(methods.agent.initialize, {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: {},
+      clientInfo: { name: 'foreman', version: '0.0.0' },
+    })
+    const session = await agent.request(methods.agent.session.new, {
+      cwd: config.cwd ?? process.cwd(),
+      mcpServers: config.mcpServers ?? [],
+    })
+    return session.sessionId
+  } catch (error) {
+    if (!live.child.child.stdout.readableEnded) throw error
+    // The process stopped. Its exit code and stderr tell more than the closed connection.
+    closeLive(live, config.cancelGraceMs ?? 2000)
+    throw exitError(live.child, await live.child.exited)
+  }
+}
+
+/** Starts the process, then the session. */
 async function openLive(config: AcpAgentConfig, signal: AbortSignal): Promise<Live> {
   const { process: child, started } = startProcess(config)
   const state: LiveState = { queue: null, closed: false }
@@ -101,36 +129,27 @@ async function openLive(config: AcpAgentConfig, signal: AbortSignal): Promise<Li
   const streams = webStreams(child.child)
   const live: Live = {
     child,
+    written: streams.written,
     connection: app.connect(ndJsonStream(streams.input, streams.output)),
     sessionId: '',
     state,
   }
   void child.exited.then(code => {
     state.closed = true
-    state.queue?.push({
-      kind: 'error',
-      error: new Error(
-        `The agent process stopped with the code ${code}${child.stderrTail() ? `: ${child.stderrTail()}` : ''}`,
-      ),
-    })
+    state.queue?.push({ kind: 'error', error: exitError(child, code) })
   })
+  const onAbort = () => closeLive(live)
+  signal.addEventListener('abort', onAbort, { once: true })
   try {
     await started
-    await live.connection.agent.request(methods.agent.initialize, {
-      protocolVersion: PROTOCOL_VERSION,
-      clientCapabilities: {},
-      clientInfo: { name: 'foreman', version: '0.0.0' },
-    })
-    const session = await live.connection.agent.request(methods.agent.session.new, {
-      cwd: config.cwd ?? process.cwd(),
-      mcpServers: config.mcpServers ?? [],
-    })
-    live.sessionId = session.sessionId
+    live.sessionId = await newSession(live, config)
+    signal.throwIfAborted()
   } catch (error) {
     closeLive(live)
     throw error
+  } finally {
+    signal.removeEventListener('abort', onAbort)
   }
-  if (signal.aborted) closeLive(live)
   return live
 }
 
@@ -143,7 +162,10 @@ async function openLive(config: AcpAgentConfig, signal: AbortSignal): Promise<Li
 export class AcpAgent implements Agent {
   readonly name: string
   readonly config: AcpAgentConfig
-  #live: Live | null = null
+  /** The process of each turn that runs, and the kept one. */
+  #open = new Set<Live>()
+  /** The session that the next turn takes. A turn that runs has its session for itself. */
+  #kept: Live | null = null
 
   constructor(config: AcpAgentConfig) {
     this.name = config.name
@@ -155,32 +177,49 @@ export class AcpAgent implements Agent {
     return this.config.keepSession === true
   }
 
-  /** Stops the process and its session. The next turn starts a new one. */
+  /** Stops each process and its session. The next turn starts a new one. */
   close(): void {
-    const live = this.#live
-    this.#live = null
-    if (live) closeLive(live, this.config.cancelGraceMs ?? 2000)
+    this.#kept = null
+    for (const live of this.#open) closeLive(live, this.config.cancelGraceMs ?? 2000)
+  }
+
+  /** The kept session, if it is open. No other turn can take it after this. */
+  #take(): Live | null {
+    const live = this.#kept
+    this.#kept = null
+    return live && !live.state.closed ? live : null
+  }
+
+  async #start(signal: AbortSignal): Promise<Live> {
+    const live = await openLive(this.config, signal)
+    this.#open.add(live)
+    void live.child.exited.then(() => this.#open.delete(live))
+    return live
+  }
+
+  /** Keeps the session of a turn that ended, or stops it. */
+  #release(live: Live, ok: boolean): void {
+    // An error can leave the session in a bad state: the next turn starts a new one.
+    if (ok && this.config.keepSession && !this.#kept) this.#kept = live
+    else closeLive(live)
   }
 
   run(input: TurnInput, options: RunOptions = {}): AsyncGenerator<AgentEvent, TurnResult> {
     const config = this.config
-    const take = () => {
-      const live = this.#live
-      return live && !live.state.closed ? live : null
-    }
-    const keep = (live: Live | null) => (this.#live = live)
+    const take = () => this.#take()
+    const start = (signal: AbortSignal) => this.#start(signal)
+    const release = (live: Live, ok: boolean) => this.#release(live, ok)
     return runAgentTurn(input, options, {}, async function* (turn: AgentTurn) {
       const open = take()
-      const live = open ?? (await openLive(config, turn.signal))
-      keep(live)
+      const live = open ?? (await start(turn.signal))
       const queue = new AsyncQueue<Item>()
       live.state.queue = queue
       const stop = () => {
-        keep(null)
-        // Close stdin after the cancel is written, then kill after the grace time.
+        // Close stdin after the cancel and the answers are written, then kill after the grace time.
         void live.connection.agent
           .notify(methods.agent.session.cancel, { sessionId: live.sessionId })
           .catch(() => undefined)
+          .then(live.written)
           .finally(() => closeLive(live, config.cancelGraceMs ?? 2000))
       }
       turn.signal.addEventListener('abort', stop, { once: true })
@@ -192,11 +231,8 @@ export class AcpAgent implements Agent {
       } finally {
         turn.signal.removeEventListener('abort', stop)
         live.state.queue = null
-        // An error can leave the session in a bad state: the next turn starts a new one.
-        if (!turn.signal.aborted && (!ok || !config.keepSession)) {
-          keep(null)
-          closeLive(live)
-        }
+        cancelPermissions(queue)
+        if (!turn.signal.aborted) release(live, ok)
       }
     })
   }
@@ -244,6 +280,12 @@ function permissionOutcome(
   }
 }
 
+/** Answers the permission requests that the turn did not read before it ended. */
+function cancelPermissions(queue: AsyncQueue<Item>): void {
+  for (const item of queue.drain())
+    if (item.kind === 'permission') item.answer({ outcome: { outcome: 'cancelled' } })
+}
+
 /** Asks the run for a permission request of the agent, then answers the agent. */
 async function* answerPermission(
   turn: AgentTurn,
@@ -254,8 +296,13 @@ async function* answerPermission(
   const name = call.name ?? call.title ?? 'tool'
   if (!turn.hasCall(call.toolCallId))
     yield* turn.toolCall(call.toolCallId, name, toJsonObject(call.rawInput), { defer: true })
-  const approved = yield* turn.approveCall(call.toolCallId)
-  answer(permissionOutcome(request, approved))
+  let response: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } }
+  try {
+    response = permissionOutcome(request, yield* turn.approveCall(call.toolCallId))
+  } finally {
+    // The agent also gets an answer when the turn stops: ACP asks for it after a cancel.
+    answer(response)
+  }
 }
 
 /** Gives a session update of the agent to the turn. */

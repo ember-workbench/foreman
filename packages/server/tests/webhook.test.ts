@@ -147,6 +147,52 @@ describe('callWebhook', () => {
     await expect(callWebhook({ ...options, fetch: text.fetch })).rejects.toThrow(/JSON/)
   })
 
+  it('stops the read of an answer at the limit', async () => {
+    let chunks = 0
+    let cancelled = false
+    const endless = fakeFetch(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull: controller => {
+              chunks += 1
+              if (chunks > 50) controller.close()
+              else controller.enqueue(new Uint8Array(100))
+            },
+            cancel: () => void (cancelled = true),
+          }),
+        ),
+    )
+    const call = {
+      url: 'https://a.example.com/x',
+      body: {},
+      secret: 's',
+      allow: ['a.example.com'],
+      maxResponseBytes: 1000,
+      lookup,
+    }
+    await expect(callWebhook({ ...call, fetch: endless.fetch })).rejects.toThrow(/too large/)
+    expect(chunks).toBeLessThan(20)
+    expect(cancelled).toBe(true)
+  })
+
+  it('takes an answer of the largest size, with a character of many bytes', async () => {
+    const answer = 'é'.repeat(499)
+    const exact = fakeFetch(() => Response.json(answer))
+    const call = {
+      url: 'https://a.example.com/x',
+      body: {},
+      secret: 's',
+      allow: ['a.example.com'],
+      lookup,
+      fetch: exact.fetch,
+    }
+    expect(await callWebhook({ ...call, maxResponseBytes: 1000 })).toBe(answer)
+    await expect(callWebhook({ ...call, maxResponseBytes: 999 })).rejects.toThrow(/999 bytes/)
+    const empty = fakeFetch(() => new Response(null))
+    await expect(callWebhook({ ...call, fetch: empty.fetch })).rejects.toThrow(/not JSON/)
+  })
+
   it('fails on an answer that is too large', async () => {
     const big = fakeFetch(() => new Response(JSON.stringify({ text: 'x'.repeat(2000) })))
     await expect(

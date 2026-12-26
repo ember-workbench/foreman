@@ -26,11 +26,32 @@ export interface ComposerSignature {
   Element: HTMLFormElement
 }
 
+/** The key code of a key that an input method takes. */
+const INPUT_METHOD_KEY = 229
+
+/**
+ * True for a key that an input method uses to end a word. Safari ends the word before it sends the
+ * key, so `isComposing` is false there, and only the key code tells it.
+ */
+const endsWord = (event: KeyboardEvent) => event.isComposing || event.keyCode === INPUT_METHOD_KEY
+
 export default class Composer extends Component<ComposerSignature> {
-  /** The files that go with the next message. */
-  @tracked attachments: readonly ChatAttachment[] = []
+  /** The files of each chat, because the app can give a different chat to the same composer. */
+  @tracked files: ReadonlyMap<ChatSession, readonly ChatAttachment[]> = new Map()
 
   id = guidFor(this)
+
+  /** The files that go with the next message. */
+  get attachments(): readonly ChatAttachment[] {
+    return this.files.get(this.args.session) ?? []
+  }
+
+  #setFiles(session: ChatSession, attachments: readonly ChatAttachment[]): void {
+    const files = new Map(this.files)
+    if (attachments.length > 0) files.set(session, attachments)
+    else files.delete(session)
+    this.files = files
+  }
 
   get state(): ComposerState {
     const { session } = this.args
@@ -67,7 +88,12 @@ export default class Composer extends Component<ComposerSignature> {
   }
 
   get cannotSend(): boolean {
-    return this.isLocked || this.args.session.draft.trim() === ''
+    const { session } = this.args
+    return !session.canSend || session.draft.trim() === ''
+  }
+
+  get placeholder(): string {
+    return this.args.placeholder || 'Write a message'
   }
 
   setDraft = (value: string): void => {
@@ -81,13 +107,25 @@ export default class Composer extends Component<ComposerSignature> {
     const text = session.draft.trim()
     const attachments = [...this.attachments]
     session.draft = ''
-    this.attachments = []
-    void session.send(text, attachments)
+    this.#setFiles(session, [])
+    void this.#send(text, attachments)
+  }
+
+  /** Sends the text. When the server refuses it, the text and the files come back. */
+  async #send(text: string, attachments: ChatAttachment[]): Promise<void> {
+    const { session } = this.args
+    const edited = session.turns.find(turn => turn.id === session.editOf)
+    const waits = session.isOffline && edited === undefined
+    await session.send(text, attachments)
+    if (waits || !session.messageRefused || session.draft !== '') return
+    if (edited !== undefined) session.edit(edited)
+    session.draft = text
+    this.#setFiles(session, [...attachments, ...(this.files.get(session) ?? [])])
   }
 
   /** Enter sends; Shift and Enter add a new line. */
   keydown = (event: KeyboardEvent): void => {
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
+    if (event.key !== 'Enter' || event.shiftKey || endsWord(event)) return
     this.submit(event)
   }
 
@@ -95,7 +133,7 @@ export default class Composer extends Component<ComposerSignature> {
     const input = event.target
     if (!(input instanceof HTMLInputElement)) return
     const files = [...(input.files ?? [])]
-    this.attachments = [
+    this.#setFiles(this.args.session, [
       ...this.attachments,
       ...files.map(file => ({
         name: file.name,
@@ -104,7 +142,7 @@ export default class Composer extends Component<ComposerSignature> {
         // The connection uploads the bytes when it sends the message (ADR 0140).
         file,
       })),
-    ]
+    ])
     input.value = ''
   }
 
@@ -137,7 +175,7 @@ export default class Composer extends Component<ComposerSignature> {
       <Label for='{{this.id}}-message' class='foreman-visually-hidden'>Message</Label>
       <Textarea
         id='{{this.id}}-message'
-        placeholder={{if @placeholder @placeholder 'Write a message'}}
+        placeholder={{this.placeholder}}
         disabled={{this.isLocked}}
         @value={{@session.draft}}
         @onValueChange={{this.setDraft}}

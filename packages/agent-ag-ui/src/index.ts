@@ -89,10 +89,43 @@ export function toAgUiMessages(history: readonly ProviderMessage[], turnId: stri
       })
       continue
     }
-    if (text !== '') messages.push({ id, role: 'user', content: text })
+    // The results come first: they must follow the message of their calls.
     messages.push(...toolMessages(message.content, id))
+    if (text !== '') messages.push({ id, role: 'user', content: text })
   }
   return messages
+}
+
+/** The events of an observable that wait for the reader, and how the observable ended. */
+interface EventQueue {
+  events: BaseEvent[]
+  ended: boolean
+  failure: { error: unknown } | null
+  wake: (() => void) | null
+}
+
+/** Puts the events of an observable into a queue. `notify` wakes the reader. */
+function subscribe(source: ReturnType<AbstractAgent['run']>) {
+  const queue: EventQueue = { events: [], ended: false, failure: null, wake: null }
+  const notify = () => {
+    queue.wake?.()
+    queue.wake = null
+  }
+  const subscription = source.subscribe({
+    next: event => {
+      queue.events.push(event)
+      notify()
+    },
+    error: (error: unknown) => {
+      queue.failure = { error }
+      notify()
+    },
+    complete: () => {
+      queue.ended = true
+      notify()
+    },
+  })
+  return { queue, notify, subscription }
 }
 
 /** Reads the events of an observable as an async iterable. */
@@ -100,43 +133,19 @@ async function* eventsOf(
   source: ReturnType<AbstractAgent['run']>,
   signal: AbortSignal,
 ): AsyncGenerator<BaseEvent> {
-  const queue: BaseEvent[] = []
-  // The callbacks change this state, so it is an object (the narrowing of `let` does not see them).
-  const state: { ended: boolean; failure: { error: unknown } | null } = {
-    ended: false,
-    failure: null,
-  }
-  let wake: (() => void) | null = null
-  const notify = () => {
-    wake?.()
-    wake = null
-  }
-  const subscription = source.subscribe({
-    next: event => {
-      queue.push(event)
-      notify()
-    },
-    error: (error: unknown) => {
-      state.failure = { error }
-      notify()
-    },
-    complete: () => {
-      state.ended = true
-      notify()
-    },
-  })
+  const { queue, notify, subscription } = subscribe(source)
   const onAbort = () => notify()
   signal.addEventListener('abort', onAbort, { once: true })
   try {
     for (;;) {
-      const next = queue.shift()
+      const next = queue.events.shift()
       if (next) {
         yield next
         continue
       }
-      if (state.failure) throw state.failure.error
-      if (state.ended || signal.aborted) return
-      await new Promise<void>(resolve => (wake = resolve))
+      if (queue.failure) throw queue.failure.error
+      if (queue.ended || signal.aborted) return
+      await new Promise<void>(resolve => (queue.wake = resolve))
     }
   } finally {
     signal.removeEventListener('abort', onAbort)
@@ -166,6 +175,22 @@ function runInputOf(
     state: {},
     forwardedProps: config.forwardedProps ?? {},
     ...(parts.resume.length > 0 ? { resume: parts.resume } : {}),
+  }
+}
+
+/** Starts a run. `abort` stops this run only, also when another turn uses the same agent. */
+function startRun(remote: AbstractAgent, input: RunAgentInput, signal: AbortSignal) {
+  if (!(remote instanceof HttpAgent))
+    return { events: eventsOf(remote.run(input), signal), abort: () => remote.abortRun() }
+  // `abortRun` of an HttpAgent aborts the controller of the last run.
+  const controller = new AbortController()
+  remote.abortController = controller
+  return {
+    events: eventsOf(remote.run(input), signal),
+    abort: () => {
+      if (remote.abortController === controller) remote.abortRun()
+      else controller.abort()
+    },
   }
 }
 
@@ -232,14 +257,17 @@ export class AgUiAgent implements Agent {
     turn: AgentTurn,
     context: InterruptContext,
   ): AsyncGenerator<AgentEvent, { state: RunState; entries: ResumeEntry[] } | null> {
-    const remote = this.#agent
-    // A new controller for each run: `abortRun` of an HttpAgent aborts it.
-    if (remote instanceof HttpAgent) remote.abortController = new AbortController()
+    const { events, abort } = startRun(this.#agent, runInput, turn.signal)
     const state = new RunState(turn)
-    for await (const event of eventsOf(remote.run(runInput), turn.signal))
-      yield* state.handle(event)
-    yield* state.closeChunk()
+    turn.signal.addEventListener('abort', abort, { once: true })
+    try {
+      for await (const event of events) yield* state.handle(event)
+    } finally {
+      turn.signal.removeEventListener('abort', abort)
+    }
     if (turn.signal.aborted) return null
+    if (!state.finished) throw new Error('The AG-UI run stopped before its end.')
+    yield* state.closeChunk()
     const entries = state.interrupts.length > 0 ? yield* answerAll(context, state.interrupts) : []
     return entries === null ? null : { state, entries }
   }
@@ -257,7 +285,6 @@ export class AgUiAgent implements Agent {
       parameters: tool.inputSchema,
     }))
     const maxRuns = config.maxRuns ?? 8
-    turn.signal.addEventListener('abort', () => this.#agent.abortRun(), { once: true })
     /** The answers to the interrupts of the run before, for the next run. */
     let resume: ResumeEntry[] = []
     for (let run = 1; ; run++) {

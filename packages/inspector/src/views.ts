@@ -247,39 +247,43 @@ function sessionRows(session: ChatSession): MachineView[] {
   ]
 }
 
-function turnRows(turn: ChatTurn): MachineView[] {
+function turnRow(turn: ChatTurn): MachineView {
   const details = [
     turn.humanKind === null ? null : `human step ${turn.humanKind}`,
     turn.error,
   ].filter(detail => detail !== null)
-  const rows: MachineView[] = [
-    {
-      key: `turn:${turn.id}`,
-      machine: 'turn',
-      id: turn.id,
-      state: turn.state,
-      detail: details.length === 0 ? NONE : details.join(', '),
-    },
-  ]
-  for (const call of turn.toolCalls) {
-    rows.push({
-      key: `tool-call:${call.id}`,
-      machine: 'tool-call',
-      id: call.id,
-      state: call.state,
-      detail: call.reason === null ? call.name : `${call.name}, ${call.reason}`,
-    })
+  return {
+    key: `turn:${turn.id}`,
+    machine: 'turn',
+    id: turn.id,
+    state: turn.state,
+    detail: details.length === 0 ? NONE : details.join(', '),
   }
-  for (const approval of turn.approvals) {
-    rows.push({
+}
+
+function toolCallRow(call: ChatToolCall): MachineView {
+  return {
+    key: `tool-call:${call.id}`,
+    machine: 'tool-call',
+    id: call.id,
+    state: call.state,
+    detail: call.reason === null ? call.name : `${call.name}, ${call.reason}`,
+  }
+}
+
+/** The rows of a turn: its machine, then its tool calls and its human steps. */
+function turnRows(turn: ChatTurn): MachineView[] {
+  return [
+    turnRow(turn),
+    ...turn.toolCalls.map(toolCallRow),
+    ...turn.approvals.map(approval => ({
       key: `approval:${approval.id}`,
       machine: 'approval',
       id: approval.id,
       state: approval.state,
       detail: approval.kind,
-    })
-  }
-  return rows
+    })),
+  ]
 }
 
 export function machineViews(session: ChatSession): MachineView[] {
