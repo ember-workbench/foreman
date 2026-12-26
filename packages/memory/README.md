@@ -7,7 +7,8 @@ from earlier conversations, so that the history in the prompt can stay short.
   scope), `delete` and `clear`. The scope of a memory is a session, a user and an agent.
 - `InMemoryMemoryStore`: a store in memory.
 - `pgvectorMemoryStore`: a store on Postgres with the pgvector extension, through `pg`.
-- `scribeMemoryStore` (`@foreman-ts/memory/scribe`): a store on a Scribe client.
+- `scribeMemoryStore` (`@foreman-ts/memory/scribe`): a store on a Scribe search provider and
+  index engine.
 - The contract suite (`@foreman-ts/memory/contract`): run it on your own store.
 - The agent parts: a `recall` tool, a context section, `rememberMessages` and `withMemory`.
 
@@ -75,26 +76,43 @@ Client or PGlite. The package has no runtime dependency on a driver.
 
 ### Scribe
 
-Scribe (`@scribe-ts/*` 1.1.0) is on npm now, but no one has checked this adapter against it.
-**The shape of the Scribe client in this adapter is still a guess** (ADR 0073). A later change
-will check the adapter against the real client, and change it to fit.
+Scribe reads and writes with two objects: a search provider (`@scribe-ts/<engine>`) and an index
+engine (`@scribe-ts/server`). The store takes the two, and an `Embedder`, because Scribe ships no
+model (ADR 0073). The types fit `@scribe-ts/*` 1.1.0, and the tests run on the real packages.
 
 ```ts
+import { pinecone } from '@scribe-ts/pinecone'
+import { pineconeEngine } from '@scribe-ts/server'
 import { scribeMemoryStore } from '@foreman-ts/memory/scribe'
 
-const store = scribeMemoryStore({ client: scribe, collection: 'foreman-memories' })
+const store = scribeMemoryStore({
+  provider: pinecone({ baseUrl: 'https://app.example/pinecone' }), // your proxy
+  engine: pineconeEngine({
+    host,
+    apiKey,
+    embed: async text => (await embedder.embed([text]))[0],
+    text: doc => String(doc.text),
+  }),
+  embedder,
+})
 ```
 
-The adapter expects these methods:
+| Option        | What it does                                                                          |
+| ------------- | ------------------------------------------------------------------------------------- |
+| `provider`    | Finds the memories. It must support `vector` and `filters`, or the store throws.      |
+| `engine`      | Has `upsert(documents)` and `delete(ids)`. It writes the index that `provider` reads. |
+| `embedder`    | Embeds each query, and each memory when `vectorField` is set.                         |
+| `index`       | The name of the index in the provider. Default `foreman-memories`.                    |
+| `vectorField` | The document field for the vector. Leave it out when the engine embeds the text.      |
 
-- `index(documents, { collection })`: adds `{ id, text, metadata }` documents. A document
-  with an existing id replaces it.
-- `search(query, { limit, filter, collection })`: gives `{ id, text, score, metadata }`,
-  where `filter` is a set of metadata values that must match.
-- `delete({ ids } | { filter }, { collection })`: gives the number of deleted documents.
+A document is flat: `id`, `memoryId` (the id again), `text`, `session`, `user`, `agent`,
+`createdAt` and `metadata` (JSON text). The index must let a filter use `memoryId`, `session`,
+`user` and `agent`. Scribe has no engine for Postgres: with `postgresSearch`, write an object with
+`upsert` and `delete` on your table.
 
-The metadata of a document has the scope fields (`session`, `user`, `agent`), `createdAt` and
-`metadata` (the metadata of the memory). Scribe embeds the texts itself.
+`delete` and `clear` search for the ids first, because an engine deletes only by id. Some engines
+show a write only after some time (Pinecone, and Elasticsearch with no `refresh`). There, a
+`delete` or a `clear` immediately after an `add` can miss the new memory.
 
 ## The agent loop
 
@@ -128,8 +146,8 @@ cache on each turn (ADR 0072).
 
 ## Tests
 
-The gate runs the contract suite on the store in memory, on the Scribe adapter with a fake
-client, and on the pgvector store on PGlite with the real pgvector extension
+The gate runs the contract suite on the store in memory, on the Scribe adapter
+(`postgresSearch` on PGlite, and the Pinecone packages on a fake Pinecone), and on the pgvector store on PGlite with the real pgvector extension
 (`@electric-sql/pglite-pgvector`), with the HNSW index. The live test runs the store on a
 Postgres server. The gate
 does not run it:

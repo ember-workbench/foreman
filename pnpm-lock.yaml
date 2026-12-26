@@ -565,6 +565,9 @@ importers:
         specifier: workspace:*
         version: link:../server
     devDependencies:
+      '@benchdog-ts/authz':
+        specifier: ^0.9.0
+        version: 0.9.0
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.11
@@ -934,6 +937,15 @@ importers:
       '@electric-sql/pglite-pgvector':
         specifier: ^0.1.1
         version: 0.1.1(@electric-sql/pglite@0.6.1)
+      '@scribe-ts/core':
+        specifier: ^1.1.0
+        version: 1.1.0
+      '@scribe-ts/pinecone':
+        specifier: ^1.1.0
+        version: 1.1.0
+      '@scribe-ts/server':
+        specifier: ^1.1.0
+        version: 1.1.0(pg@8.23.1)
       '@types/node':
         specifier: ^26.6.3
         version: 26.6.11
@@ -2150,6 +2162,14 @@ packages:
   '@babel/types@7.29.17':
     resolution: {integrity: sha512-kzo3lZUbI0gARA4QvhmOTH/aws2SrZ880ECQRIjPPSrdfBM0bZCkj1U7UN2fB0GNeXayqCiLVXa2+1jAhn377Q==}
     engines: {node: '>=6.9.0'}
+
+  '@benchdog-ts/authz@0.9.0':
+    resolution: {integrity: sha512-xVAbE0I+uYZw99R0ETTKyspLWAcrv2aD+o32OSR8plUYTULR7+azWarL0ofhB33+niroIJsYb3JvE1maZ90SLg==}
+    engines: {node: '>=22.12.0'}
+
+  '@benchdog-ts/core@0.9.0':
+    resolution: {integrity: sha512-PYE/lfPpClWB1tkTL61l+2vtc+S/FYsRxye7OSwaW0ar7QvBvHlt5YCwloCcO0HDl4cnSv3UmMj88YmK9wXmtg==}
+    engines: {node: '>=22.12.0'}
 
   '@bufbuild/protobuf@2.17.0':
     resolution: {integrity: sha512-hcPkSz6D7MiTU/5VBBhK+kxaYDoOdQ6yJRFJ3kS8Nydp+VZXfg1vrpABKPNod8bXMufsVCmiUJVIKFzCzta4uw==}
@@ -3651,6 +3671,7 @@ packages:
   '@opentelemetry/sdk-trace-base@2.12.0':
     resolution: {integrity: sha512-JOERgZCxRM06FEJ5kEWxlSRChah6MmXDx3KwCruqEv/iEyLkTokCSemf2y1w8oIHtfrr8EVTpzebq/31vn2Cpg==}
     engines: {node: ^18.19.0 || >=20.6.0}
+    deprecated: Use @opentelemetry/sdk-trace package
     peerDependencies:
       '@opentelemetry/api': '>=1.3.0 <1.10.0'
 
@@ -4114,6 +4135,27 @@ packages:
     resolution: {integrity: sha512-dyv+ETPjCDTn03T5ZAnk+OvB+4+yg1onKgTb7jjv9LQ8KEwcvUkZmIPtNTdreULsKX0Amaod6C2W1iSFseTiwQ==}
     cpu: [x64]
     os: [win32]
+
+  '@scribe-ts/core@1.1.0':
+    resolution: {integrity: sha512-npa6Gelks1XfoOtzCd1uFVHgP6fDPS6C0TeoqWQcvUdlzBfnfCAE+DEKeNEqBQ6s8H+3jlnYy7MRSYubLavMjQ==}
+    engines: {node: '>=22.12.0'}
+
+  '@scribe-ts/pinecone@1.1.0':
+    resolution: {integrity: sha512-QPjniAsQ4wQywINL2UgXcvoCYVR5qiZs4rpErbl3ul9ONI7AtMk2lvELf1euC6MjAX7g7HgdFyxD6cdiT7sbZQ==}
+    engines: {node: '>=22.12.0'}
+
+  '@scribe-ts/protocol@1.1.0':
+    resolution: {integrity: sha512-3S6eBZcLT/X5NZgtzTnO1GLiRBE8c3EBL1oN9GG6BszhGzgqt42qfB+3G18+eZIxmi9RfIy0yfqA1s+3a+vUOQ==}
+    engines: {node: '>=22.12.0'}
+
+  '@scribe-ts/server@1.1.0':
+    resolution: {integrity: sha512-f+b5Kz5ESXHVq1SgGAbSJ03zm/fwM4ARDpVOVtgzB2LxxM2PAqcKphoEehXqP2SvtLZPgOSle0zjlrOFAtM3Fw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      pg: '>= 8'
+    peerDependenciesMeta:
+      pg:
+        optional: true
 
   '@sec-ant/readable-stream@0.4.1':
     resolution: {integrity: sha512-831qok9r2t8AlxLko40y2ebgSDhenenCatLVeW/uBtnHPyhHOvG0C7TvfgecV+wHzIm5KUICgzmVpWS+IMEAeg==}
@@ -10322,6 +10364,12 @@ snapshots:
       '@babel/helper-string-parser': 7.29.17
       '@babel/helper-validator-identifier': 7.29.17
 
+  '@benchdog-ts/authz@0.9.0':
+    dependencies:
+      '@benchdog-ts/core': 0.9.0
+
+  '@benchdog-ts/core@0.9.0': {}
+
   '@bufbuild/protobuf@2.17.0': {}
 
   '@cacheable/memory@2.2.0':
@@ -12649,6 +12697,23 @@ snapshots:
 
   '@rollup/rollup-win32-x64-msvc@4.69.3':
     optional: true
+
+  '@scribe-ts/core@1.1.0': {}
+
+  '@scribe-ts/pinecone@1.1.0':
+    dependencies:
+      '@scribe-ts/core': 1.1.0
+
+  '@scribe-ts/protocol@1.1.0': {}
+
+  '@scribe-ts/server@1.1.0(pg@8.23.1)':
+    dependencies:
+      '@scribe-ts/core': 1.1.0
+      '@scribe-ts/protocol': 1.1.0
+      ajv: 8.20.0
+      ajv-formats: 3.0.1(ajv@8.20.0)
+    optionalDependencies:
+      pg: 8.23.1
 
   '@sec-ant/readable-stream@0.4.1': {}
 

@@ -1,29 +1,46 @@
 // The optional Benchdog Authz adapter of the Foreman `authorize` hook (ADR 0074). It gives an
-// `Authorize` function of `@foreman-ts/server` from a Benchdog Authz object.
+// `Authorize` function of `@foreman-ts/server` from the object of `createAuthz` of
+// `@benchdog-ts/authz`.
 //
-// The adapter takes the Authz object by injection, on the small structural type `BenchdogAuthz`
-// below. `@benchdog-ts/authz` 0.9.0 is on npm now, but no one has checked this adapter against
-// it. Thus THE SHAPE OF `BenchdogAuthz` IS STILL A GUESS. A later change checks the type against
-// the real package, and changes it to fit.
+// The adapter takes the Authz object by injection, on the structural types below. They are the
+// part of the types of `@benchdog-ts/authz` 0.9.0 that the adapter uses, so this package has no
+// dependency on Benchdog. The tests run the adapter on the real package.
 import type { ResourceType } from '@foreman-ts/protocol'
 import type { Action, Authorize, Principal } from '@foreman-ts/server'
 
-/** Who does the action, for Benchdog. */
-export interface BenchdogActor {
+/** Who does the action: the `Principal` of Benchdog. */
+export interface BenchdogPrincipal {
   id: string
-  roles?: readonly string[]
-  attributes?: Record<string, unknown>
+  /** `service` for a machine. */
+  kind: 'user' | 'service'
+  tenant?: string
+  roles: string[]
+  /** Permission patterns that the principal has with no role, for example `session.read`. */
+  permissions?: string[]
+  attributes: Record<string, unknown>
 }
 
-/** What the action is on, for Benchdog: a subject type, and the id for one record. */
-export interface BenchdogSubject {
-  type: string
+/** What the action is on: the `Resource` of Benchdog. */
+export interface BenchdogResource {
+  kind: string
   id?: string
+  attributes: Record<string, unknown>
 }
 
-/** The part of a Benchdog Authz object that the adapter uses. A guess: see the top of this file. */
+/** The part of the `Decision` of Benchdog that the adapter reads. */
+export interface BenchdogDecision {
+  allow: boolean
+  /** `ERROR` when the policy engine or the grant store failed. */
+  reason: string
+}
+
+/** The part of the `Authz` object of Benchdog that the adapter uses. */
 export interface BenchdogAuthz {
-  can(actor: BenchdogActor, action: string, subject: BenchdogSubject): boolean | Promise<boolean>
+  can(
+    principal: BenchdogPrincipal,
+    action: string,
+    resource: BenchdogResource,
+  ): Promise<BenchdogDecision>
 }
 
 /**
@@ -41,46 +58,49 @@ export const BENCHDOG_ACTIONS: Readonly<Record<Action, string>> = {
   send: 'update',
 }
 
-/** The default Benchdog subject type of each Foreman resource type: the name in PascalCase. */
-export const BENCHDOG_SUBJECTS: Readonly<Record<ResourceType, string>> = {
-  session: 'Session',
-  turn: 'Turn',
-  message: 'Message',
-  'tool-call': 'ToolCall',
-  tool: 'Tool',
-  rule: 'Rule',
-  skill: 'Skill',
-  agent: 'Agent',
-  provider: 'Provider',
-  'mcp-server': 'McpServer',
-  hook: 'Hook',
-  livery: 'Livery',
-  approval: 'Approval',
-  budget: 'Budget',
-  attachment: 'Attachment',
+/**
+ * The default Benchdog resource kind of each Foreman resource type: the same name. A permission
+ * of Benchdog is `<kind>.<action>`, for example `session.read` or `tool-call.*`.
+ */
+export const BENCHDOG_KINDS: Readonly<Record<ResourceType, string>> = {
+  session: 'session',
+  turn: 'turn',
+  message: 'message',
+  'tool-call': 'tool-call',
+  tool: 'tool',
+  rule: 'rule',
+  skill: 'skill',
+  agent: 'agent',
+  provider: 'provider',
+  'mcp-server': 'mcp-server',
+  hook: 'hook',
+  livery: 'livery',
+  approval: 'approval',
+  budget: 'budget',
+  attachment: 'attachment',
 }
 
 export interface BenchdogAuthorizeOptions {
   /** Changes to the action map. `null` refuses the action at once, with no question. */
   actions?: Partial<Record<Action, string | null>>
-  /** Changes to the subject map. `null` refuses each action on the type, with no question. */
-  subjects?: Partial<Record<ResourceType, string | null>>
-  /** Makes the actor of a principal. Default: `defaultActor`. */
-  actor?: (principal: Principal) => BenchdogActor
+  /** Changes to the kind map. `null` refuses each action on the type, with no question. */
+  kinds?: Partial<Record<ResourceType, string | null>>
+  /** Makes the Benchdog principal of a Foreman principal. Default: `defaultPrincipal`. */
+  principal?: (principal: Principal) => BenchdogPrincipal
   /** Gets an error of Benchdog. The adapter then refuses the action. */
   onError?: (error: unknown) => void
 }
 
 /**
- * The default actor: the id of the principal, the strings of `data.roles`, and `data` as the
- * attributes.
+ * The default principal: a user with the id of the principal, the strings of `data.roles`, and
+ * `data` as the attributes.
  */
-export function defaultActor(principal: Principal): BenchdogActor {
+export function defaultPrincipal(principal: Principal): BenchdogPrincipal {
   const data = principal.data ?? {}
   const roles = Array.isArray(data['roles'])
     ? data['roles'].filter((role): role is string => typeof role === 'string')
     : []
-  return { id: principal.id, roles, attributes: data }
+  return { id: principal.id, kind: 'user', roles, attributes: data }
 }
 
 /** The `authorize` hook of the server on a Benchdog Authz object. It fails closed. */
@@ -89,19 +109,23 @@ export function benchdogAuthorize(
   options: BenchdogAuthorizeOptions = {},
 ): Authorize {
   const actions: Record<Action, string | null> = { ...BENCHDOG_ACTIONS, ...options.actions }
-  const subjects: Record<ResourceType, string | null> = {
-    ...BENCHDOG_SUBJECTS,
-    ...options.subjects,
-  }
-  const actorOf = options.actor ?? defaultActor
+  const kinds: Record<ResourceType, string | null> = { ...BENCHDOG_KINDS, ...options.kinds }
+  const principalOf = options.principal ?? defaultPrincipal
   return async (principal, action, resource) => {
     const benchdogAction = actions[action]
-    const type = subjects[resource.type]
-    if (benchdogAction == null || type == null) return false
-    const subject: BenchdogSubject =
-      resource.id === undefined ? { type } : { type, id: resource.id }
+    const kind = kinds[resource.type]
+    if (benchdogAction == null || kind == null) return false
+    const id = resource.id === undefined ? {} : { id: resource.id }
     try {
-      return (await authz.can(actorOf(principal), benchdogAction, subject)) === true
+      const decision = await authz.can(principalOf(principal), benchdogAction, {
+        kind,
+        ...id,
+        attributes: {},
+      })
+      // Benchdog does not throw when its engine or its store fails: it decides `ERROR`.
+      if (decision.reason === 'ERROR')
+        options.onError?.(new Error(`Benchdog could not decide ${benchdogAction} on ${kind}.`))
+      return decision.allow === true
     } catch (error) {
       options.onError?.(error)
       return false

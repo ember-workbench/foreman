@@ -2,20 +2,21 @@ import { describe, expect, it } from 'vitest'
 import { MEDIA_TYPE } from '@foreman-ts/protocol'
 import { createForemanServer } from '@foreman-ts/server'
 import type { Principal } from '@foreman-ts/server'
+import { createAuthz, memoryEngine } from '@benchdog-ts/authz'
 import { benchdogAuthorize } from '@foreman-ts/authz-benchdog'
-import type { BenchdogAuthz } from '@foreman-ts/authz-benchdog'
 
 const USERS: Record<string, Principal> = {
   admin: { id: 'admin', data: { roles: ['admin'] } },
   reader: { id: 'reader', data: { roles: ['reader'] } },
 }
 
-/** A fake Benchdog with two roles: an admin does each action, a reader only reads. */
-const authz: BenchdogAuthz = {
-  can: (actor, action) =>
-    actor.roles?.includes('admin') === true ||
-    (actor.roles?.includes('reader') === true && action === 'read'),
-}
+/** Benchdog Authz with two roles: an admin does each action, a reader only reads rules. */
+const authz = createAuthz({
+  engine: memoryEngine({
+    roles: { admin: { permissions: ['*'] }, reader: { permissions: ['rule.read'] } },
+    rules: [],
+  }),
+})
 
 function server() {
   return createForemanServer({

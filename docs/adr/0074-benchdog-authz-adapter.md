@@ -36,3 +36,22 @@ When `@benchdog-ts/authz` is on npm, the adapter must be checked against it, and
 packages are at 0.9.0 too. No one has checked the adapter against it yet. The shape of
 `BenchdogAuthz` is still a guess. The consequence above stays: a later change must check the
 adapter and change this ADR and `src/index.ts` to fit.
+
+## Change, 2026-12-25
+
+The adapter was checked against `@benchdog-ts/authz` 0.9.0. The guess was wrong. `can` gives a
+`Decision` object and not a boolean, so the adapter refused each request. This section replaces
+the shape of `BenchdogAuthz` and the subject map in the decision.
+
+- **The shape** is `can(principal, action, resource)`, which gives a promise of
+  `{ allow, reason }`. The principal is `{ id, kind, tenant?, roles, permissions?, attributes }`.
+  The resource is `{ kind, id?, attributes }`. The names in the adapter follow Benchdog:
+  `BenchdogPrincipal`, `BenchdogResource`, `defaultPrincipal`, `BENCHDOG_KINDS`, and the options
+  `principal` and `kinds`.
+- **The kind of a resource** is the Foreman type with no change (`tool-call`). A permission of
+  Benchdog is `<kind>.<action>`, and its documents write the kind in lower case.
+- **`onError` also gets a decision with the reason `ERROR`.** Benchdog does not throw when its
+  engine or its grant store fails.
+- **`resource.attributes` is empty**, because the hook gets only the type and the id.
+- **Structural types stay**, so the package has no dependency on Benchdog. The package is a dev
+  dependency, and the tests run on it.
