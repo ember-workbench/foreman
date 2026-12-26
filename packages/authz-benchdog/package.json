@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/authz-benchdog",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The optional Benchdog Authz adapter of the Foreman authorize hook.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

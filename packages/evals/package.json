@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/evals",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The session recorder, the replay provider and the eval runner of Foreman.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",
