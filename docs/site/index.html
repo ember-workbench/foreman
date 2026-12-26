@@ -25,521 +25,626 @@
       content="Foreman: the agent harness for Ember. A chat with a tool call and a voice indicator."
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#172554" />
-    <!-- The remembered light or dark choice, else the system setting, before the page draws. -->
-    <script>
-      try {
-        const saved = localStorage.getItem('foreman-site-scheme')
-        const dark = saved
-          ? saved === 'dark'
-          : window.matchMedia('(prefers-color-scheme: dark)').matches
-        document.documentElement.classList.toggle('dark', dark)
-      } catch {
-        if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-          document.documentElement.classList.add('dark')
-        }
-      }
-    </script>
+    <meta name="theme-color" content="#1b1c1e" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <!-- The font loads after the first paint; the system font shows until then. -->
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..500&family=Mona+Sans:wght@400..700&display=swap"
       media="print"
       onload="this.media = 'all'"
     />
-    <!-- site.css first: it puts its layer below the layer of Joinery. -->
-    <link rel="stylesheet" href="site.css" />
-    <!-- The CSS of Joinery, as an app imports it (the guide build copies it in). -->
-    <link rel="stylesheet" href="joinery/tokens.css" />
-    <link rel="stylesheet" href="joinery/joinery.css" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="alternate" type="text/plain" href="llms.txt" title="llms.txt" />
     <link rel="stylesheet" href="workbench-footer.css" />
     <link rel="stylesheet" href="workbench-works-on.css" />
+    <link rel="stylesheet" href="workbench-landing.css" />
+    <link rel="stylesheet" href="site.css" />
+    <script src="site.js" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <nav class="site-nav" aria-label="Site">
-      <div class="container">
-        <a href="./" class="brand"
-          ><img src="logo.svg" alt="" width="28" height="28" /><span>Foreman</span></a
-        >
-        <ul>
-          <li class="wide-only roomy-only"><a href="#agents">Agents</a></li>
-          <li class="wide-only roomy-only"><a href="#chat">Chat</a></li>
-          <li class="wide-only roomy-only"><a href="#skills">Skills</a></li>
-          <li class="wide-only"><a href="#install">Install</a></li>
-          <li><a href="guide/">Guide</a></li>
-          <li><a href="stories/">Stories</a></li>
-          <li><a href="https://github.com/ember-workbench/foreman">GitHub</a></li>
-          <li>
-            <button
-              type="button"
-              class="jn-button group/button jn-button-variant-ghost jn-button-size-icon-sm mode-toggle"
-              data-slot="button"
-              data-variant="ghost"
-              data-size="icon-sm"
-              aria-label="Dark mode"
-              aria-pressed="false"
-              data-site-scheme-toggle
-            >
-              <svg
-                class="when-light"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-              </svg>
-              <svg
-                class="when-dark"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="4" />
-                <path
-                  d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
-                />
-              </svg>
-            </button>
-          </li>
-        </ul>
-      </div>
-    </nav>
+    <!-- workbench-header: written by scripts/workbench-footer/footer.mjs; do not edit -->
+    <!-- prettier-ignore -->
+    <header class="wb-header">
+<div class="wb-bar">
+<a class="wb-home" href="https://ember-workbench.dev/"><img src="https://ember-workbench.dev/images/logo.svg" alt="" width="26" height="26"><span>Ember Workbench</span></a>
+<a class="wb-tool" href="./"><img src="logo.svg" alt="" width="26" height="26">Foreman</a>
+<nav class="wb-nav" aria-label="Site">
+<ul>
+<li><a href="https://ember-workbench.dev/#tools">Tools</a></li>
+<li><a href="guide/">Guide</a></li>
+<li><a href="stories/">Stories</a></li>
+<li><a href="guide/demo">Live demo</a></li>
+<li><a href="https://github.com/ember-workbench/foreman">GitHub</a></li>
+</ul>
+</nav>
+<a class="wb-search" data-workbench-search="header" href="https://ember-workbench.dev/?q=" aria-label="Search this site and the Workbench"><svg viewBox="0 0 22 22" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="9.5" cy="9.5" r="6.5"/><path d="M14.5 14.5 20 20"/></svg><span class="wb-search-label">Search</span><span class="wb-search-key" aria-hidden="true"></span></a>
+<details class="wb-menu">
+<summary>Menu</summary>
+<nav aria-label="Site menu">
+<ul>
+<li><a href="https://ember-workbench.dev/#tools">Tools</a></li>
+<li><a href="guide/">Guide</a></li>
+<li><a href="stories/">Stories</a></li>
+<li><a href="guide/demo">Live demo</a></li>
+<li><a href="https://github.com/ember-workbench/foreman">GitHub</a></li>
+</ul>
+</nav>
+</details>
+</div>
+</header>
+    <!-- /workbench-header -->
 
-    <header class="hero-band">
-      <div class="container hero">
-        <div class="hero-copy dark">
-          <p class="eyebrow">
-            The agent harness for Ember
-            <span
-              class="jn-badge group/badge jn-badge-variant-outline"
-              data-slot="badge"
-              data-variant="outline"
-              >Released</span
-            >
-          </p>
-          <h1>Any agent, <span class="accent-text">one crew, your app.</span></h1>
-          <p class="hero-sub">
+    <div class="wb-page" style="--a: #3f74d8; --at: #95b3ea">
+      <header class="px top" id="top">
+        <h1>Any agent, one crew, your app</h1>
+        <div>
+          <p class="s2">
             Foreman connects model providers, open-weight models, agent protocols, agent SDKs and
             CLI agents to an Ember app. It gives a turn-based chat, voice, a branded livery, skills
-            and a registry. Switchyard holds the state. Dovetail carries the realtime traffic.
+            and a registry.
           </p>
-          <div class="hero-actions">
-            <a
-              href="guide/"
-              class="jn-button group/button jn-button-variant-default jn-button-size-lg"
-              data-slot="button"
-              data-variant="default"
-              data-size="lg"
-              >Read the guide</a
-            >
-            <a
-              href="stories/"
-              class="jn-button group/button jn-button-variant-outline jn-button-size-lg"
-              data-slot="button"
-              data-variant="outline"
-              data-size="lg"
-              >See the stories</a
-            >
-            <a
-              href="https://github.com/ember-workbench/foreman"
-              class="jn-button group/button jn-button-variant-ghost jn-button-size-lg"
-              data-slot="button"
-              data-variant="ghost"
-              data-size="lg"
-              ><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-                <path
-                  fill="currentColor"
-                  d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
-                /></svg
-              >GitHub</a
-            >
+          <div class="actions">
+            <a class="b1" href="guide/">Read the guide</a
+            ><a class="b2" href="stories/">See the stories</a>
           </div>
-          <p class="install">
-            <span class="prompt" aria-hidden="true">$</span><code>pnpm add @foreman-ts/ember</code>
-          </p>
-          <p class="install">
-            <span class="prompt" aria-hidden="true">$</span
-            ><code>npx @foreman-ts/cli add chat</code>
-          </p>
-          <p class="install-note">
-            Install the package, or copy the source of the chat into your app and own it. The
-            <a href="guide/getting-started/copy.md">guide</a> has the steps.
-          </p>
         </div>
-        <div>
-          <h2 class="sr-only">The live demo</h2>
-          <div class="demo-frame">
-            <iframe
-              src="guide/demo"
-              title="The live demo: a Foreman chat"
-              loading="eager"
-              allow="microphone"
-              data-site-demo
-            ></iframe>
+      </header>
+      <div
+        class="stage"
+        role="img"
+        aria-label="An example app that uses Foreman. Each tag names a part."
+      >
+        <div class="in14">
+          <div class="fg" style="height: 590px">
+            <div
+              class="a lr f0"
+              style="left: 0; top: 0; bottom: 0; width: 230px; padding: 16px 12px"
+            >
+              <p class="q" style="margin: 0; padding: 0 10px 12px; font-size: 15px">The crew</p>
+              <div class="r" style="gap: 11px; height: 52px; padding: 0 10px; border-radius: 9px">
+                <span
+                  style="
+                    flex: none;
+                    display: grid;
+                    place-items: center;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 9px;
+                    background: #a8553a;
+                    color: #fff;
+                    font-weight: 600;
+                    font-size: 13px;
+                  "
+                  >E</span
+                ><span style="line-height: 1.3"
+                  ><b class="q">Estimator</b
+                  ><span class="m" style="display: block; font-size: 12.5px">Anthropic</span></span
+                >
+              </div>
+              <div class="r" style="gap: 11px; height: 52px; padding: 0 10px; border-radius: 9px">
+                <span
+                  style="
+                    flex: none;
+                    display: grid;
+                    place-items: center;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 9px;
+                    background: #2f7d6b;
+                    color: #fff;
+                    font-weight: 600;
+                    font-size: 13px;
+                  "
+                  >B</span
+                ><span style="line-height: 1.3"
+                  ><b class="q">Buyer</b
+                  ><span class="m" style="display: block; font-size: 12.5px">OpenAI</span></span
+                >
+              </div>
+              <div
+                class="r f3"
+                style="gap: 11px; height: 52px; padding: 0 10px; border-radius: 9px"
+              >
+                <span
+                  style="
+                    flex: none;
+                    display: grid;
+                    place-items: center;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 9px;
+                    background: #3869c6;
+                    color: #fff;
+                    font-weight: 600;
+                    font-size: 13px;
+                  "
+                  >C</span
+                ><span style="line-height: 1.3"
+                  ><b class="q">Cut planner</b
+                  ><span class="m" style="display: block; font-size: 12.5px"
+                    >Ollama, on site</span
+                  ></span
+                >
+              </div>
+              <div class="r" style="gap: 11px; height: 52px; padding: 0 10px; border-radius: 9px">
+                <span
+                  style="
+                    flex: none;
+                    display: grid;
+                    place-items: center;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 9px;
+                    background: #6b4a9a;
+                    color: #fff;
+                    font-weight: 600;
+                    font-size: 13px;
+                  "
+                  >R</span
+                ><span style="line-height: 1.3"
+                  ><b class="q">Reviewer</b
+                  ><span class="m" style="display: block; font-size: 12.5px">MCP client</span></span
+                >
+              </div>
+              <p class="m" style="margin: 16px 10px 0; font-size: 13px; line-height: 1.5">
+                One agent speaks at a time. The next turn is yours.
+              </p>
+            </div>
+            <div class="a" style="left: 230px; right: 0; top: 0; bottom: 0">
+              <div class="r sb lb" style="height: 58px; padding: 0 18px; gap: 14px">
+                <h4 style="font-size: 18px; letter-spacing: -0.012em; white-space: nowrap">
+                  Order 1042
+                </h4>
+                <span class="r" style="gap: 8px"><span class="sbn">History</span></span>
+              </div>
+              <div
+                class="g"
+                style="gap: 20px; padding: 24px 60px; font-size: 15px; line-height: 1.5"
+              >
+                <p
+                  style="
+                    margin: 0;
+                    justify-self: end;
+                    background: var(--f3);
+                    border-radius: 13px 13px 4px 13px;
+                    padding: 10px 15px;
+                  "
+                >
+                  Can we ship 1042 on Monday? Check the stock first.
+                </p>
+                <div class="g" style="grid-template-columns: 32px 1fr; gap: 12px">
+                  <span
+                    style="
+                      display: grid;
+                      place-items: center;
+                      width: 32px;
+                      height: 32px;
+                      border-radius: 9px;
+                      background: #3869c6;
+                      color: #fff;
+                      font-weight: 600;
+                      font-size: 13px;
+                    "
+                    >C</span
+                  >
+                  <div>
+                    <b class="q">Cut planner</b>
+                    <p style="margin: 3px 0 10px">
+                      Two legs and the breadboard ends are left. We are short two oak boards.
+                    </p>
+                    <div class="cd r sb" style="padding: 10px 14px; font-size: 13.5px">
+                      <span class="mo">stock.find({ species: "oak" })</span
+                      ><span class="r ok" style="gap: 7px"
+                        ><svg
+                          class="ok"
+                          width="15"
+                          height="15"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          aria-hidden="true"
+                          style="flex: none"
+                        >
+                          <path d="M3 8.6 6.4 12 13 4.6"></path></svg
+                        >3 boards</span
+                      >
+                    </div>
+                  </div>
+                </div>
+                <div class="g" style="grid-template-columns: 32px 1fr; gap: 12px">
+                  <span
+                    style="
+                      display: grid;
+                      place-items: center;
+                      width: 32px;
+                      height: 32px;
+                      border-radius: 9px;
+                      background: #2f7d6b;
+                      color: #fff;
+                      font-weight: 600;
+                      font-size: 13px;
+                    "
+                    >B</span
+                  >
+                  <div>
+                    <b class="q">Buyer</b>
+                    <p style="margin: 3px 0 10px">
+                      I can order two boards for Saturday. This spends money, so I need your
+                      approval.
+                    </p>
+                    <div class="bx" style="padding: 15px 16px; font-size: 14px">
+                      <div class="r sb">
+                        <b class="q">Order two oak boards from Pacific Hardwoods</b
+                        ><b class="q num">$312.00</b>
+                      </div>
+                      <div class="r" style="gap: 8px; padding-top: 13px">
+                        <span class="pb">Approve</span><span class="sbn">Reject</span
+                        ><span class="m" style="margin-left: auto">waits for you</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div
+                class="a in"
+                style="
+                  left: 60px;
+                  right: 60px;
+                  bottom: 22px;
+                  height: 52px;
+                  padding: 0 8px 0 16px;
+                  border-radius: 13px;
+                  font-size: 15px;
+                "
+              >
+                <span class="m" style="flex: 1">Write to the crew</span
+                ><span class="sbn" style="margin-right: 8px">Speak</span
+                ><span class="pb">Send</span>
+              </div>
+            </div>
           </div>
-          <p class="demo-caption">
+          <span class="tg tl_" style="top: 64px; height: 24px">any agent</span
+          ><span class="wire" style="left: 192px; top: 76px; width: 18px"></span
+          ><span class="pin" style="left: 206px; top: 72px"></span
+          ><span class="tg tl_" style="top: 172px; height: 24px">open-weight model</span
+          ><span class="wire" style="left: 192px; top: 184px; width: 18px"></span
+          ><span class="pin" style="left: 206px; top: 180px"></span
+          ><span class="tg tl_" style="top: 530px; height: 24px"><code>&lt;Composer&gt;</code></span
+          ><span class="wire" style="left: 192px; top: 542px; width: 294px"></span
+          ><span class="pin" style="left: 482px; top: 538px"></span
+          ><span class="tg tr_" style="top: 16px; height: 24px">history</span
+          ><span class="wire" style="left: 1230px; top: 28px; width: 18px"></span
+          ><span class="pin" style="left: 1226px; top: 24px"></span
+          ><span class="tg tr_" style="top: 214px; height: 24px">tool call</span
+          ><span class="wire" style="left: 1182px; top: 226px; width: 66px"></span
+          ><span class="pin" style="left: 1178px; top: 222px"></span
+          ><span class="tg tr_" style="top: 358px; height: 24px">approval</span
+          ><span class="wire" style="left: 1182px; top: 370px; width: 66px"></span
+          ><span class="pin" style="left: 1178px; top: 366px"></span>
+        </div>
+      </div>
+
+      <main id="main">
+        <section id="demo" class="px scn">
+          <h2>
+            The live demo<a class="section-link" href="#demo" aria-label="Link to “The live demo”"
+              >#</a
+            >
+          </h2>
+          <p class="sub">
             The agent loop runs in this page and replays recorded answers, with no network. The
             Scene menu replays two agents, history, generative UI and approvals. For live answers,
             add your own key or sign in with OpenRouter. The key stays in the page.
           </p>
-        </div>
-      </div>
-    </header>
-
-    <main id="main" class="container">
-      <section id="agents">
-        <p class="eyebrow">Agents</p>
-        <h2>
-          Connect any agent<a
-            class="section-link"
-            href="#agents"
-            aria-label="Link to “Connect any agent”"
-            >#</a
-          >
-        </h2>
-        <p>
-          A <code>Provider</code> streams a model. An <code>Agent</code> runs turns. Foreman has
-          both for each kind of agent, and each adapter passes one agent contract suite.
-        </p>
-        <div class="features three">
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Model providers</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                Anthropic with cache breakpoints and thinking blocks, and OpenAI with each
-                compatible endpoint. Prices, cost and embeddings.
+          <div class="win demo-frame">
+            <iframe
+              src="guide/demo"
+              title="The live demo: a Foreman chat"
+              loading="lazy"
+              allow="microphone"
+              data-site-demo
+            ></iframe>
+          </div>
+        </section>
+        <section id="agents" class="px scn">
+          <div class="lft">
+            <div>
+              <h2>
+                Connect any agent<a
+                  class="section-link"
+                  href="#agents"
+                  aria-label="Link to “Connect any agent”"
+                  >#</a
+                >
+              </h2>
+              <p class="sub">
+                A <code>Provider</code> streams a model. An <code>Agent</code> runs turns. Foreman
+                has both for each kind of agent, and each adapter passes one agent contract suite.
               </p>
             </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">
-                Open-weight models
-              </h3>
-              <p class="jn-card-description" data-slot="card-description">
-                Ollama (native API), vLLM, llama.cpp, Groq, Together, Fireworks and OpenRouter, and
-                WebLLM in the browser on WebGPU.
+            <ul class="ls">
+              <li>
+                <h3>Model providers</h3>
+                <p>
+                  Anthropic with cache breakpoints and thinking blocks, and OpenAI with each
+                  compatible endpoint. Prices, cost and embeddings.
+                </p>
+              </li>
+              <li>
+                <h3>Open-weight models</h3>
+                <p>
+                  Ollama (native API), vLLM, llama.cpp, Groq, Together, Fireworks and OpenRouter,
+                  and WebLLM in the browser on WebGPU.
+                </p>
+              </li>
+              <li>
+                <h3>Agent protocols</h3>
+                <p>
+                  AG-UI and A2A for remote agents, and MCP in both directions. An interrupt or an
+                  elicitation becomes an approval or a form.
+                </p>
+              </li>
+              <li>
+                <h3>Agent SDKs</h3>
+                <p>
+                  The Claude Agent SDK, the Vercel AI SDK, LangGraph and the OpenAI Agents SDK, with
+                  your Foreman tools.
+                </p>
+              </li>
+              <li>
+                <h3>CLI agents</h3>
+                <p>
+                  Claude Code, Codex and Gemini CLI over ACP or plain stdio. A permission request
+                  becomes an approval.
+                </p>
+              </li>
+              <li>
+                <h3>The loop</h3>
+                <p>
+                  <code>LoopAgent</code> drives the turn and tool-call machines, checks budgets,
+                  keeps a stable cache prefix, and trims long tool output.
+                </p>
+              </li>
+            </ul>
+          </div>
+        </section>
+        <section id="chat" class="px scn">
+          <div class="lft">
+            <div>
+              <h2>
+                One turn at a time<a
+                  class="section-link"
+                  href="#chat"
+                  aria-label="Link to “One turn at a time”"
+                  >#</a
+                >
+              </h2>
+              <p class="sub">
+                <code>&lt;Chat&gt;</code> of <code>@foreman-ts/ember</code> is a thread, a composer
+                and a turn bar on Joinery. Switchyard machines hold the state of the session, of
+                each turn and of each tool call, on the server and in the client.
               </p>
             </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Agent protocols</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                AG-UI and A2A for remote agents, and MCP in both directions. An interrupt or an
-                elicitation becomes an approval or a form.
-              </p>
-            </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Agent SDKs</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                The Claude Agent SDK, the Vercel AI SDK, LangGraph and the OpenAI Agents SDK, with
-                your Foreman tools.
-              </p>
-            </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">CLI agents</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                Claude Code, Codex and Gemini CLI over ACP or plain stdio. A permission request
-                becomes an approval.
-              </p>
-            </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">The loop</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                <code>LoopAgent</code> drives the turn and tool-call machines, checks budgets, keeps
-                a stable cache prefix, and trims long tool output.
-              </p>
-            </div>
-          </article>
-        </div>
-      </section>
-      <section id="chat">
-        <p class="eyebrow">The chat</p>
-        <h2>
-          One turn at a time<a
-            class="section-link"
-            href="#chat"
-            aria-label="Link to “One turn at a time”"
-            >#</a
-          >
-        </h2>
-        <p>
-          <code>&lt;Chat&gt;</code> of <code>@foreman-ts/ember</code> is a thread, a composer and a
-          turn bar on Joinery. Switchyard machines hold the state of the session, of each turn and
-          of each tool call, on the server and in the client.
-        </p>
-        <div class="features three">
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Strict turns</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                The composer locks while an agent holds the turn. The stop button stops it.
-              </p>
-            </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">
-                Multi-agent turns
-              </h3>
-              <p class="jn-card-description" data-slot="card-description">
-                Round robin, moderator and handoff modes, with <code>&lt;AgentPicker&gt;</code>. The
-                server makes one turn for each agent.
-              </p>
-            </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">
-                Human in the loop
-              </h3>
-              <p class="jn-card-description" data-slot="card-description">
-                An <code>ask</code> tool waits for <code>&lt;Approval&gt;</code>: approve or deny, a
-                choice, or a Formwright form.
-              </p>
-            </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">History</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                Edit a user turn, regenerate an answer, move between the branches, and attach files.
-              </p>
-            </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Generative UI</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                The thread renders markdown and gen-UI parts with Ember Marquetry and the Joinery
-                catalog.
-              </p>
-            </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Realtime</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                Session events go over Dovetail: tokens, machine events, presence and notifications.
-                Messages wait in an offline queue.
-              </p>
-            </div>
-          </article>
-        </div>
-        <p>
-          As with shadcn/ui, you can own the code.
-          <code>npx @foreman-ts/cli add composer</code> copies the source of the Composer into your
-          app, so that you can change it. It also copies the <code>ChatSession</code> and the other
-          files that the Composer imports. The copy still uses Joinery and the Switchyard machines,
-          and <code>ComposerHarness</code> still tests it.
-        </p>
-        <div class="pair">
-          <div>
-            <p class="label-above">Copy it in</p>
-            <pre><code>$ npx @foreman-ts/cli add composer
+            <ul class="ls">
+              <li>
+                <h3>Strict turns</h3>
+                <p>The composer locks while an agent holds the turn. The stop button stops it.</p>
+              </li>
+              <li>
+                <h3>Multi-agent turns</h3>
+                <p>
+                  Round robin, moderator and handoff modes, with <code>&lt;AgentPicker&gt;</code>.
+                  The server makes one turn for each agent.
+                </p>
+              </li>
+              <li>
+                <h3>Human in the loop</h3>
+                <p>
+                  An <code>ask</code> tool waits for <code>&lt;Approval&gt;</code>: approve or deny,
+                  a choice, or a Formwright form.
+                </p>
+              </li>
+              <li>
+                <h3>History</h3>
+                <p>
+                  Edit a user turn, regenerate an answer, move between the branches, and attach
+                  files.
+                </p>
+              </li>
+              <li>
+                <h3>Generative UI</h3>
+                <p>
+                  The thread renders markdown and gen-UI parts with Ember Marquetry and the Joinery
+                  catalog.
+                </p>
+              </li>
+              <li>
+                <h3>Realtime</h3>
+                <p>
+                  Session events go over Dovetail: tokens, machine events, presence and
+                  notifications. Messages wait in an offline queue.
+                </p>
+              </li>
+            </ul>
+          </div>
+          <p class="note">
+            As with shadcn/ui, you can own the code.
+            <code>npx @foreman-ts/cli add composer</code> copies the source of the Composer into
+            your app, so that you can change it. It also copies the <code>ChatSession</code> and the
+            other files that the Composer imports. The copy still uses Joinery and the Switchyard
+            machines, and <code>ComposerHarness</code> still tests it.
+          </p>
+          <div class="codes">
+            <div class="win">
+              <div class="bar">Copy it in</div>
+              <pre class="cb"><code>$ npx @foreman-ts/cli add composer
 Created app/foreman/chat/composer.gts
 Created app/foreman/chat/connection.ts
 Created app/foreman/chat/session.ts
 Created app/foreman/chat/machines.ts
 Created app/foreman/chat/modes.ts
 Created app/foreman/chat/tree.ts</code></pre>
-          </div>
-          <div>
-            <p class="label-above">Your copy, tested by the same harness</p>
-            <pre><code>import Composer from 'my-app/foreman/chat/composer.gts'
+            </div>
+            <div class="win">
+              <div class="bar">Your copy, tested by the same harness</div>
+              <pre class="cb"><code>import Composer from 'my-app/foreman/chat/composer.gts'
 import { ComposerHarness } from '@foreman-ts/test-support'
 
 await render(&lt;template&gt;&lt;Composer @session={{session}} /&gt;&lt;/template&gt;)
 const composer = new ComposerHarness(ember())
 await composer.type('Make a plan.')
 await composer.canSend.should.equal(true)</code></pre>
+            </div>
           </div>
-        </div>
-      </section>
-      <section id="voice">
-        <p class="eyebrow">Voice and livery</p>
-        <h2>
-          Speak, and wear your brand<a
-            class="section-link"
-            href="#voice"
-            aria-label="Link to “Speak, and wear your brand”"
-            >#</a
-          >
-        </h2>
-        <p>
-          <code>@foreman-ts/voice</code> gives speech to text, text to speech and realtime duplex.
-          <code>@foreman-ts/livery</code> gives a branded look with a JSON Schema.
-        </p>
-        <div class="features three">
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Voice</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                Web Speech, OpenAI, ElevenLabs, Deepgram live, OpenAI Realtime over WebRTC, Gemini
-                Live, and local Whisper, Kokoro and Piper.
-              </p>
+        </section>
+        <section id="voice" class="px scn">
+          <h2>
+            Speak, and wear your brand<a
+              class="section-link"
+              href="#voice"
+              aria-label="Link to “Speak, and wear your brand”"
+              >#</a
+            >
+          </h2>
+          <p class="sub">
+            <code>@foreman-ts/voice</code> gives speech to text, text to speech and realtime duplex.
+            <code>@foreman-ts/livery</code> gives a branded look with a JSON Schema.
+          </p>
+          <div class="win">
+            <div class="pn p3">
+              <div>
+                <h3>Voice</h3>
+                <p>
+                  Web Speech, OpenAI, ElevenLabs, Deepgram live, OpenAI Realtime over WebRTC, Gemini
+                  Live, and local Whisper, Kokoro and Piper.
+                </p>
+              </div>
+              <div>
+                <h3>Speech indicator</h3>
+                <p>
+                  <code>&lt;SpeechIndicator&gt;</code> follows the live level of the microphone and
+                  of the voice: orb, bars, ring or waveform.
+                </p>
+              </div>
+              <div>
+                <h3>Livery and launcher</h3>
+                <p>
+                  A livery sets the Joinery tokens for light and dark, the persona of each agent,
+                  and the launcher: bubble, side panel, full page or inline. JSON or YAML.
+                </p>
+              </div>
             </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Speech indicator</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                <code>&lt;SpeechIndicator&gt;</code> follows the live level of the microphone and of
-                the voice: orb, bars, ring or waveform.
-              </p>
+          </div>
+        </section>
+        <section id="skills" class="px scn">
+          <h2>
+            Skills in every format<a
+              class="section-link"
+              href="#skills"
+              aria-label="Link to “Skills in every format”"
+              >#</a
+            >
+          </h2>
+          <p class="sub">
+            The Agent Skills format (<code>SKILL.md</code>) is native. Foreman reads and writes the
+            other formats, and keeps skills in many stores.
+          </p>
+          <div class="win">
+            <div class="pn p3">
+              <div>
+                <h3>Formats</h3>
+                <p>
+                  <code>SKILL.md</code>, Cursor <code>.mdc</code>, <code>AGENTS.md</code>,
+                  <code>CLAUDE.md</code>, Copilot instructions, MCP prompts, JSON and YAML. A codec
+                  reports the fields that it cannot keep.
+                </p>
+              </div>
+              <div>
+                <h3>Stores</h3>
+                <p>
+                  A folder or a git repo, Postgres and SQLite with versions, a JSON:API registry and
+                  npm packages, and IndexedDB or memory in the browser.
+                </p>
+              </div>
+              <div>
+                <h3>Registry</h3>
+                <p>
+                  Tools, rules, skills, agents, providers, MCP servers, hooks and liveries, through
+                  the JSON:API, the <code>foreman</code> CLI, or code.
+                </p>
+              </div>
             </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">
-                Livery and launcher
-              </h3>
-              <p class="jn-card-description" data-slot="card-description">
-                A livery sets the Joinery tokens for light and dark, the persona of each agent, and
-                the launcher: bubble, side panel, full page or inline. JSON or YAML.
-              </p>
+          </div>
+        </section>
+        <section id="safety" class="px scn">
+          <h2>
+            Safe by default, and lean on tokens<a
+              class="section-link"
+              href="#safety"
+              aria-label="Link to “Safe by default, and lean on tokens”"
+              >#</a
+            >
+          </h2>
+          <p class="sub">
+            The server checks each request and each tool call. The loop keeps the prompt small and
+            the cache warm.
+          </p>
+          <div class="win">
+            <div class="pn p2">
+              <div>
+                <h3>Approvals and auth</h3>
+                <p>
+                  Tool policy <code>auto</code>, <code>ask</code> or <code>deny</code> with argument
+                  rules, host <code>authenticate</code> and <code>authorize</code> hooks, and an
+                  optional Benchdog adapter.
+                </p>
+              </div>
+              <div>
+                <h3>Limits and vault</h3>
+                <p>
+                  Token buckets per user and API key with 429 and <code>Retry-After</code>, budgets
+                  for tokens, cost, steps and time, and an encrypted secrets vault.
+                </p>
+              </div>
+              <div>
+                <h3>Token economy</h3>
+                <p>
+                  A stable prefix with cache breakpoints, rolling summaries of old turns, trimmed
+                  tool output with a fetch handle, and retrieval memory on pgvector.
+                </p>
+              </div>
+              <div>
+                <h3>Observability</h3>
+                <p>
+                  The inspector panel, OpenTelemetry GenAI spans, session record and replay, an eval
+                  runner, and cost per session, user, agent and turn.
+                </p>
+              </div>
             </div>
-          </article>
-        </div>
-      </section>
-      <section id="skills">
-        <p class="eyebrow">Skills and registry</p>
-        <h2>
-          Skills in every format<a
-            class="section-link"
-            href="#skills"
-            aria-label="Link to “Skills in every format”"
-            >#</a
-          >
-        </h2>
-        <p>
-          The Agent Skills format (<code>SKILL.md</code>) is native. Foreman reads and writes the
-          other formats, and keeps skills in many stores.
-        </p>
-        <div class="features three">
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Formats</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                <code>SKILL.md</code>, Cursor <code>.mdc</code>, <code>AGENTS.md</code>,
-                <code>CLAUDE.md</code>, Copilot instructions, MCP prompts, JSON and YAML. A codec
-                reports the fields that it cannot keep.
-              </p>
-            </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Stores</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                A folder or a git repo, Postgres and SQLite with versions, a JSON:API registry and
-                npm packages, and IndexedDB or memory in the browser.
-              </p>
-            </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Registry</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                Tools, rules, skills, agents, providers, MCP servers, hooks and liveries, through
-                the JSON:API, the <code>foreman</code> CLI, or code.
-              </p>
-            </div>
-          </article>
-        </div>
-      </section>
-      <section id="safety">
-        <p class="eyebrow">Safety and cost</p>
-        <h2>
-          Safe by default, and lean on tokens<a
-            class="section-link"
-            href="#safety"
-            aria-label="Link to “Safe by default, and lean on tokens”"
-            >#</a
-          >
-        </h2>
-        <p>
-          The server checks each request and each tool call. The loop keeps the prompt small and the
-          cache warm.
-        </p>
-        <div class="features four">
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">
-                Approvals and auth
-              </h3>
-              <p class="jn-card-description" data-slot="card-description">
-                Tool policy <code>auto</code>, <code>ask</code> or <code>deny</code> with argument
-                rules, host <code>authenticate</code> and <code>authorize</code> hooks, and an
-                optional Benchdog adapter.
-              </p>
-            </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Limits and vault</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                Token buckets per user and API key with 429 and <code>Retry-After</code>, budgets
-                for tokens, cost, steps and time, and an encrypted secrets vault.
-              </p>
-            </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Token economy</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                A stable prefix with cache breakpoints, rolling summaries of old turns, trimmed tool
-                output with a fetch handle, and retrieval memory on pgvector.
-              </p>
-            </div>
-          </article>
-          <article class="jn-card group/card" data-slot="card" data-size="default">
-            <div class="jn-card-header group/card-header" data-slot="card-header">
-              <h3 class="jn-card-title jn-font-heading" data-slot="card-title">Observability</h3>
-              <p class="jn-card-description" data-slot="card-description">
-                The inspector panel, OpenTelemetry GenAI spans, session record and replay, an eval
-                runner, and cost per session, user, agent and turn.
-              </p>
-            </div>
-          </article>
-        </div>
-      </section>
-      <section id="servers">
-        <p class="eyebrow">Works on</p>
-        <h2>
-          Server packages for Rails, FastAPI and Node, or no server<a
-            class="section-link"
-            href="#servers"
-            aria-label="Link to “Server packages for Rails, FastAPI and Node, or no server”"
-            >#</a
-          >
-        </h2>
-        <p>
-          The servers speak one JSON:API with an OpenAPI document, and pass one conformance suite.
-          Each server runs the agent loop. Choose a server, a model provider and a skill store.
-        </p>
-        <!-- workbench-works-on: written by scripts/workbench-works-on/works-on.mjs; do not edit -->
-        <!-- prettier-ignore -->
-        <div class="wo" data-works-on="foreman" style="--wo-accent:light-dark(#1e40af,#60a5fa)">
+          </div>
+        </section>
+        <section id="servers" class="px scn">
+          <h2>
+            Server packages for Rails, FastAPI and Node, or no server<a
+              class="section-link"
+              href="#servers"
+              aria-label="Link to “Server packages for Rails, FastAPI and Node, or no server”"
+              >#</a
+            >
+          </h2>
+          <p class="sub">
+            The servers speak one JSON:API with an OpenAPI document, and pass one conformance suite.
+            Each server runs the agent loop. Choose a server, a model provider and a skill store.
+          </p>
+          <!-- workbench-works-on: written by scripts/workbench-works-on/works-on.mjs; do not edit -->
+          <!-- prettier-ignore -->
+          <div class="wo" data-works-on="foreman" style="--wo-accent:light-dark(#1e40af,#60a5fa)">
 <nav class="wo-rack" aria-label="The hosts of Foreman">
 <div class="wo-shelf">
 <p class="wo-shelf-label"><span>Servers</span><span>3</span></p>
@@ -739,68 +844,64 @@ const pglite = await sqlSkillStore({ client: pgliteClient(await PGlite.create())
 </section>
 </div>
 </div>
-        <!-- /workbench-works-on -->
-        <div class="jn-table-container" data-slot="table-container">
-          <table class="jn-table site-table" data-slot="table">
-            <thead class="jn-table-header" data-slot="table-header">
-              <tr class="jn-table-row" data-slot="table-row">
-                <th class="jn-table-head" data-slot="table-head" scope="col">Server</th>
-                <th class="jn-table-head" data-slot="table-head" scope="col">Package</th>
-                <th class="jn-table-head" data-slot="table-head" scope="col">What it does</th>
-              </tr>
-            </thead>
-            <tbody class="jn-table-body" data-slot="table-body">
-              <tr class="jn-table-row" data-slot="table-row">
-                <th class="jn-table-cell" data-slot="table-cell" scope="row">Node</th>
-                <td class="jn-table-cell" data-slot="table-cell">
-                  <code>@foreman-ts/server</code> (Hono)
-                </td>
-                <td class="jn-table-cell" data-slot="table-cell">
-                  The agent loop, webhook tools, the vault, budgets, OpenTelemetry and cost.
-                </td>
-              </tr>
-              <tr class="jn-table-row" data-slot="table-row">
-                <th class="jn-table-cell" data-slot="table-cell" scope="row">Rails</th>
-                <td class="jn-table-cell" data-slot="table-cell">
-                  <code>foreman-harness</code> and <code>foreman-rails</code> gems
-                </td>
-                <td class="jn-table-cell" data-slot="table-cell">
-                  The API, Dovetail and an agent runtime.
-                </td>
-              </tr>
-              <tr class="jn-table-row" data-slot="table-row">
-                <th class="jn-table-cell" data-slot="table-cell" scope="row">FastAPI</th>
-                <td class="jn-table-cell" data-slot="table-cell"><code>foreman-fastapi</code></td>
-                <td class="jn-table-cell" data-slot="table-cell">
-                  The API, a small Dovetail server and an agent runtime.
-                </td>
-              </tr>
-              <tr class="jn-table-row" data-slot="table-row">
-                <th class="jn-table-cell" data-slot="table-cell" scope="row">Browser only</th>
-                <td class="jn-table-cell" data-slot="table-cell">
-                  <code>@foreman-ts/core</code> in the page
-                </td>
-                <td class="jn-table-cell" data-slot="table-cell">
-                  The demo above. The key of the user calls the model.
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <section id="install">
-        <p class="eyebrow">Get started</p>
-        <h2>Install<a class="section-link" href="#install" aria-label="Link to “Install”">#</a></h2>
-        <p>
-          Foreman is released. The first release is 0.1.0. The packages are on npm, the gems are on
-          RubyGems.org, and <code>foreman-fastapi</code> is on PyPI.
-        </p>
-        <pre><code>pnpm add @foreman-ts/ember @foreman-ts/livery @foreman-ts/voice @ember-joinery/ember
+          <!-- /workbench-works-on -->
+          <div class="tbl">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Server</th>
+                  <th scope="col">Package</th>
+                  <th scope="col">What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Node</th>
+                  <td><code>@foreman-ts/server</code> (Hono)</td>
+                  <td>
+                    The agent loop, webhook tools, the vault, budgets, OpenTelemetry and cost.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Rails</th>
+                  <td><code>foreman-harness</code> and <code>foreman-rails</code> gems</td>
+                  <td>The API, Dovetail and an agent runtime.</td>
+                </tr>
+                <tr>
+                  <th scope="row">FastAPI</th>
+                  <td><code>foreman-fastapi</code></td>
+                  <td>The API, a small Dovetail server and an agent runtime.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Browser only</th>
+                  <td><code>@foreman-ts/core</code> in the page</td>
+                  <td>The demo above. The key of the user calls the model.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section id="install" class="px scn">
+          <h2>
+            Install<a class="section-link" href="#install" aria-label="Link to “Install”">#</a>
+          </h2>
+          <p class="sub">
+            Foreman is released. The first release is 0.1.0. The packages are on npm, the gems are
+            on RubyGems.org, and <code>foreman-fastapi</code> is on PyPI.
+          </p>
+          <div class="win">
+            <div class="bar">Terminal</div>
+            <pre
+              class="cb"
+            ><code>pnpm add @foreman-ts/ember @foreman-ts/livery @foreman-ts/voice @ember-joinery/ember
 pnpm add @foreman-ts/server @foreman-ts/core @foreman-ts/provider-anthropic</code></pre>
-        <div class="pair">
-          <div>
-            <p class="label-above">A Node server</p>
-            <pre><code>import { createForemanServer, listen, loopAgents, Vault } from '@foreman-ts/server'
+          </div>
+          <div class="codes">
+            <div class="win">
+              <div class="bar">A Node server</div>
+              <pre
+                class="cb"
+              ><code>import { createForemanServer, listen, loopAgents, Vault } from '@foreman-ts/server'
 import { AnthropicProvider } from '@foreman-ts/provider-anthropic'
 
 const vault = new Vault({ key: hostKey }) // 32 bytes
@@ -813,10 +914,10 @@ const server = createForemanServer({
   }),
 })
 await listen(server, { port: 4000 })</code></pre>
-          </div>
-          <div>
-            <p class="label-above">The chat</p>
-            <pre><code>import { Chat, Launcher, Livery } from '@foreman-ts/ember'
+            </div>
+            <div class="win">
+              <div class="bar">The chat</div>
+              <pre class="cb"><code>import { Chat, Launcher, Livery } from '@foreman-ts/ember'
 
 &lt;template&gt;
   &lt;Livery as |l|&gt;
@@ -825,69 +926,135 @@ await listen(server, { port: 4000 })</code></pre>
     &lt;/Launcher&gt;
   &lt;/Livery&gt;
 &lt;/template&gt;</code></pre>
+            </div>
           </div>
-        </div>
-        <h3>Or copy the source in</h3>
-        <p>
-          To change the markup or the behavior of a component, copy it into your app with
-          <code>foreman add</code> of <code>@foreman-ts/cli</code>. It is the <code>add</code>
-          command of shadcn/ui for Ember, with its options. A copy keeps the CSS classes and the
-          <code>data-test</code> attributes, so the harnesses find it. The CLI installs the npm
-          packages that the copy imports, for example Joinery and <code>@foreman-ts/protocol</code>.
-          To update a copy, run <code>add</code> again. It shows what changed, and it updates the
-          copies that you did not change. Before it overwrites a file that you changed, it asks you.
-        </p>
-        <div class="pair">
-          <pre><code>npx @foreman-ts/cli add chat              # copy it in
+          <h3 class="part">Or copy the source in</h3>
+          <p class="note">
+            To change the markup or the behavior of a component, copy it into your app with
+            <code>foreman add</code> of <code>@foreman-ts/cli</code>. It is the <code>add</code>
+            command of shadcn/ui for Ember, with its options. A copy keeps the CSS classes and the
+            <code>data-test</code> attributes, so the harnesses find it. The CLI installs the npm
+            packages that the copy imports, for example Joinery and
+            <code>@foreman-ts/protocol</code>. To update a copy, run <code>add</code> again. It
+            shows what changed, and it updates the copies that you did not change. Before it
+            overwrites a file that you changed, it asks you.
+          </p>
+          <div class="codes">
+            <div class="win">
+              <div class="bar">Terminal</div>
+              <pre class="cb"><code>npx @foreman-ts/cli add chat              # copy it in
 npx @foreman-ts/cli add chat --diff       # later: what changed
 npx @foreman-ts/cli add chat --overwrite  # take the new version</code></pre>
-          <pre><code>// foreman.json: where the copies are, and what was written
+            </div>
+            <div class="win">
+              <div class="bar">foreman.json</div>
+              <pre class="cb"><code>// foreman.json: where the copies are, and what was written
 {
   "path": "app/foreman",
   "files": { "chat/chat.gts": "c50a…" }
 }</code></pre>
-        </div>
-        <p>
-          The guide page <a href="guide/getting-started/copy.md">Copy the source</a> has the
-          components, the options and the update steps.
-        </p>
-        <p>
-          Read the <a href="guide/">guide</a>, start with the
-          <a href="guide/tutorial/index.md">tutorial</a>, and see each component in the
-          <a href="stories/">stories</a>. Before you go to production, read the
-          <a href="guide/features/safety.md">safety page</a>.
-        </p>
-      </section>
-      <section id="workbench">
-        <p class="eyebrow">Ember Workbench</p>
-        <h2>
-          Built on the bench<a
-            class="section-link"
-            href="#workbench"
-            aria-label="Link to “Built on the bench”"
-            >#</a
-          >
-        </h2>
-        <p>
-          Foreman is a tool of
-          <a href="https://joegaudet.com/ember-workbench/">Ember Workbench</a>. Its components use
-          <a href="https://joegaudet.com/ember-joinery/">Joinery</a> and
-          <a href="https://joegaudet.com/ember-marquetry/">Marquetry</a>, its state uses
-          <a href="https://joegaudet.com/switchyard/">switchyard</a>, its realtime traffic uses
-          <a href="https://joegaudet.com/dovetail/">Dovetail</a>, its tests use
-          <a href="https://joegaudet.com/harnessed/">Harnessed</a>, and its stories use
-          <a href="https://joegaudet.com/jig/">Jig</a>.
-        </p>
-      </section>
-    </main>
+            </div>
+          </div>
+          <p class="note">
+            The guide page <a href="guide/getting-started/copy.md">Copy the source</a> has the
+            components, the options and the update steps.
+          </p>
+          <p class="note">
+            Read the <a href="guide/">guide</a>, start with the
+            <a href="guide/tutorial/index.md">tutorial</a>, and see each component in the
+            <a href="stories/">stories</a>. Before you go to production, read the
+            <a href="guide/features/safety.md">safety page</a>.
+          </p>
+        </section>
+        <section id="workbench" class="px scn">
+          <h2>
+            Works well with<a
+              class="section-link"
+              href="#workbench"
+              aria-label="Link to “Works well with”"
+              >#</a
+            >
+          </h2>
+          <p class="sub">
+            Foreman is a tool of
+            <a href="https://joegaudet.com/ember-workbench/">Ember Workbench</a>. Its components use
+            <a href="https://joegaudet.com/ember-joinery/">Joinery</a> and
+            <a href="https://joegaudet.com/ember-marquetry/">Marquetry</a>, its state uses
+            <a href="https://joegaudet.com/switchyard/">switchyard</a>, its realtime traffic uses
+            <a href="https://joegaudet.com/dovetail/">Dovetail</a>, its tests use
+            <a href="https://joegaudet.com/harnessed/">Harnessed</a>, and its stories use
+            <a href="https://joegaudet.com/jig/">Jig</a>.
+          </p>
+          <div class="win">
+            <ul class="pn p4 rel">
+              <li>
+                <a href="https://ember-workbench.dev/switchyard/"
+                  ><img
+                    src="https://ember-workbench.dev/images/logos/switchyard.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                    loading="lazy"
+                  /><span
+                    ><h3>Switchyard</h3>
+                    <p>Statecharts, written as classes</p></span
+                  ></a
+                >
+              </li>
+              <li>
+                <a href="https://ember-workbench.dev/dovetail/"
+                  ><img
+                    src="https://ember-workbench.dev/images/logos/dovetail.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                    loading="lazy"
+                  /><span
+                    ><h3>Dovetail</h3>
+                    <p>Live and offline sync</p></span
+                  ></a
+                >
+              </li>
+              <li>
+                <a href="https://ember-workbench.dev/biscuit/"
+                  ><img
+                    src="https://ember-workbench.dev/images/logos/biscuit.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                    loading="lazy"
+                  /><span
+                    ><h3>Biscuit</h3>
+                    <p>Connectors for agents and apps</p></span
+                  ></a
+                >
+              </li>
+              <li>
+                <a href="https://ember-workbench.dev/marquetry/"
+                  ><img
+                    src="https://ember-workbench.dev/images/logos/ember-marquetry.svg"
+                    alt=""
+                    width="40"
+                    height="40"
+                    loading="lazy"
+                  /><span
+                    ><h3>Marquetry</h3>
+                    <p>Generative UI from your components</p></span
+                  ></a
+                >
+              </li>
+            </ul>
+          </div>
+        </section>
+      </main>
+    </div>
 
-    <!-- The coordinator adds the Workbench footer here (docs/plan.md, "Brand"). -->
     <!-- workbench-footer: written by scripts/workbench-footer/footer.mjs; do not edit -->
     <!-- prettier-ignore -->
     <footer class="wb-footer">
 <div class="wb-inner">
 <div class="wb-row">
-<p class="wb-brand"><a class="wb-name" href="./"><img src="https://joegaudet.com/ember-workbench/images/logos/foreman.svg" alt="" width="24" height="24">Foreman</a> <span>MIT © <a class="wb-holder" href="https://joegaudet.com/"><img src="https://joegaudet.com/ember-workbench/images/joe.webp" alt="" width="22" height="22">Joe Gaudet</a></span></p>
+<a class="wb-name" href="./"><img src="logo.svg" alt="" width="30" height="30">Foreman</a>
 <ul class="wb-links">
 <li><a href="guide/">Guide</a></li>
 <li><a href="stories/">Stories</a></li>
@@ -896,29 +1063,58 @@ npx @foreman-ts/cli add chat --overwrite  # take the new version</code></pre>
 <li><a href="llms.txt">llms.txt</a></li>
 <li><a href="https://github.com/ember-workbench/foreman/blob/feat/joe/foreman-v1/docs/plan.md">Plan</a></li>
 </ul>
+<a class="wb-search" data-workbench-search="footer" href="https://ember-workbench.dev/?q=" aria-label="Search all the tools"><svg viewBox="0 0 22 22" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="9.5" cy="9.5" r="6.5"/><path d="M14.5 14.5 20 20"/></svg><span class="wb-search-label">Search</span><span class="wb-search-key" aria-hidden="true"></span></a>
 </div>
-<div class="wb-family">
-<a href="https://joegaudet.com/ember-workbench/"><img src="https://joegaudet.com/ember-workbench/images/logo.svg" alt="" width="16" height="16"> Part of Ember Workbench</a>
-<ul class="wb-tools">
-<li><a href="https://joegaudet.com/ember-joinery/"><img src="https://joegaudet.com/ember-workbench/images/logos/ember-joinery.svg" alt="" width="16" height="16">Joinery</a></li>
-<li><a href="https://joegaudet.com/ember-formwright/"><img src="https://joegaudet.com/ember-workbench/images/logos/ember-formwright.svg" alt="" width="16" height="16">Formwright</a></li>
-<li><a href="https://joegaudet.com/ember-lattice/"><img src="https://joegaudet.com/ember-workbench/images/logos/ember-lattice.svg" alt="" width="16" height="16">Lattice</a></li>
-<li><a href="https://joegaudet.com/switchyard/"><img src="https://joegaudet.com/ember-workbench/images/logos/switchyard.svg" alt="" width="16" height="16">Switchyard</a></li>
-<li><a href="https://joegaudet.com/real-enums/"><img src="https://joegaudet.com/ember-workbench/images/logos/real-enums.svg" alt="" width="16" height="16">Real Enums</a></li>
-<li><a href="https://joegaudet.com/millwork/"><img src="https://joegaudet.com/ember-workbench/images/logos/millwork.svg" alt="" width="16" height="16">Millwork</a></li>
-<li><a href="https://joegaudet.com/ember-marquetry/"><img src="https://joegaudet.com/ember-workbench/images/logos/ember-marquetry.svg" alt="" width="16" height="16">Marquetry</a></li>
-<li><a href="https://joegaudet.com/meridian/"><img src="https://joegaudet.com/ember-workbench/images/logos/meridian.svg" alt="" width="16" height="16">Meridian</a></li>
-<li><a href="https://joegaudet.com/harnessed/"><img src="https://joegaudet.com/ember-workbench/images/logos/harnessed.svg" alt="" width="16" height="16">Harnessed</a></li>
-<li><a href="https://joegaudet.com/jig/"><img src="https://joegaudet.com/ember-workbench/images/logos/jig.svg" alt="" width="16" height="16">Jig</a></li>
-<li><a href="https://joegaudet.com/benchdog/"><img src="https://joegaudet.com/ember-workbench/images/logos/benchdog.svg" alt="" width="16" height="16">Benchdog</a></li>
-<li><a href="https://joegaudet.com/skillsaw/"><img src="https://joegaudet.com/ember-workbench/images/logos/skillsaw.svg" alt="" width="16" height="16">Skillsaw</a></li>
-<li><a href="https://joegaudet.com/foreman/" aria-current="page"><img src="https://joegaudet.com/ember-workbench/images/logos/foreman.svg" alt="" width="16" height="16">Foreman</a></li>
+<div class="wb-kinds">
+<div class="wb-kind"><span>Libraries</span>
+<ul class="wb-tools" data-kind="library">
+<li><a href="https://ember-workbench.dev/joinery/"><img src="https://ember-workbench.dev/images/logos/ember-joinery.svg" alt="" width="16" height="16">Joinery</a></li>
+<li><a href="https://ember-workbench.dev/formwright/"><img src="https://ember-workbench.dev/images/logos/ember-formwright.svg" alt="" width="16" height="16">Formwright</a></li>
+<li><a href="https://ember-workbench.dev/lattice/"><img src="https://ember-workbench.dev/images/logos/ember-lattice.svg" alt="" width="16" height="16">Lattice</a></li>
+<li><a href="https://ember-workbench.dev/switchyard/"><img src="https://ember-workbench.dev/images/logos/switchyard.svg" alt="" width="16" height="16">Switchyard</a></li>
+<li><a href="https://ember-workbench.dev/dovetail/"><img src="https://ember-workbench.dev/images/logos/dovetail.svg" alt="" width="16" height="16">Dovetail</a></li>
+<li><a href="https://ember-workbench.dev/ledger/"><img src="https://ember-workbench.dev/images/logos/ledger.svg" alt="" width="16" height="16">Ledger</a></li>
+<li><a href="https://ember-workbench.dev/inlay/"><img src="https://ember-workbench.dev/images/logos/inlay.svg" alt="" width="16" height="16">Inlay</a></li>
+<li><a href="https://ember-workbench.dev/real-enums/"><img src="https://ember-workbench.dev/images/logos/real-enums.svg" alt="" width="16" height="16">Real Enums</a></li>
+<li><a href="https://ember-workbench.dev/millwork/"><img src="https://ember-workbench.dev/images/logos/millwork.svg" alt="" width="16" height="16">Millwork</a></li>
+<li><a href="https://ember-workbench.dev/truss/"><img src="https://ember-workbench.dev/images/logos/truss.svg" alt="" width="16" height="16">Truss</a></li>
+<li><a href="https://ember-workbench.dev/veneer/"><img src="https://ember-workbench.dev/images/logos/veneer.svg" alt="" width="16" height="16">Veneer</a></li>
+<li><a href="https://ember-workbench.dev/marquetry/"><img src="https://ember-workbench.dev/images/logos/ember-marquetry.svg" alt="" width="16" height="16">Marquetry</a></li>
+<li><a href="https://ember-workbench.dev/meridian/"><img src="https://ember-workbench.dev/images/logos/meridian.svg" alt="" width="16" height="16">Meridian</a></li>
+<li><a href="https://ember-workbench.dev/spline/"><img src="https://ember-workbench.dev/images/logos/spline.svg" alt="" width="16" height="16">Spline</a></li>
+<li><a href="https://ember-workbench.dev/scribe/"><img src="https://ember-workbench.dev/images/logos/scribe.svg" alt="" width="16" height="16">Scribe</a></li>
+<li><a href="https://ember-workbench.dev/harnessed/"><img src="https://ember-workbench.dev/images/logos/harnessed.svg" alt="" width="16" height="16">Harnessed</a></li>
+<li><a href="https://ember-workbench.dev/foreman/" aria-current="page"><img src="https://ember-workbench.dev/images/logos/foreman.svg" alt="" width="16" height="16">Foreman</a></li>
+<li><a href="https://ember-workbench.dev/biscuit/"><img src="https://ember-workbench.dev/images/logos/biscuit.svg" alt="" width="16" height="16">Biscuit</a></li>
+</ul>
+</div>
+<div class="wb-kind"><span>Apps</span>
+<ul class="wb-tools" data-kind="app">
+<li><a href="https://ember-workbench.dev/benchdog/"><img src="https://ember-workbench.dev/images/logos/benchdog.svg" alt="" width="16" height="16">Benchdog</a></li>
+<li><a href="https://ember-workbench.dev/kiln/"><img src="https://ember-workbench.dev/images/logos/kiln.svg" alt="" width="16" height="16">Kiln</a></li>
+<li><a href="https://ember-workbench.dev/lumberyard/"><img src="https://ember-workbench.dev/images/logos/lumberyard.svg" alt="" width="16" height="16">Lumberyard</a></li>
+</ul>
+</div>
+<div class="wb-kind"><span>Tooling</span>
+<ul class="wb-tools" data-kind="tooling">
+<li><a href="https://ember-workbench.dev/jig/"><img src="https://ember-workbench.dev/images/logos/jig.svg" alt="" width="16" height="16">Jig</a></li>
+<li><a href="https://ember-workbench.dev/till/"><img src="https://ember-workbench.dev/images/logos/till.svg" alt="" width="16" height="16">Till</a></li>
+<li><a href="https://ember-workbench.dev/railyard/"><img src="https://ember-workbench.dev/images/logos/railyard.svg" alt="" width="16" height="16">Railyard</a></li>
+<li><a href="https://ember-workbench.dev/skillsaw/"><img src="https://ember-workbench.dev/images/logos/skillsaw.svg" alt="" width="16" height="16">Skillsaw</a></li>
+</ul>
+</div>
+</div>
+<div class="wb-end">
+<p class="wb-brand">MIT © <a class="wb-holder" href="https://joegaudet.com/"><img src="https://ember-workbench.dev/images/joe.webp" alt="" width="22" height="22">Joe Gaudet</a></p>
+<p class="wb-family"><a href="https://ember-workbench.dev/"><img src="https://ember-workbench.dev/images/logo.svg" alt="" width="16" height="16"> Part of Ember Workbench</a></p>
+<ul class="wb-links">
+<li><a href="https://ember-workbench.dev/status/">Status</a></li>
+<li><a href="https://ember-workbench.dev/knowledge-base/">Knowledge base</a></li>
 </ul>
 </div>
 </div>
 </footer>
     <!-- /workbench-footer -->
-    <script src="site.js"></script>
     <script src="workbench-works-on.js" defer></script>
   </body>
 </html>

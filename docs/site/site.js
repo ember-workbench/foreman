@@ -1,39 +1,27 @@
-// The light and dark toggle puts `.dark` on <html>, keeps the choice, and gives the same class
-// to the live demo in its frame (the same origin), so the demo follows the theme of the page.
-const SCHEME_KEY = 'foreman-site-scheme'
-const root = document.documentElement
-const demo = document.querySelector('[data-site-demo]')
+// The colours of the code samples: one pass over the text of each sample. The look of the page
+// (workbench-landing.css) has the colours. With no script, a sample is plain text.
+const TOKENS = [
+  ['c', /\/\/[^\n]*|(?<!\S)#[^\n]*/],
+  ['t', /'[^'\n]*'|"[^"\n]*"|`[^`]*`/],
+  ['f', /<\/?[A-Za-z:][\w.:]*|@[a-z][\w-]*(?=[ =}/])/],
+  [
+    'k',
+    /\b(?:import|from|export|const|let|new|await|async|return|for|of|as|if|def|class|lambda|mount|npx|pnpm|pip|add|install|Created)\b/,
+  ],
+  ['n', /\b(?:\d[\d.]*|true|false|True|False|None|null)\b/],
+]
+const ANY = new RegExp(TOKENS.map(([, rule]) => `(${rule.source})`).join('|'), 'g')
 
-function showDemoScheme(dark) {
-  try {
-    // Joinery reads `.dark`. The guide reads `.light` to leave the dark scheme of the system.
-    const frame = demo?.contentDocument?.documentElement
-    frame?.classList.toggle('dark', dark)
-    frame?.classList.toggle('light', !dark)
-  } catch {
-    // The frame is of another origin: it keeps the scheme of the system.
+for (const code of document.querySelectorAll('.wb-page pre > code')) {
+  const text = code.textContent
+  const parts = []
+  let end = 0
+  for (const match of text.matchAll(ANY)) {
+    const mark = document.createElement('i')
+    mark.className = TOKENS[match.slice(1).findIndex(group => group !== undefined)][0]
+    mark.textContent = match[0]
+    parts.push(text.slice(end, match.index), mark)
+    end = match.index + match[0].length
   }
-}
-
-function showScheme(dark) {
-  root.classList.toggle('dark', dark)
-  for (const toggle of document.querySelectorAll('[data-site-scheme-toggle]')) {
-    toggle.setAttribute('aria-pressed', String(dark))
-  }
-  showDemoScheme(dark)
-}
-
-showScheme(root.classList.contains('dark'))
-demo?.addEventListener('load', () => showDemoScheme(root.classList.contains('dark')))
-
-for (const toggle of document.querySelectorAll('[data-site-scheme-toggle]')) {
-  toggle.addEventListener('click', () => {
-    const dark = !root.classList.contains('dark')
-    try {
-      localStorage.setItem(SCHEME_KEY, dark ? 'dark' : 'light')
-    } catch {
-      // Storage is off: the choice lasts until the page closes.
-    }
-    showScheme(dark)
-  })
+  code.replaceChildren(...parts, text.slice(end))
 }

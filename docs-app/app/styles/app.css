@@ -1,5 +1,9 @@
-/* The Foreman guide: the layout of the sibling guides (Formwright, Marquetry, Benchdog). */
+/* The Foreman guide: the layout of the sibling guides (Formwright, Marquetry, Benchdog). The look
+   of the Workbench, with its dark colours, is workbench-guide.css: it loads after this file. The
+   colours here are the light ones, which the tests audit (tests/helpers). */
 :root {
+  /* The light blue of the Foreman gem, for the links of the guide (workbench-guide.css). */
+  --wb-tool: #95b3ea;
   --g-font: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --g-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --g-bg: #ffffff;
@@ -15,37 +19,6 @@
   --g-coral: #b91c1c;
   --g-code-bg: #f7f8f7;
   --g-gutter: 16px;
-  color-scheme: light dark;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not(.light) {
-    --g-bg: #0e120f;
-    --g-surface: #151b17;
-    --g-fg: #e6ebe7;
-    --g-muted: #9ba59e;
-    --g-border: #253029;
-    --g-accent: #fbbf24;
-    --g-accent-soft: rgb(251 191 36 / 0.12);
-    --g-amber: #f59e0b;
-    --g-coral: #fb7185;
-    --g-code-bg: #111612;
-  }
-}
-
-/* The site gives `.dark` to the demo in its frame when the visitor selects the dark theme. */
-:root.dark {
-  --g-bg: #0e120f;
-  --g-surface: #151b17;
-  --g-fg: #e6ebe7;
-  --g-muted: #9ba59e;
-  --g-border: #253029;
-  --g-accent: #fbbf24;
-  --g-accent-soft: rgb(251 191 36 / 0.12);
-  --g-amber: #f59e0b;
-  --g-coral: #fb7185;
-  --g-code-bg: #111612;
-  color-scheme: dark;
 }
 
 /* The tests audit the light colours (tests/helpers). */
@@ -74,52 +47,6 @@ html {
 }
 
 /* ---- header and layout --------------------------------------------------------------- */
-
-.guide-header {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.7rem clamp(var(--g-gutter), 3vw, 2rem);
-  background: color-mix(in srgb, var(--g-bg) 85%, transparent);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--g-border);
-}
-
-.guide-brand {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: inherit;
-  text-decoration: none;
-}
-
-.guide-tag {
-  padding: 0.05rem 0.5rem;
-  border-radius: 999px;
-  background: var(--g-accent-soft);
-  color: var(--g-accent);
-  font-size: 0.75rem;
-  font-weight: 700;
-}
-
-.guide-header nav {
-  display: flex;
-  gap: 1.25rem;
-}
-
-.guide-header nav a {
-  color: var(--g-muted);
-  font-weight: 500;
-  text-decoration: none;
-}
-
-.guide-header nav a:hover {
-  color: var(--g-fg);
-}
 
 .guide-layout {
   display: grid;
@@ -191,27 +118,6 @@ html {
 .guide-main {
   min-width: 0;
   padding: 1.5rem 0 5rem;
-}
-
-/* The sibling projects, as on the project site's footer. */
-.guide-footer {
-  padding: 1.5rem clamp(var(--g-gutter), 3vw, 2rem);
-  border-top: 1px solid var(--g-border);
-  color: var(--g-muted);
-  font-size: 0.875rem;
-}
-
-.guide-footer p {
-  margin: 0.25rem 0;
-}
-
-.guide-footer a {
-  color: inherit;
-}
-
-.guide-footer [aria-current='page'] {
-  font-weight: 600;
-  text-decoration: none;
 }
 
 @media (max-width: 860px) {
@@ -495,6 +401,13 @@ html {
 
 .foreman-demo-page {
   padding: 0.75rem;
+}
+
+/* The demo on its own page, between the header and the footer of the Workbench. */
+.wb-header + .foreman-demo-page {
+  width: min(1040px, 100% - 40px);
+  margin: 0 auto;
+  padding: 40px 0 112px;
 }
 
 /* The page has a heading for screen readers. The frame of the site has its own title. */
