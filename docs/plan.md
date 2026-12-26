@@ -91,9 +91,8 @@ On 2026-12-03, `npm view` showed these versions: `@ember-marquetry/*` 1.0.0,
   last, the same way.
 
 On 2026-12-24, `npm view` showed `@benchdog-ts/authz` 0.9.0 (and the other `@benchdog-ts/*`
-packages at 0.9.0) and `@scribe-ts/*` 1.1.0. Thus these two are on npm now. The two adapters
-still use guessed structural types (ADRs 0073 and 0074). A later change must check them against
-the real packages.
+packages at 0.9.0) and `@scribe-ts/*` 1.1.0. Thus these two are on npm now. On 2026-12-25, the
+two adapters were checked against these versions and changed to fit (ADRs 0073 and 0074).
 
 Do not add a git URL dependency. pnpm cannot install a monorepo package from git when the
 package must build first.
@@ -545,3 +544,7 @@ add `ember-workbench/foreman:~/dev/foreman` to `repos.txt` of the `release-workb
   components (the components of `@foreman-ts/ember`, the style sheet of the chat and the
   inspector) into an app, with the copy engine of the Ember Workbench libraries. The registry
   commands stay `foreman <kind> add|list`.
+- 2026-12-25 (ADRs 0073 and 0074): the Scribe and Benchdog Authz adapters fit the real npm
+  packages, which are dev dependencies of the tests. `scribeMemoryStore` takes a search provider,
+  an index engine and an `Embedder`. `benchdogAuthorize` reads the `Decision` of Benchdog, and
+  its resource kinds are the Foreman resource types.

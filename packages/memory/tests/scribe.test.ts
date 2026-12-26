@@ -1,120 +1,272 @@
-import { describe, expect, it } from 'vitest'
+// The adapter on the real Scribe packages. The search is `postgresSearch` of `@scribe-ts/server`
+// on PGlite with pgvector, and `pinecone` of `@scribe-ts/pinecone` with `pineconeEngine` on a
+// fake Pinecone data plane. The tests need no network and no key.
+import { PGlite } from '@electric-sql/pglite'
+import { vector } from '@electric-sql/pglite-pgvector'
+import type { SearchProvider } from '@scribe-ts/core'
+import { pinecone } from '@scribe-ts/pinecone'
+import { pineconeEngine, postgresSearch } from '@scribe-ts/server'
+import type { IndexEngine } from '@scribe-ts/server'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { HashEmbedder, cosineSimilarity } from '@foreman-ts/memory'
 import { memoryStoreContract } from '@foreman-ts/memory/contract'
 import { scribeMemoryStore } from '@foreman-ts/memory/scribe'
-import type {
-  ScribeClient,
-  ScribeDocument,
-  ScribeSearchOptions,
-  ScribeSearchResult,
-  ScribeSelector,
-} from '@foreman-ts/memory/scribe'
+import type { ScribeQuery, ScribeSearchProvider } from '@foreman-ts/memory/scribe'
 
-/** A fake Scribe: it keeps the documents of each collection in memory and ranks them by words. */
-class FakeScribe implements ScribeClient {
-  readonly collections = new Map<string, Map<string, { doc: ScribeDocument; vector: number[] }>>()
-  readonly calls: string[] = []
-  #embedder = new HashEmbedder()
+const embedder = new HashEmbedder({ dimensions: 64 })
 
-  #collection(name = 'default') {
-    let docs = this.collections.get(name)
-    if (!docs) this.collections.set(name, (docs = new Map()))
-    return docs
-  }
+let db: PGlite
+let count = 0
+beforeAll(async () => {
+  db = await PGlite.create({ extensions: { vector } })
+  await db.exec('CREATE EXTENSION IF NOT EXISTS vector')
+})
+afterAll(async () => {
+  await db.close()
+})
 
-  #matches(doc: ScribeDocument, filter: Record<string, string> = {}) {
-    return Object.entries(filter).every(([key, value]) => doc.metadata[key] === value)
-  }
+const COLUMNS = [
+  'id',
+  'memoryId',
+  'text',
+  'session',
+  'user',
+  'agent',
+  'metadata',
+  'createdAt',
+  'embedding',
+]
 
-  async index(documents: ScribeDocument[], options: { collection?: string } = {}) {
-    this.calls.push(`index ${options.collection} ${documents.length}`)
-    const vectors = await this.#embedder.embed(documents.map(doc => doc.text))
-    documents.forEach((doc, i) =>
-      this.#collection(options.collection).set(doc.id, {
-        doc: structuredClone(doc),
-        vector: vectors[i],
-      }),
-    )
-  }
-
-  async search(query: string, options: ScribeSearchOptions): Promise<ScribeSearchResult[]> {
-    this.calls.push(
-      `search ${options.collection} ${options.limit} ${JSON.stringify(options.filter ?? {})}`,
-    )
-    const [vector] = await this.#embedder.embed([query])
-    return [...this.#collection(options.collection).values()]
-      .filter(entry => this.#matches(entry.doc, options.filter))
-      .map(entry => ({
-        ...structuredClone(entry.doc),
-        score: cosineSimilarity(vector, entry.vector),
-      }))
-      .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1))
-      .slice(0, options.limit)
-  }
-
-  async delete(selector: ScribeSelector, options: { collection?: string } = {}) {
-    const docs = this.#collection(options.collection)
-    let count = 0
-    for (const [id, entry] of docs)
-      if (
-        'ids' in selector ? selector.ids.includes(id) : this.#matches(entry.doc, selector.filter)
-      ) {
-        docs.delete(id)
-        count++
-      }
-    return count
+/** Scribe has no Postgres engine: the host writes its own table. This is such a host. */
+function postgresEngine(table: string): IndexEngine {
+  const names = COLUMNS.map(name => `"${name}"`)
+  return {
+    name: 'postgres',
+    async upsert(docs) {
+      for (const doc of docs)
+        await db.query(
+          `INSERT INTO ${table} (${names.join(', ')})
+           VALUES (${COLUMNS.map((_, i) => `$${i + 1}`).join(', ')})
+           ON CONFLICT (id) DO UPDATE SET ${names.map(n => `${n} = EXCLUDED.${n}`).join(', ')}`,
+          COLUMNS.map(name =>
+            name === 'embedding' ? JSON.stringify(doc[name]) : (doc[name] ?? null),
+          ),
+        )
+    },
+    async delete(ids) {
+      await db.query(`DELETE FROM ${table} WHERE id = ANY($1)`, [ids])
+    },
   }
 }
 
-describe('scribeMemoryStore', () => {
+async function postgresOptions() {
+  const table = `scribe_${++count}`
+  await db.exec(`CREATE TABLE ${table} (
+    id text PRIMARY KEY, "memoryId" text, text text, session text, "user" text, agent text,
+    metadata text, "createdAt" text, embedding vector(64))`)
+  const provider = postgresSearch({
+    pool: db,
+    indexes: {
+      'foreman-memories': {
+        table,
+        strategy: 'vector',
+        schema: {
+          searchable: ['text'],
+          filterable: ['memoryId', 'session', 'user', 'agent'],
+          vector: 'embedding',
+        },
+      },
+    },
+  })
+  return { provider, engine: postgresEngine(table), embedder, vectorField: 'embedding' }
+}
+
+interface PineconeVector {
+  id: string
+  values: number[]
+  metadata: Record<string, unknown>
+}
+type PineconeFilter = { $and: PineconeFilter[] } | Record<string, { $eq: string }>
+
+/** The Pinecone operations that the packages call, on a map. */
+class FakePinecone {
+  readonly vectors = new Map<string, PineconeVector>()
+
+  #matches(metadata: Record<string, unknown>, filter: PineconeFilter): boolean {
+    if (Array.isArray(filter.$and)) return filter.$and.every(f => this.#matches(metadata, f))
+    return Object.entries(filter).every(([key, value]) => metadata[key] === value.$eq)
+  }
+
+  readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const request = new Request(input, init)
+    const { pathname } = new URL(request.url)
+    if (pathname === '/vectors/upsert') {
+      const { vectors } = (await request.json()) as { vectors: PineconeVector[] }
+      for (const item of vectors) this.vectors.set(item.id, item)
+      return Response.json({ upsertedCount: vectors.length })
+    }
+    if (pathname === '/vectors/delete') {
+      const { ids } = (await request.json()) as { ids: string[] }
+      for (const id of ids) this.vectors.delete(id)
+      return Response.json({})
+    }
+    if (pathname !== '/foreman-memories/query') return new Response('', { status: 404 })
+    const query = (await request.json()) as {
+      vector: number[]
+      topK: number
+      filter?: PineconeFilter
+    }
+    const matches = [...this.vectors.values()]
+      .filter(item => query.filter === undefined || this.#matches(item.metadata, query.filter))
+      .map(({ id, values, metadata }) => ({
+        id,
+        metadata,
+        score: cosineSimilarity(query.vector, values),
+      }))
+      .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1))
+      .slice(0, query.topK)
+    return Response.json({ matches })
+  }
+}
+
+function pineconeOptions(service = new FakePinecone()) {
+  return {
+    provider: pinecone({ baseUrl: 'http://pinecone.test', fetch: service.fetch }),
+    engine: pineconeEngine({
+      host: 'http://pinecone.test',
+      apiKey: 'test',
+      embed: async text => (await embedder.embed([text]))[0],
+      text: doc => String(doc['text']),
+      fetch: service.fetch,
+    }),
+    embedder,
+  }
+}
+
+describe('scribeMemoryStore on postgresSearch', () => {
   for (const c of memoryStoreContract({
-    create: async () => scribeMemoryStore({ client: new FakeScribe() }),
+    create: async () => scribeMemoryStore(await postgresOptions()),
   }))
     it(c.name, c.run)
 
-  it('keeps the scope, the time and the metadata in the metadata of the document', async () => {
-    const client = new FakeScribe()
+  it('clears a scope with more memories than one page', async () => {
+    const store = scribeMemoryStore(await postgresOptions())
+    await store.add(
+      Array.from({ length: 205 }, (_, i) => ({ text: `note ${i}`, scope: { user: 'u1' } })),
+    )
+    await store.add([{ id: 'kept', text: 'a note', scope: { user: 'u2' } }])
+    expect(await store.clear({ user: 'u1' })).toBe(205)
+    expect((await store.search('note')).map(hit => hit.memory.id)).toEqual(['kept'])
+  })
+})
+
+describe('scribeMemoryStore on Pinecone', () => {
+  for (const c of memoryStoreContract({ create: async () => scribeMemoryStore(pineconeOptions()) }))
+    it(c.name, c.run)
+
+  it('writes a flat document, because an engine can drop a nested value', async () => {
+    const service = new FakePinecone()
     const store = scribeMemoryStore({
-      client,
-      collection: 'mem',
+      ...pineconeOptions(service),
       clock: () => new Date('2026-12-04T10:00:00Z'),
     })
-    await store.add([{ id: 'a', text: 'green tea', scope: { user: 'u1' }, metadata: { k: 1 } }])
-    expect(client.collections.get('mem')?.get('a')?.doc).toEqual({
-      id: 'a',
+    await store.add([{ id: 'a', text: 'green tea', scope: { user: 'u1' }, metadata: { k: [1] } }])
+    expect(service.vectors.get('a')?.metadata).toEqual({
+      memoryId: 'a',
       text: 'green tea',
-      metadata: { user: 'u1', createdAt: '2026-12-04T10:00:00.000Z', metadata: { k: 1 } },
+      user: 'u1',
+      createdAt: '2026-12-04T10:00:00.000Z',
+      metadata: '{"k":[1]}',
     })
   })
+})
 
-  it('sends the scope as the filter, in the collection of the store', async () => {
-    const client = new FakeScribe()
-    const store = scribeMemoryStore({ client })
-    await store.search('  ', { scope: { user: 'u1' } })
-    expect(client.calls).toEqual([])
-    await store.add([{ text: 'tea' }])
-    await store.search('tea', { scope: { user: 'u1', agent: 'a1' }, limit: 3 })
-    expect(client.calls).toEqual([
-      'index foreman-memories 1',
-      'search foreman-memories 3 {"user":"u1","agent":"a1"}',
+describe('scribeMemoryStore', () => {
+  const engine = (docs: unknown[] = []): IndexEngine => ({
+    name: 'fake',
+    upsert: async batch => void docs.push(...batch),
+    delete: async () => undefined,
+  })
+  const provider = (
+    hits: { id: string; score: number | null; document: { id: string } }[] = [],
+    asked: [string, ScribeQuery][] = [],
+  ): ScribeSearchProvider => ({
+    supports: ['vector', 'filters'],
+    search: async (index, query) => {
+      asked.push([index, query])
+      return { hits }
+    },
+  })
+
+  it('takes each Scribe search provider and engine', () => {
+    const takes = (real: SearchProvider): ScribeSearchProvider => real
+    expect(takes).toBeTypeOf('function')
+  })
+
+  it('refuses a provider with no vector search or no filters', () => {
+    for (const supports of [['text', 'filters'], ['vector']])
+      expect(() =>
+        scribeMemoryStore({ provider: { ...provider(), supports }, engine: engine(), embedder }),
+      ).toThrow(new TypeError('The Scribe provider must support vector and filters.'))
+  })
+
+  it('sends the vector, the scope as the filter, and the index of the store', async () => {
+    const asked: [string, ScribeQuery][] = []
+    const options = { provider: provider([], asked), engine: engine(), embedder }
+    await scribeMemoryStore(options).search('  ', { scope: { user: 'u1' } })
+    expect(asked).toEqual([])
+    await scribeMemoryStore(options).search('tea', { limit: 3 })
+    await scribeMemoryStore({ ...options, index: 'mem' }).search('tea', {
+      scope: { user: 'u1', agent: 'a1' },
+    })
+    const [tea] = await embedder.embed(['tea'])
+    const query = { q: '', semantic: { vector: tea }, page: 1, highlight: false }
+    expect(asked).toEqual([
+      ['foreman-memories', { ...query, perPage: 3 }],
+      [
+        'mem',
+        {
+          ...query,
+          perPage: 5,
+          filter: {
+            and: [
+              { field: 'user', op: 'eq', value: 'u1' },
+              { field: 'agent', op: 'eq', value: 'a1' },
+            ],
+          },
+        },
+      ],
     ])
   })
 
-  it('orders and cuts the results of a client that does not', async () => {
-    const client: ScribeClient = {
-      index: async () => undefined,
-      delete: async () => 0,
-      search: async () => [
-        { id: 'b', text: 'b', score: 0.2, metadata: {} },
-        { id: 'a', text: 'a', score: 0.9, metadata: {} },
-        { id: 'c', text: 'c', score: 0.5 },
-      ],
-    }
-    const hits = await scribeMemoryStore({ client }).search('x', { limit: 2 })
-    expect(hits.map(hit => [hit.memory.id, hit.score])).toEqual([
-      ['a', 0.9],
-      ['c', 0.5],
+  it('writes the last memory when one add has the same id two times', async () => {
+    const docs: unknown[] = []
+    const store = scribeMemoryStore({ provider: provider(), engine: engine(docs), embedder })
+    const added = await store.add([
+      { id: 'x', text: 'first text' },
+      { id: 'x', text: 'second text' },
     ])
-    expect(hits[1].memory).toMatchObject({ scope: {}, metadata: {} })
+    expect(added.map(memory => memory.text)).toEqual(['first text', 'second text'])
+    expect(docs).toEqual([expect.objectContaining({ id: 'x', text: 'second text' })])
+  })
+
+  it('keeps the order of the engine when it gives no scores', async () => {
+    const hits = ['b', 'a'].map(id => ({ id, score: null, document: { id } }))
+    const store = scribeMemoryStore({ provider: provider(hits), engine: engine(), embedder })
+    const found = await store.search('x')
+    expect(found.map(hit => [hit.memory.id, hit.score])).toEqual([
+      ['b', 0],
+      ['a', 0],
+    ])
+    expect(found[0].memory).toMatchObject({ text: '', scope: {}, metadata: {} })
+  })
+
+  it('does not write after the signal aborts', async () => {
+    const docs: unknown[] = []
+    const store = scribeMemoryStore({ provider: provider(), engine: engine(docs), embedder })
+    await expect(
+      store.add([{ text: 'tea' }], { signal: AbortSignal.abort(new Error('stop')) }),
+    ).rejects.toThrow('stop')
+    expect(docs).toEqual([])
   })
 })

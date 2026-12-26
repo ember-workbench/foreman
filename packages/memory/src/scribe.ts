@@ -1,13 +1,16 @@
-// The Scribe adapter of the retrieval memory (ADR 0073). This module does not import Scribe
-// (`@scribe-ts/*`). The host gives a Scribe client by injection, on the small structural type
-// `ScribeClient` below. Scribe 1.1.0 is on npm now, but no one has checked this adapter against
-// it. Thus THE SHAPE OF `ScribeClient` IS STILL A GUESS. A later change checks the type against
-// the real client, and changes it to fit.
+// The Scribe adapter of the retrieval memory (ADR 0073). Scribe reads and writes with two
+// objects: a search provider (`SearchProvider` of `@scribe-ts/core`, for example `pinecone()`)
+// and an index engine (`IndexEngine` of `@scribe-ts/server`, for example `pineconeEngine()`).
 //
-// Scribe embeds the texts itself, so this store needs no `Embedder`.
-import type { JsonObject, JsonValue } from '@foreman-ts/protocol'
-import { aboveMinScore, byScore, checkInput, checkSearch, clearScope } from './check'
+// The adapter takes the two by injection, on the structural types below. They are the part of
+// the types of Scribe 1.1.0 that the adapter uses, so this package has no dependency on Scribe.
+// The tests run the adapter on the real packages.
+//
+// Scribe ships no model, so the store needs an `Embedder`, as the other stores on vectors do.
+import type { JsonObject } from '@foreman-ts/protocol'
+import { aboveMinScore, checkInput, checkSearch, clearScope, embedAll } from './check'
 import type {
+  Embedder,
   MemoryHit,
   MemoryInput,
   MemoryRecord,
@@ -17,48 +20,60 @@ import type {
 } from './types'
 import { SCOPE_FIELDS } from './types'
 
-/** A document in Scribe: an id, a text to embed, and flat metadata to filter on. */
-export interface ScribeDocument {
-  id: string
-  text: string
-  metadata: Record<string, JsonValue>
+/** A document of an index: an id and flat fields. */
+export type ScribeDocument = { id: string } & Record<string, unknown>
+
+/** A filter on documents: each field must have its value. */
+export interface ScribeFilter {
+  and: { field: string; op: 'eq'; value: string }[]
 }
 
-/** A document that a search found, with its score. A higher score is more similar. */
-export interface ScribeSearchResult {
-  id: string
-  text: string
-  score: number
-  metadata?: Record<string, JsonValue>
-}
-
-export interface ScribeSearchOptions {
-  limit: number
-  /** Each document must have these metadata values. */
-  filter?: Record<string, string>
-  collection?: string
+/** The part of the `SearchQuery` of Scribe that the adapter sends. */
+export interface ScribeQuery {
+  q: string
+  semantic: { vector: number[] }
+  filter?: ScribeFilter
+  highlight: false
+  page: number
+  perPage: number
   signal?: AbortSignal
 }
 
-/** The documents to delete: by id, or by metadata values. */
-export type ScribeSelector = { ids: string[] } | { filter: Record<string, string> }
+/** The part of a `Hit` of Scribe that the adapter reads. */
+export interface ScribeHit {
+  id: string
+  document: { id: string }
+  /** The score of the engine, or null when the engine gives none. */
+  score: number | null
+}
 
-/** The part of a Scribe client that the adapter uses. A guess: see the top of this file. */
-export interface ScribeClient {
-  /** Adds the documents. A document with an existing id replaces it. */
-  index(
-    documents: ScribeDocument[],
-    options?: { collection?: string; signal?: AbortSignal },
-  ): Promise<unknown>
-  search(query: string, options: ScribeSearchOptions): Promise<ScribeSearchResult[]>
-  /** Deletes the documents, and gives the number. */
-  delete(selector: ScribeSelector, options?: { collection?: string }): Promise<number>
+/** The part of the `SearchProvider` of Scribe that the adapter uses. */
+export interface ScribeSearchProvider {
+  readonly supports: readonly string[]
+  search(index: string, query: ScribeQuery): Promise<{ hits: ScribeHit[] }>
+}
+
+/** The part of the `IndexEngine` of Scribe that the adapter uses. */
+export interface ScribeIndexEngine {
+  /** Inserts the documents, or replaces the documents with the same ids. */
+  upsert(documents: ScribeDocument[]): Promise<void>
+  delete(ids: string[]): Promise<void>
 }
 
 export interface ScribeMemoryStoreOptions {
-  client: ScribeClient
-  /** The Scribe collection of the memories. Default `foreman-memories`. */
-  collection?: string
+  /** Finds the memories. It must support `vector` and `filters`. */
+  provider: ScribeSearchProvider
+  /** Writes and deletes the memories, in the index that `provider` reads. */
+  engine: ScribeIndexEngine
+  /** Embeds each query, and each memory when `vectorField` is set. */
+  embedder: Embedder
+  /** The name of the index in the provider. Default `foreman-memories`. */
+  index?: string
+  /**
+   * The field of a document that gets its vector. Do not set it for an engine that embeds the
+   * text itself, as `pineconeEngine` does. That engine must use the same model as `embedder`.
+   */
+  vectorField?: string
   /** The time of a new memory. Default: the system clock. */
   clock?: () => Date
   /** Makes the id of a memory with no id. Default: a random UUID. */
@@ -68,45 +83,65 @@ export interface ScribeMemoryStoreOptions {
 /** The time of a document that has no `createdAt`. */
 const NO_TIME = new Date(0).toISOString()
 
-const isObject = (value: JsonValue | undefined): value is JsonObject =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
+/** The number of memories in one page of a list. */
+const PAGE = 100
 
-/** The metadata of a document: the scope fields, `createdAt`, and the memory metadata. */
+/** The metadata of a document: JSON text, because some engines drop a nested value. */
+function metadataOf(value: unknown): JsonObject {
+  return typeof value === 'string' ? (JSON.parse(value) as JsonObject) : {}
+}
+
+/**
+ * The fields of a memory. `memoryId` has the id again, because some engines (Pinecone) cannot
+ * filter on the id of a document.
+ */
 function documentOf(memory: MemoryRecord): ScribeDocument {
   return {
     id: memory.id,
+    memoryId: memory.id,
     text: memory.text,
-    metadata: { ...memory.scope, createdAt: memory.createdAt, metadata: memory.metadata },
+    ...memory.scope,
+    createdAt: memory.createdAt,
+    metadata: JSON.stringify(memory.metadata),
   }
 }
 
-function recordOf(result: ScribeSearchResult): MemoryRecord {
-  const data = result.metadata ?? {}
+function recordOf(hit: ScribeHit): MemoryRecord {
+  const fields = new Map<string, unknown>(Object.entries(hit.document))
+  const text = fields.get('text')
+  const createdAt = fields.get('createdAt')
   const scope: MemoryScope = {}
   for (const field of SCOPE_FIELDS) {
-    const value = data[field]
+    const value = fields.get(field)
     if (typeof value === 'string') scope[field] = value
   }
-  const metadata = data['metadata']
-  const createdAt = data['createdAt']
   return {
-    id: result.id,
-    text: result.text,
+    id: hit.id,
+    text: typeof text === 'string' ? text : '',
     scope,
-    metadata: isObject(metadata) ? metadata : {},
+    metadata: metadataOf(fields.get('metadata')),
     createdAt: typeof createdAt === 'string' ? createdAt : NO_TIME,
   }
 }
 
+/** A filter on the fields, or no filter when there are none. */
+function filterOf(fields: Record<string, string>): { filter?: ScribeFilter } {
+  const and = Object.entries(fields).map(([field, value]) => ({ field, op: 'eq' as const, value }))
+  return and.length === 0 ? {} : { filter: { and } }
+}
+
 class ScribeMemoryStore implements MemoryStore {
-  #client: ScribeClient
-  #collection: string
+  #options: ScribeMemoryStoreOptions
+  #index: string
   #clock: () => Date
   #ids: () => string
 
   constructor(options: ScribeMemoryStoreOptions) {
-    this.#client = options.client
-    this.#collection = options.collection ?? 'foreman-memories'
+    const { supports } = options.provider
+    if (!supports.includes('vector') || !supports.includes('filters'))
+      throw new TypeError('The Scribe provider must support vector and filters.')
+    this.#options = options
+    this.#index = options.index ?? 'foreman-memories'
     this.#clock = options.clock ?? (() => new Date())
     this.#ids = options.ids ?? (() => crypto.randomUUID())
   }
@@ -124,38 +159,88 @@ class ScribeMemoryStore implements MemoryStore {
       metadata: structuredClone(input.metadata),
       createdAt,
     }))
-    if (records.length)
-      await this.#client.index(records.map(documentOf), {
-        collection: this.#collection,
-        ...(options.signal ? { signal: options.signal } : {}),
-      })
-    return records.map(record => structuredClone(record))
+    // An engine can refuse two documents with the same id in one request. The last one stays.
+    const last = [...new Map(records.map(record => [record.id, record])).values()]
+    const documents = await this.#documentsOf(last, options.signal)
+    options.signal?.throwIfAborted()
+    if (documents.length) await this.#options.engine.upsert(documents)
+    return records
   }
 
   async search(query: string, options: MemorySearchOptions = {}): Promise<MemoryHit[]> {
     const { scope, limit, minScore } = checkSearch(options)
     if (query.trim() === '') return []
-    const results = await this.#client.search(query, {
-      limit,
-      collection: this.#collection,
-      ...(Object.keys(scope).length ? { filter: { ...scope } } : {}),
-      ...(options.signal ? { signal: options.signal } : {}),
-    })
-    const hits = results.map(result => ({ memory: recordOf(result), score: result.score }))
-    return aboveMinScore(hits.sort(byScore).slice(0, limit), minScore)
+    const [vector] = await embedAll(this.#options.embedder, [query], options.signal)
+    const found = await this.#page(vector, { ...scope }, 1, limit, options.signal)
+    const hits = found.map(hit => ({ memory: recordOf(hit), score: hit.score ?? 0 }))
+    // The sort keeps the order of the engine for equal scores.
+    return aboveMinScore(
+      hits.sort((a, b) => b.score - a.score),
+      minScore,
+    )
   }
 
   async delete(id: string): Promise<boolean> {
-    return (await this.#client.delete({ ids: [id] }, { collection: this.#collection })) > 0
+    return (await this.#deleteWhere({ memoryId: id })) > 0
   }
 
   async clear(scope: MemoryScope): Promise<number> {
-    const filter = { ...clearScope(scope) }
-    return this.#client.delete({ filter }, { collection: this.#collection })
+    return this.#deleteWhere({ ...clearScope(scope) })
+  }
+
+  async #documentsOf(records: MemoryRecord[], signal?: AbortSignal): Promise<ScribeDocument[]> {
+    const { embedder, vectorField } = this.#options
+    const documents = records.map(documentOf)
+    if (vectorField === undefined) return documents
+    const vectors = await embedAll(
+      embedder,
+      records.map(record => record.text),
+      signal,
+    )
+    return documents.map((document, i) => ({ ...document, [vectorField]: vectors[i] }))
+  }
+
+  /** One page of the documents that have the fields, the most similar to the vector first. */
+  async #page(
+    vector: number[],
+    fields: Record<string, string>,
+    page: number,
+    perPage: number,
+    signal?: AbortSignal,
+  ): Promise<ScribeHit[]> {
+    const { hits } = await this.#options.provider.search(this.#index, {
+      q: '',
+      semantic: { vector },
+      ...filterOf(fields),
+      highlight: false,
+      page,
+      perPage,
+      ...(signal ? { signal } : {}),
+    })
+    return hits
+  }
+
+  /**
+   * Deletes the documents that have the fields, and gives the number. An engine deletes only by
+   * id and gives no number, so the store finds the ids first. A vector index has no list, so the
+   * store searches with a fixed vector: the filter selects the documents.
+   */
+  async #deleteWhere(fields: Record<string, string>): Promise<number> {
+    const vector = Array.from({ length: this.#options.embedder.dimensions }, (_, i) =>
+      i === 0 ? 1 : 0,
+    )
+    const ids = new Set<string>()
+    for (let page = 1; ; page++) {
+      const hits = await this.#page(vector, fields, page, PAGE)
+      for (const hit of hits) ids.add(hit.id)
+      if (hits.length < PAGE) break
+    }
+    if (ids.size) await this.#options.engine.delete([...ids])
+    return ids.size
   }
 }
 
-/** A memory store on a Scribe client. */
+/** A memory store on a Scribe search provider and a Scribe index engine. */
 export function scribeMemoryStore(options: ScribeMemoryStoreOptions): MemoryStore {
   return new ScribeMemoryStore(options)
 }

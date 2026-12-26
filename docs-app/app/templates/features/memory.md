@@ -7,11 +7,11 @@ The agent recalls them, so the history in the prompt can stay short.
 
 A memory has a text and a scope: a session, a user and an agent.
 
-| Store                 | Import                      | Where the memories stay                                                        |
-| --------------------- | --------------------------- | ------------------------------------------------------------------------------ |
-| `InMemoryMemoryStore` | `@foreman-ts/memory`        | In the process                                                                 |
-| `pgvectorMemoryStore` | `@foreman-ts/memory`        | Postgres with the `vector` extension                                           |
-| `scribeMemoryStore`   | `@foreman-ts/memory/scribe` | Scribe. Scribe is on npm. The shape of its client is still a guess (ADR 0073). |
+| Store                 | Import                      | Where the memories stay                                                  |
+| --------------------- | --------------------------- | ------------------------------------------------------------------------ |
+| `InMemoryMemoryStore` | `@foreman-ts/memory`        | In the process                                                           |
+| `pgvectorMemoryStore` | `@foreman-ts/memory`        | Postgres with the `vector` extension                                     |
+| `scribeMemoryStore`   | `@foreman-ts/memory/scribe` | A Scribe search provider and index engine, with an `Embedder` (ADR 0073) |
 
 ## Embeddings
 
