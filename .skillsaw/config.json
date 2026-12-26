@@ -1,0 +1,14 @@
+{
+  "quality": {
+    "gate": {
+      "min": 95,
+      "margin": 1,
+      "packages": {
+        "packages/conformance": 78,
+        "packages/ember": 93,
+        "packages/inspector": 91,
+        "docs-app": 83
+      }
+    }
+  }
+}
