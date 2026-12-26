@@ -429,6 +429,81 @@ class DeleteTest(ServerCase):
         self.assertEqual(204, self.request("DELETE", f"/attachments/{attachment}")[0])
         self.assertIsNone(self.foreman.api._contents.get(attachment))
 
+    def test_an_upload_that_runs_during_the_delete_leaves_no_bytes(self):
+        for target in ("attachments", "sessions"):
+            for when in ("before the bytes", "after the bytes", "before a failure"):
+                with self.subTest(delete=target, when=when):
+                    self.serve()
+                    contents = self.foreman.api._contents
+                    started, go = threading.Event(), threading.Event()
+                    put = contents.put
+
+                    def slow_put(id, media_type, data):
+                        if when == "after the bytes":
+                            put(id, media_type, data)
+                        started.set()
+                        go.wait(5)
+                        if when != "after the bytes":
+                            put(id, media_type, data)
+                        if when == "before a failure":
+                            raise OSError("The disk is slow.")
+
+                    contents.put = slow_put
+                    session_id = self.session()
+                    data = {"attributes": {"name": "a.txt", "mediaType": "text/plain"}, "relationships": {"session": _ref("session", session_id)}}
+                    id = self.resources.insert("attachment", data)["id"]
+                    statuses = []
+
+                    def upload():
+                        path = f"/attachments/{id}/content"
+                        statuses.append(self.request("POST", path, b"secret", {"content-type": "text/plain"})[0])
+
+                    thread = threading.Thread(target=upload)
+                    thread.start()
+                    self.assertTrue(started.wait(5))
+                    path = f"/attachments/{id}" if target == "attachments" else f"/sessions/{session_id}"
+                    self.assertEqual(204, self.request("DELETE", path)[0])
+                    go.set()
+                    thread.join(5)
+                    self.assertEqual([500 if when == "before a failure" else 404], statuses)
+                    self.assertIsNone(contents.get(id))
+
+    def test_an_upload_between_the_two_deletes_of_an_attachment_leaves_no_bytes(self):
+        self.serve()
+        attachment = self.resources.insert("attachment", {"attributes": {"name": "a.txt", "mediaType": "text/plain"}})["id"]
+        delete = self.resources.delete
+
+        def late_delete(type_, id):
+            path = f"/attachments/{attachment}/content"
+            self.assertEqual(200, self.request("POST", path, b"secret", {"content-type": "text/plain"})[0])
+            return delete(type_, id)
+
+        self.resources.delete = late_delete
+        self.assertEqual(204, self.request("DELETE", f"/attachments/{attachment}")[0])
+        self.assertIsNone(self.foreman.api._contents.get(attachment))
+
+    def test_a_delete_can_go_again_after_the_content_store_failed(self):
+        self.serve()
+        attachment = self.upload()
+        contents = self.foreman.api._contents
+        delete, fails = contents.delete, [OSError("The disk is gone.")]
+
+        def broken_delete(id):
+            if fails:
+                raise fails.pop()
+            return delete(id)
+
+        contents.delete = broken_delete
+        self.assertEqual(500, self.request("DELETE", f"/attachments/{attachment}")[0])
+        self.assertEqual(204, self.request("DELETE", f"/attachments/{attachment}")[0])
+        self.assertIsNone(contents.get(attachment))
+
+    def test_an_upload_that_fails_keeps_the_bytes_of_an_attachment_that_is_there(self):
+        self.serve()
+        attachment = self.upload()
+        self.assertEqual(409, self.request("POST", f"/attachments/{attachment}/content", b"new", {"content-type": "text/plain"})[0])
+        self.assertEqual(b"secret", self.foreman.api._contents.get(attachment)[1])
+
     def test_a_content_store_with_no_delete_works(self):
         class Contents:
             def __init__(self):

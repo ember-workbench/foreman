@@ -437,9 +437,16 @@ class Api:
         if len(data) > self._max_attachment_bytes:
             raise ResourceError("invalid", f"The file is larger than {self._max_attachment_bytes} bytes.")
         media_type = (headers.get("content-type") or attachment["attributes"]["mediaType"]).strip()
-        self._contents.put(id, media_type, data)
         url = resource_path("attachment", id) + "/content"
-        return Response(200, {"data": _present(self.resources.patch("attachment", id, {"size": len(data), "url": url}))})
+        try:
+            self._contents.put(id, media_type, data)
+            attachment = self.resources.patch("attachment", id, {"size": len(data), "url": url})
+        except Exception:
+            # The attachment was deleted during the upload.
+            if self.resources.get("attachment", id) is None:
+                self._delete_content(id)
+            raise
+        return Response(200, {"data": _present(attachment)})
 
     def _download(self, id, principal):
         if not self._allowed(principal, "read", "attachment", id):
@@ -624,13 +631,19 @@ class Api:
         return self.resources.delete(type_, id)
 
     def _delete_attachment(self, id):
-        """Deletes an attachment and its bytes. A content store of a host can have no `delete`."""
+        """Deletes an attachment and its bytes."""
         if self.resources.get("attachment", id) is None:
             return False
+        self._delete_content(id)  # Before the record: when it fails, the client can try again.
+        deleted = self.resources.delete("attachment", id)
+        self._delete_content(id)  # An upload can add the bytes until the record is gone.
+        return deleted
+
+    def _delete_content(self, id):
+        """Deletes the bytes of an attachment. A content store of a host can have no `delete`."""
         delete = getattr(self._contents, "delete", None)
         if delete is not None:
             delete(id)
-        return self.resources.delete("attachment", id)
 
     def _delete_session(self, id):
         """Stops the turn of a session, and deletes the session with its turns, messages, tool
