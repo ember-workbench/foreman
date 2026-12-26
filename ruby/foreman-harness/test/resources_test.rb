@@ -102,6 +102,15 @@ class ResourcesTest < Minitest::Test
     assert_match(/The livery is not valid/, error.message)
   end
 
+  def test_a_registry_resource_keeps_its_name_and_cannot_take_the_name_of_another
+    @resources.create("tool", body("tool", { "name" => "echo" }))
+    second = @resources.create("tool", body("tool", { "name" => "ping" }))
+    kept = @resources.update("tool", second["id"], body("tool", { "name" => "ping", "description" => "Pings." }))
+    assert_equal "Pings.", kept["attributes"]["description"]
+    refused("conflict", "/data/attributes/name") { @resources.update("tool", second["id"], body("tool", { "name" => "echo" })) }
+    @resources.create("provider", body("provider", { "name" => "echo", "kind" => "openai" }))
+  end
+
   def test_delete
     @resources.create("rule", body("rule", { "name" => "r" }))
     assert @resources.delete("rule", "id-1")
@@ -121,5 +130,49 @@ class ResourcesTest < Minitest::Test
     call = @resources.insert("tool-call", { "attributes" => { "name" => "echo", "state" => "running" } })
     assert_equal "running", call["attributes"]["state"]
     assert_nil call["attributes"]["result"]
+  end
+
+  # A store whose reads take some time, so two changes can come at the same time.
+  class SlowStore < H::MemoryStore
+    def get(type, id) = super.tap { sleep 0.02 }
+    def list(type) = super.tap { sleep 0.02 }
+  end
+
+  def at_the_same_time(*works) = works.map { |work| Thread.new(&work) }.map(&:value)
+
+  def test_two_changes_at_the_same_time_both_stay
+    resources = H::Resources.new(store: SlowStore.new)
+    tool = resources.insert("tool", { "attributes" => { "name" => "echo" } })
+    at_the_same_time(-> { resources.patch("tool", tool["id"], { "description" => "Says it." }) },
+                     -> { resources.patch("tool", tool["id"], { "approval" => "auto" }) })
+    assert_equal ["Says it.", "auto"], resources.get("tool", tool["id"])["attributes"].values_at("description", "approval")
+  end
+
+  def test_two_creates_with_one_id_or_one_name_give_one_conflict
+    resources = H::Resources.new(store: SlowStore.new)
+    [{ "id" => "r1" }, { "attributes" => { "name" => "style" } }].each_with_index do |same, index|
+      results = at_the_same_time(*[0, 1].map do |number|
+        lambda do
+          name = "rule-#{index}-#{number}"
+          data = { "type" => "rule", "attributes" => { "name" => name } }.merge(same)
+          resources.create("rule", { "data" => data }) && "created"
+        rescue H::ResourceError => e
+          e.code
+        end
+      end)
+      assert_equal %w[conflict created], results.sort
+    end
+  end
+
+  def test_a_resource_changes_when_its_related_resource_is_gone
+    provider = @resources.insert("provider", { "attributes" => { "name" => "local", "kind" => "ollama" } })
+    reference = { "data" => { "type" => "provider", "id" => provider["id"] } }
+    agent = @resources.insert("agent", { "attributes" => { "name" => "helper", "kind" => "loop" },
+                                         "relationships" => { "provider" => reference } })
+    @resources.delete("provider", provider["id"])
+    assert_equal "m", @resources.patch("agent", agent["id"], { "model" => "m" })["attributes"]["model"]
+    gone = { "data" => { "type" => "provider", "id" => "gone" } }
+    error = assert_raises(H::ResourceError) { @resources.patch("agent", agent["id"], {}, { "provider" => gone }) }
+    assert_equal "/data/relationships/provider", error.pointer
   end
 end

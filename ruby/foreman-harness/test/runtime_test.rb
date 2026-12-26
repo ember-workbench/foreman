@@ -227,4 +227,257 @@ class RuntimeTest < Minitest::Test
     end
     flunk "The condition did not come true."
   end
+
+  def test_a_turn_whose_agent_is_gone_fails
+    runtime(ListProvider.new)
+    agent = create("agent", { "name" => "one", "kind" => "loop" })
+    session = create("session", { "mode" => "strict" })
+    turn = create("turn", { "author" => "agent", "authorId" => agent["id"] }, { "session" => ref("session", session["id"]) })
+    @resources.delete("agent", agent["id"])
+    @runtime.start(turn, session["id"], [agent["id"]])
+    ended = @resources.find("turn", turn["id"])["attributes"]
+    assert_equal "error", ended["state"]
+    refute_nil ended["endedAt"]
+    assert_equal "idle", @resources.find("session", session["id"])["attributes"]["state"]
+    failure = @events.find { |event| event["event"] == "fail" }
+    assert_equal ["No agent has the id #{agent['id']}."], failure["args"]
+  end
+
+  def test_a_failure_after_a_tool_ran_leaves_no_open_call
+    runtime(ListProvider.new([use("odd")]), tools: { "odd" => ->(_) { -> {} } }) # The store cannot keep a Proc.
+    turn, session = start(tools: [tool("odd", "auto")])
+    assert_equal %w[error idle], [turn["attributes"]["state"], session["attributes"]["state"]]
+    assert_equal "cancelled", @resources.list("tool-call", { "turn" => turn["id"] }).first["attributes"]["state"]
+  end
+
+  # A provider that streams a part of an answer, and then runs the block.
+  class CutProvider
+    def initialize(&work) = @work = work
+
+    def chat(_request, cancel)
+      yield "The answer "
+      yield "is"
+      @work.call(cancel)
+      cancel.check!
+    end
+  end
+
+  def parts_of(turn)
+    @resources.list("message", { "turn" => turn["id"] }).map { |message| message["attributes"].values_at("role", "parts") }
+  end
+
+  def test_the_text_so_far_stays_when_the_model_fails
+    runtime(CutProvider.new { raise "No line." })
+    turn, = start
+    assert_equal "error", turn["attributes"]["state"]
+    assert_equal [["assistant", [{ "type" => "text", "text" => "The answer is" }]]], parts_of(turn)
+  end
+
+  def test_the_text_so_far_stays_after_a_stop
+    runtime(CutProvider.new { @runtime.stop(@resources.list("turn")[0]["id"]) })
+    turn, = start
+    assert_equal "cancelled", turn["attributes"]["state"]
+    assert_equal [["assistant", [{ "type" => "text", "text" => "The answer is" }]]], parts_of(turn)
+  end
+
+  def test_a_result_or_an_error_that_is_not_json_fails_the_call
+    provider = ListProvider.new([use("photo"), use("count"), use("latin"), use("bytes"), use("silent")])
+    latin = "Caf\xE9".dup.force_encoding("ISO-8859-1")
+    silent = ->(_) { raise ArgumentError, "" }
+    runtime(provider, tools: { "photo" => ->(_) { "\x89PNG\xFF".b }, "count" => ->(_) { { "n" => Float::NAN } },
+                               "latin" => ->(_) { raise latin }, "bytes" => ->(_) { raise "No \xFF".b }, "silent" => silent })
+    turn, = start(tools: %w[photo count latin bytes silent].map { |name| tool(name, "auto") })
+    assert_equal "done", turn["attributes"]["state"]
+    calls = @resources.list("tool-call", { "turn" => turn["id"] }).map { |call| call["attributes"].values_at("state", "result", "error") }
+    assert_equal [["failed", nil, "The result of the tool photo is not JSON."], ["failed", nil, "The result of the tool count is not JSON."],
+                  ["failed", nil, "Caf\u00e9"], ["failed", nil, "No \uFFFD"], %w[failed] + [nil, "ArgumentError"]], calls
+    JSON.generate(calls)
+  end
+
+  def test_the_runtime_keeps_only_the_threads_of_the_runs_that_go_on
+    runtime(ListProvider.new)
+    threads = []
+    @runtime.instance_variable_set(:@spawn, ->(&work) { Thread.new(&work).tap { |thread| threads << thread } })
+    3.times do
+      start
+      threads.last.join
+    end
+    assert_equal [threads.last], @runtime.instance_variable_get(:@threads)
+  end
+
+  def background = @runtime.instance_variable_set(:@spawn, ->(&work) { Thread.new(&work) })
+  def patch(type, id, attributes) = @resources.patch(type, id, attributes)
+  def call_of(turn) = @resources.list("tool-call", { "turn" => turn["id"] }).first
+
+  def test_the_session_gets_the_mode_of_the_turn
+    runtime(ListProvider.new)
+    agent = create("agent", { "name" => "one", "kind" => "loop" })
+    session = create("session", { "mode" => "strict" })
+    turn = create("turn", { "author" => "agent", "authorId" => agent["id"], "mode" => "round-robin" }, { "session" => ref("session", session["id"]) })
+    2.times { |index| @runtime.start(index.zero? ? turn : create("turn", turn["attributes"].slice("author", "authorId", "mode"), turn["relationships"]), session["id"], [agent["id"]]) }
+    assert_equal "round-robin", @resources.find("session", session["id"])["attributes"]["mode"]
+    modes = @events.select { |event| event["event"] == "setMode" }
+    assert_equal [["round-robin"]], modes.map { |event| event["args"] }
+  end
+
+  def test_the_agents_of_a_turn_run_in_order_and_a_failure_stops_the_queue
+    provider = ListProvider.new([{ "type" => "text", "text" => "one" }], [{ "type" => "text", "text" => "two" }])
+    runs = 0
+    provider.define_singleton_method(:chat) do |request, cancel, &block|
+      runs += 1
+      raise "" if runs == 2
+
+      super(request, cancel, &block)
+    end
+    runtime(provider)
+    agents = %w[one two three].map { |name| create("agent", { "name" => name, "kind" => "loop" })["id"] }
+    session = create("session", { "mode" => "strict" })
+    turn = create("turn", { "author" => "agent", "authorId" => agents[0] }, { "session" => ref("session", session["id"]) })
+    @runtime.start(turn, session["id"], agents)
+    turns = @resources.list("turn")
+    assert_equal [[agents[0], "done"], [agents[1], "error"]], turns.map { |item| item["attributes"].values_at("authorId", "state") }
+    assert_equal turn["id"], turns[1]["relationships"]["parent"]["data"]["id"]
+    assert_equal ["RuntimeError"], @events.find { |event| event["event"] == "fail" }["args"]
+    assert_equal %w[setMode submit agentDone stop] - %w[setMode], @events.select { |event| event["machine"] == "session" }.map { |event| event["event"] }
+  end
+
+  def test_a_stop_wakes_only_the_calls_of_its_turn
+    provider = ListProvider.new([use("ask")], [use("ask")])
+    runtime(provider)
+    background
+    ask = tool("ask", "ask")
+    first, = start(tools: [ask])
+    second, = start(tools: [ask])
+    approvals = wait_for { (list = @resources.list("approval")).length == 2 && list }
+    @runtime.stop(first["id"])
+    sleep 0.05
+    assert_equal "awaitingHuman", @resources.find("turn", second["id"])["attributes"]["state"]
+    waiting = approvals.find { |approval| approval["relationships"]["turn"]["data"]["id"] == second["id"] }
+    @runtime.resume(waiting, true)
+    @runtime.wait
+    assert_equal %w[cancelled done], [first, second].map { |turn| @resources.find("turn", turn["id"])["attributes"]["state"] }
+  end
+
+  def test_the_events_of_an_approved_call
+    runtime(ListProvider.new([use("ask")]), tools: { "ask" => ->(_) { 7 } })
+    background
+    turn, = start(tools: [tool("ask", "ask")])
+    approval = wait_for { @resources.list("approval").first }
+    wait_for { @resources.find("turn", turn["id"])["attributes"]["humanKind"] == "approval" }
+    @runtime.resume(approval, true)
+    @runtime.wait
+    assert_nil @resources.find("turn", turn["id"])["attributes"]["humanKind"]
+    assert_equal ["Run the tool ask?", "approval"], approval["attributes"].values_at("prompt", "kind")
+    assert_equal ["succeeded", 7, nil], call_of(turn)["attributes"].values_at("state", "result", "error")
+    events = @events.select { |event| event["machine"] == "tool-call" }.map { |event| event["event"] }
+    assert_equal %w[requestApproval approve succeed], events
+  end
+
+  # An approval with no run in this process. Gives the approval, the call and the turn.
+  def orphan(state: "awaitingApproval", turn_state: "awaitingHuman", tool_name: nil, links: %w[turn toolCall])
+    session = create("session", { "mode" => "strict", "state" => "agentTurn" })
+    turn = create("turn", { "author" => "agent", "authorId" => "a", "state" => turn_state }, { "session" => ref("session", session["id"]) })
+    relationships = { "turn" => ref("turn", turn["id"]) }
+    relationships["tool"] = ref("tool", tool(tool_name, "ask")["id"]) if tool_name
+    call = create("tool-call", { "name" => "ask", "arguments" => {}, "state" => state }, relationships)
+    all = { "turn" => ref("turn", turn["id"]), "toolCall" => ref("tool-call", call["id"]) }
+    [create("approval", { "kind" => "approval", "prompt" => "?" }, all.slice(*links)), call, turn]
+  end
+
+  def test_the_answer_of_an_orphan_approval
+    runtime(ListProvider.new, tools: { "ask" => ->(_) { 7 }, "bad" => ->(_) { 7 } })
+    [[true, nil, "ask", ["succeeded", 7, nil]], [false, "Not now", "ask", ["denied", nil, nil]],
+     [true, nil, nil, ["denied", nil, nil]], [true, nil, "gone", ["succeeded", 7, nil]]].each_with_index do |(approved, reason, name, expected), index|
+      approval, call, turn = orphan(tool_name: name && "#{name}-#{index}")
+      @runtime.resume(approval, approved, reason)
+      assert_equal expected, @resources.find("tool-call", call["id"])["attributes"].values_at("state", "result", "error"), index
+      assert_equal "error", @resources.find("turn", turn["id"])["attributes"]["state"]
+    end
+    denied = @events.select { |event| event["event"] == "deny" }.map { |event| event["args"] }
+    assert_equal [["Not now"], ["The tool of the call does not exist."]], denied
+  end
+
+  def test_an_orphan_approval_that_cannot_go_on_changes_nothing
+    runtime(ListProvider.new)
+    [orphan(state: "denied"), orphan(turn_state: "cancelled"), orphan(links: %w[turn]), orphan(links: %w[toolCall])].each do |approval, call, turn|
+      @runtime.resume(approval, true)
+      assert_equal call, @resources.find("tool-call", call["id"])
+      assert_equal turn, @resources.find("turn", turn["id"])
+    end
+    approval, call, = orphan
+    H::Runtime.new(resources: @resources).resume(approval, true)
+    assert_equal call, @resources.find("tool-call", call["id"])
+  end
+
+  def test_a_budget_of_time
+    clock = [0, 0, 0.2]
+    budget = create("budget", { "scope" => "session", "timeoutMs" => 100 })
+    runtime(ListProvider.new([use("echo")]), tools: { "echo" => ->(_) { 1 } })
+    @runtime.define_singleton_method(:monotonic) { clock.length > 1 ? clock.shift : clock[0] }
+    turn, = start(tools: [tool("echo", "auto")], budget: budget)
+    assert_equal "error", turn["attributes"]["state"]
+    assert_includes @events.find { |event| event["event"] == "fail" }["args"][0], "longer than the budget allows"
+  end
+
+  def test_the_limit_of_steps
+    runtime(ListProvider.new([use("echo")], [use("echo")]), tools: { "echo" => ->(_) { 1 } }, max_steps: 2)
+    start(tools: [tool("echo", "auto")])
+    assert_equal ["The turn used its 2 steps."], @events.find { |event| event["event"] == "fail" }["args"]
+  end
+
+  def test_the_cost_of_the_cached_tokens
+    usage = { "inputTokens" => 1000, "outputTokens" => 100, "cacheReadTokens" => 200, "cacheWriteTokens" => 300 }
+    provider = Object.new
+    provider.define_singleton_method(:chat) { |*| { "parts" => [], "usage" => usage } }
+    budget = create("budget", { "scope" => "session" })
+    runtime(provider, prices: { "m" => { "input" => 10, "output" => 100, "cacheRead" => 1, "cacheWrite" => 20 } })
+    turn, session = start(budget: budget)
+    cost = ((500 * 10) + (100 * 100) + (200 * 1) + (300 * 20)) / 1_000_000.0
+    used = @resources.find("budget", budget["id"])["attributes"]["used"]
+    [turn["attributes"]["costUsd"], session["attributes"]["costUsd"], used["costUsd"]].each { |value| assert_in_delta cost, value }
+    assert_equal usage.merge("steps" => 1), used.except("costUsd")
+    refute turn["attributes"]["usage"].key?("steps")
+  end
+
+  def test_the_tools_that_the_server_cannot_run
+    client = create("tool", { "name" => "client", "approval" => "auto", "execution" => "client" })
+    hook = create("tool", { "name" => "hook", "approval" => "auto", "execution" => "webhook", "webhookUrl" => "https://a.test/" })
+    runtime(ListProvider.new([use("none"), use("hook"), use("client")]))
+    @runtime.instance_variable_set(:@bridge, nil)
+    turn, = start(tools: [tool("none", "auto"), hook, client])
+    assert_equal ["The server has no handler for the tool none.", "The server has no webhook client.", "The server has no bridge for client tools."],
+                 @resources.list("tool-call", { "turn" => turn["id"] }).map { |call| call["attributes"]["error"] }
+  end
+
+  def test_a_client_tool_gets_its_answer_from_the_bridge
+    answers = [{ "ok" => true, "result" => 5 }, { "ok" => false, "error" => { "message" => "No." } }]
+    asked = []
+    @bridge.define_singleton_method(:request_client_tool) do |session, call, timeout:|
+      asked << [session, call, timeout]
+      answers.shift
+    end
+    runtime(ListProvider.new([use("client"), use("client")]), tool_timeout: 9)
+    turn, session = start(tools: [create("tool", { "name" => "client", "approval" => "auto", "execution" => "client" })])
+    calls = @resources.list("tool-call", { "turn" => turn["id"] })
+    assert_equal [["succeeded", 5, nil], ["failed", nil, "No."]], calls.map { |call| call["attributes"].values_at("state", "result", "error") }
+    assert_equal [session["id"], { "toolCall" => calls[0]["id"], "turn" => turn["id"], "name" => "client", "arguments" => { "x" => 1 } }, 9], asked[0]
+  end
+
+  def test_the_history_keeps_signed_thinking_and_leaves_out_a_call_that_is_gone
+    provider = ListProvider.new
+    runtime(provider)
+    agent = create("agent", { "name" => "one", "kind" => "loop", "instructions" => "Be brief." })
+    session = create("session", { "mode" => "strict" })
+    old = create("turn", { "author" => "user", "authorId" => "u", "state" => "done" }, { "session" => ref("session", session["id"]) })
+    link = { "turn" => ref("turn", old["id"]) }
+    text = { "type" => "text", "text" => "Hi" }
+    signed = { "type" => "thinking", "text" => "hm", "signature" => "s" }
+    create("message", { "role" => "user", "parts" => [text] }, link)
+    create("message", { "role" => "assistant", "parts" => [signed, text, { "type" => "tool-call", "toolCall" => "gone" }] }, link)
+    create("message", { "role" => "tool", "parts" => [{ "type" => "tool-result", "toolCall" => "gone", "result" => 1, "error" => nil }] }, link)
+    turn = create("turn", { "author" => "agent", "authorId" => agent["id"] }, { "session" => ref("session", session["id"]) })
+    @runtime.start(turn, session["id"], [agent["id"]])
+    assert_equal [{ "role" => "user", "parts" => [text] }, { "role" => "assistant", "parts" => [signed, text] }], provider.requests[0]["messages"]
+    assert_equal ["Be brief.", []], provider.requests[0].values_at("system", "tools")
+  end
 end

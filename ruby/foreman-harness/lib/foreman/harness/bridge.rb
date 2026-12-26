@@ -64,18 +64,7 @@ module Foreman
       # Sends a server event to the room of a session. `body` is the event with no `v`,
       # `session`, `seq` and `at`. Gives the full event.
       def emit(session_id, body)
-        event = @lock.synchronize do
-          seq = @seq[session_id]
-          envelope = { "v" => Protocol::PROTOCOL_VERSION, "session" => session_id, "seq" => seq,
-                       "at" => @clock.call.utc.iso8601(3) }
-          parsed = Events.parse_event(body.merge(envelope), from: :server)
-          unless parsed[:ok]
-            raise ArgumentError, "bridge: the server made an event that is not valid: " \
-                                 "#{parsed[:error][:path]} #{parsed[:error][:message]}"
-          end
-          @seq[session_id] = seq + 1
-          parsed[:event]
-        end
+        event = @lock.synchronize { next_event(session_id, body) }
         server.publish(self.class.session_room(session_id), event_document(event, "#{session_id}:#{event['seq']}"))
         @listeners.each { |listener| listener.call(event) }
         event
@@ -130,26 +119,10 @@ module Foreman
           return @fallback_write ? @fallback_write.call(write) : reject(422, "This room takes no writes.")
         end
 
-        op = write[:op]
-        return reject(422, "A session room takes only events.") unless op["op"] == "upsert"
+        event, refusal = parse_write(write[:op], session_id)
+        return refusal if refusal
 
-        data = op["document"]["data"]
-        unless data.is_a?(Hash) && data["type"] == EVENT_TYPE && data["attributes"].is_a?(Hash)
-          return reject(422, "A write must be one #{EVENT_TYPE} resource.")
-        end
-
-        parsed = Events.parse_event(data["attributes"]["event"], from: :client)
-        return reject(422, "The event is not valid: #{parsed[:error][:path]} #{parsed[:error][:message]}") unless parsed[:ok]
-
-        event = parsed[:event]
-        unless event["type"] == "tool.result" && event["session"] == session_id
-          return reject(422, "The event must be a tool.result of the session of the room.")
-        end
-
-        pending = @lock.synchronize do
-          found = @pending[event["toolCall"]]
-          @pending.delete(event["toolCall"]) if found && found[:session] == session_id
-        end
+        pending = claim_pending(event["toolCall"], session_id)
         return reject(409, "No tool call of this session waits for this result.") if pending.nil?
 
         @listeners.each { |listener| listener.call(event) }
@@ -158,6 +131,50 @@ module Foreman
       end
 
       private
+
+      # The full event with the next `seq` of the session. The caller holds the lock.
+      def next_event(session_id, body)
+        seq = @seq[session_id]
+        envelope = { "v" => Protocol::PROTOCOL_VERSION, "session" => session_id, "seq" => seq,
+                     "at" => @clock.call.utc.iso8601(3) }
+        parsed = Events.parse_event(body.merge(envelope), from: :server)
+        unless parsed[:ok]
+          raise ArgumentError, "bridge: the server made an event that is not valid: " \
+                               "#{parsed[:error][:path]} #{parsed[:error][:message]}"
+        end
+        @seq[session_id] = seq + 1
+        parsed[:event]
+      end
+
+      # Takes the waiting tool call of the session out of the list. Gives nil when none waits.
+      def claim_pending(tool_call, session_id)
+        @lock.synchronize do
+          found = @pending[tool_call]
+          @pending.delete(tool_call) if found && found[:session] == session_id
+        end
+      end
+
+      # Checks the write of a session room. Gives [event, nil], or [nil, the refusal].
+      def parse_write(op, session_id)
+        return [nil, reject(422, "A session room takes only events.")] unless op["op"] == "upsert"
+
+        data = op["document"]["data"]
+        return [nil, reject(422, "A write must be one #{EVENT_TYPE} resource.")] unless event_resource?(data)
+
+        parsed = Events.parse_event(data["attributes"]["event"], from: :client)
+        unless parsed[:ok]
+          return [nil, reject(422, "The event is not valid: #{parsed[:error][:path]} #{parsed[:error][:message]}")]
+        end
+
+        event = parsed[:event]
+        unless event["type"] == "tool.result" && event["session"] == session_id
+          return [nil, reject(422, "The event must be a tool.result of the session of the room.")]
+        end
+
+        [event, nil]
+      end
+
+      def event_resource?(data) = data.is_a?(Hash) && data["type"] == EVENT_TYPE && data["attributes"].is_a?(Hash)
 
       def server = @server.respond_to?(:call) ? @server.call : @server
 

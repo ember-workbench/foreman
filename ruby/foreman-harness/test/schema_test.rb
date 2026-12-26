@@ -153,4 +153,27 @@ class SchemaTest < Minitest::Test
                  "Correct the arguments and call the tool again.", check.call({ "q" => "x", "z" => 1 })
     assert_nil Foreman::Harness::Schema.tool_arguments_problem("find", { "$ref" => "#/$defs/missing" }, {})
   end
+
+  def test_the_problems_of_tool_arguments
+    problem = lambda do |schema, value|
+      Foreman::Harness::Schema.tool_arguments_problem("t", schema, value)
+                              &.delete_prefix("The arguments of the tool t are not valid: ")&.delete_suffix(". Correct the arguments and call the tool again.")
+    end
+    object = { "type" => "object", "required" => %w[a], "additionalProperties" => false,
+               "properties" => { "a" => { "minLength" => 2 }, "b" => { "minItems" => 1, "items" => { "type" => "integer" } } } }
+    [[object, {}, 'the arguments must have the property "a"'], [object, { "a" => "xx", "c" => 1 }, 'the arguments must not have the property "c"'],
+     [object, { "a" => "x" }, "/a must NOT have fewer than 2 characters"], [object, { "a" => "xx", "b" => [] }, "/b must NOT have fewer than 1 items"],
+     [object, { "a" => "xx", "b" => [1, 1.5] }, "/b/1 must be integer"], [object, { "a" => "xx", "b" => [2.0] }, nil],
+     [{ "enum" => [1, "a", nil] }, 1.0, nil], [{ "enum" => [1] }, true, "the arguments must be equal to one of the allowed values"],
+     [{ "const" => [1] }, [1], nil], [{ "const" => "a" }, "b", "the arguments must be equal to constant"],
+     [{ "minimum" => 3 }, 2, "the arguments must be >= 3"], [{ "type" => "robot" }, 1, "the arguments must be robot"],
+     [{ "allOf" => [{ "type" => "object" }, { "required" => ["z"] }] }, {}, 'the arguments must have the property "z"'],
+     [{ "oneOf" => [{ "type" => "string" }, { "type" => "null" }] }, 1, "the arguments must match exactly one schema in oneOf"],
+     [{ "$ref" => "#/components/schemas/Trigger" }, { "glob" => "" }, "the arguments must match exactly one schema in oneOf"],
+     [{ "$ref" => "#/components/schemas/Trigger", "required" => ["x"] }, { "glob" => "a" }, 'the arguments must have the property "x"'],
+     [{ "$ref" => "#/$defs/none" }, 1, nil], [true, {}, nil], [nil, {}, nil], [{ "items" => {} }, [1], nil], [{}, [1], nil]].each do |schema, value, expected|
+      actual = problem.call(schema, value)
+      expected.nil? ? assert_nil(actual, schema.inspect) : assert_equal(expected, actual)
+    end
+  end
 end

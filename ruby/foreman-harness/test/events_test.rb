@@ -80,4 +80,50 @@ class EventsTest < Minitest::Test
     assert_equal "args", result[:error][:path]
     assert_match(/deny takes 0 to 1 arguments, not 2/, result[:error][:message])
   end
+
+  def test_the_problems_of_the_arguments_of_a_machine_event
+    check = Foreman::Harness::Events.method(:check_machine_event)
+    [["session", "submit", [["a"]], nil], ["session", "submit", [[]], "args[0] must be a list of one or more names"],
+     ["session", "submit", [["a", ""]], "args[0] must be a list of one or more names"],
+     ["session", "submit", ["a"], "args[0] must be a list of one or more names"],
+     ["session", "setMode", ["chaos"], "args[0] must be one of strict, round-robin, moderator, handoff"],
+     ["session", "claim", [""], "args[0] must be a name"], ["session", "claim", ["x" * 257], "args[0] must be a name"],
+     ["session", "claim", [4], "args[0] must be a name"], ["session", "claim", [], "claim takes 1 arguments, not 0"],
+     ["tool-call", "deny", %w[a b], "deny takes 0 to 1 arguments, not 2"], ["tool-call", "deny", [""], "args[0] must be a name"],
+     ["tool-call", "deny", [], nil], ["turn", "fail", [4], "args[0] must be a string"], ["turn", "fail", [""], nil],
+     ["turn", "jump", [], "turn has no event jump"]].each do |machine, event, args, problem|
+      problem.nil? ? assert_nil(check.call(machine, event, args)) : assert_equal(problem, check.call(machine, event, args))
+    end
+  end
+
+  def parse(fields, **options)
+    event = { "v" => 1, "session" => "s", "seq" => 0, "at" => "2026-12-04T10:00:00Z" }.merge(fields)
+    Foreman::Harness::Events.parse_event(options.delete(:text) ? JSON.generate(event) : event, **options)
+  end
+
+  def test_the_path_and_the_code_of_a_problem
+    result = { "type" => "tool.result", "toolCall" => "c", "ok" => true }
+    failure = { "type" => "tool.result", "toolCall" => "c", "ok" => false }
+    [[{ "type" => "machine", "machine" => "turn", "id" => "t", "event" => "jump", "args" => [] }, "event"],
+     [{ "type" => "machine", "machine" => "turn", "id" => "t", "event" => "finish", "args" => [1] }, "args"],
+     [{ "type" => "machine", "machine" => "turn", "id" => "t", "event" => "fail", "args" => [1] }, "args[0]"],
+     [{ "type" => "token.delta", "turn" => "t", "message" => "m", "text" => 4 }, "text"],
+     [{ "type" => "tool.call", "toolCall" => "c", "turn" => "t", "name" => "n", "arguments" => { "a" => [{ "b" => Float::NAN }] } },
+      "arguments.a[0].b"],
+     [result.merge("result" => { 4 => 1 }), "result"], [result, "result"], [failure, "error"],
+     [failure.merge("error" => { "message" => 4 }), "error.message"], [result.merge("at" => 4), "at"], [result.merge("at" => "2026-12-04"), "at"],
+     [result.merge("seq" => 2**53), "seq"], [result.merge("seq" => -1), "seq"], [{ "type" => "jump" }, "type"]].each do |fields, path|
+      assert_equal [false, path], parse(fields).then { |parsed| [parsed[:ok], parsed.dig(:error, :path)] }
+    end
+    assert parse(result.merge("result" => nil, "seq" => (2**53) - 1))[:ok]
+  end
+
+  def test_the_size_limit_of_text_and_of_a_value
+    fields = { "type" => "error", "code" => "c", "message" => "x" * 100 }
+    [true, false].each do |text|
+      assert parse(fields, text: text, limits: { max_event_bytes: 400 })[:ok]
+      assert_equal "too-large", parse(fields, text: text, limits: { max_event_bytes: 60 })[:error][:code]
+    end
+    assert_equal "is not JSON", Foreman::Harness::Events.parse_event("{")[:error][:message]
+  end
 end
