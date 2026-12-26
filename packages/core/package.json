@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The agent loop of Foreman: the Provider and Agent interfaces, the turn runner, the tool router, approvals, budgets, the context builder and compression. No DOM and no Node API.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

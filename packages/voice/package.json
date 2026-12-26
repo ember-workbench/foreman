@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/voice",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Speech to text, text to speech, realtime duplex and the amplitude source of Foreman.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

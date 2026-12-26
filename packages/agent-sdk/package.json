@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/agent-sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Foreman agents on the Claude Agent SDK, the Vercel AI SDK, LangGraph and the OpenAI Agents SDK.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",
