@@ -61,8 +61,10 @@ def _seal(key, plain, aad):
 
 def _open(key, sealed, aad):
     try:
-        data = base64.b64decode(sealed["data"]) + base64.b64decode(sealed["tag"])
-        return AESGCM(key).decrypt(base64.b64decode(sealed["iv"]), data, aad.encode("utf-8"))
+        iv, tag, data = (base64.b64decode(sealed[part]) for part in ("iv", "tag", "data"))
+        if len(iv) != IV_BYTES or len(tag) != TAG_BYTES:
+            raise ValueError("The IV or the tag does not have the size of the format.")
+        return AESGCM(key).decrypt(iv, data + tag, aad.encode("utf-8"))
     except (InvalidTag, ValueError, KeyError, TypeError) as error:
         raise VaultError("The vault cannot open the secret: the key or the value is wrong.") from error
 

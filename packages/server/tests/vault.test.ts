@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createCipheriv, randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { MemoryVaultStore, Vault, VaultError } from '../src/index.ts'
 import type { KeyWrapper } from '../src/index.ts'
@@ -94,5 +94,78 @@ describe('Vault', () => {
     await vault.put('a', 'secret')
     expect(await vault.delete('a')).toBe(true)
     expect(await vault.reveal('a')).toBeNull()
+  })
+})
+
+/** A KMS hook that does not encrypt, so a test can seal a value with its own data key. */
+const plainKms: KeyWrapper = {
+  async wrap(dataKey) {
+    return Buffer.from(dataKey).toString('base64')
+  },
+  async unwrap(text) {
+    return Buffer.from(text, 'base64')
+  },
+}
+
+/** The secret `secret` with the name `a` and an IV of `size` bytes, in the format of the vault. */
+function sealWithIv(size: number): string {
+  const iv = randomBytes(size)
+  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  cipher.setAAD(Buffer.from('foreman-vault:v1:a'))
+  const data = Buffer.concat([cipher.update('secret'), cipher.final()])
+  const parts = { iv, tag: cipher.getAuthTag(), data, key }
+  const texts = Object.entries(parts).map(([name, part]) => [name, part.toString('base64')])
+  return JSON.stringify({ v: 1, alg: 'A256GCM', ...Object.fromEntries(texts) })
+}
+
+/** The first `size` bytes of a tag. A zero follows when `size` is 17. */
+function resize(tag: string, size: number): string {
+  return Buffer.concat([Buffer.from(tag, 'base64'), Buffer.alloc(1)], size).toString('base64')
+}
+
+const sizes = Array.from({ length: 17 }, (_, index) => index + 1)
+
+/** The sizes whose sealed value opens. Each other size gives a VaultError. */
+async function sizesThatOpen(vault: Vault, store: MemoryVaultStore, seal: (n: number) => string) {
+  const open: number[] = []
+  for (const size of sizes) {
+    await store.set('a', seal(size))
+    const result = await vault.reveal('a').catch((error: unknown) => error)
+    if (result === 'secret') open.push(size)
+    else expect(result).toBeInstanceOf(VaultError)
+  }
+  return open
+}
+
+describe('the format of a sealed value', () => {
+  it('opens a secret that the vault sealed before', async () => {
+    // The vault of commit 5094a0d sealed it with a host key of 32 bytes of 7.
+    const sealed = String.raw`{"v":1,"alg":"A256GCM","key":"{\"iv\":\"AqwjKHGvFDx/DJHG\",\"tag\":\"I8+gm+sD/UqlUb0pLgKjIQ==\",\"data\":\"p0kpK7X79wSANY2OgoTIqdMkFO14aS2dkEox9sbb8dw=\"}","iv":"QTqp4Nl/sSEJWHNy","tag":"IrVjw2MmovLggSBiJmF7iQ==","data":"kEQ5xcYrO8swW0uDilM="}`
+    const store = new MemoryVaultStore()
+    await store.set('anthropic', sealed)
+    const vault = new Vault({ key: Buffer.alloc(32, 7), store })
+    expect(await vault.reveal('anthropic')).toBe('sk-test-secret')
+  })
+
+  it('has a tag of 16 bytes for the secret and for the data key', async () => {
+    const store = new MemoryVaultStore()
+    const vault = new Vault({ key, store })
+    await vault.put('a', 'secret')
+    const sealed = JSON.parse((await store.get('a')) ?? '{}') as { key: string; tag: string }
+    const wrapped = JSON.parse(sealed.key) as { tag: string }
+    const secretTag = (size: number) => JSON.stringify({ ...sealed, tag: resize(sealed.tag, size) })
+    const keyTag = (size: number) =>
+      JSON.stringify({
+        ...sealed,
+        key: JSON.stringify({ ...wrapped, tag: resize(wrapped.tag, size) }),
+      })
+    expect(await sizesThatOpen(vault, store, secretTag)).toEqual([16])
+    expect(await sizesThatOpen(vault, store, keyTag)).toEqual([16])
+  })
+
+  it('has an IV of 12 bytes', async () => {
+    const store = new MemoryVaultStore()
+    const vault = new Vault({ kms: plainKms, store })
+    expect(await sizesThatOpen(vault, store, sealWithIv)).toEqual([12])
   })
 })

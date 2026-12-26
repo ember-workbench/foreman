@@ -1,7 +1,9 @@
+import base64
 import json
 import unittest
 from pathlib import Path
 
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from foreman_fastapi.vault import MemoryVaultStore, Vault, VaultError
 
 NODE = json.loads((Path(__file__).parent / "fixtures" / "vault.json").read_text())
@@ -59,3 +61,40 @@ class VaultTest(unittest.TestCase):
             Vault(key=b"short")
         with self.assertRaises(VaultError):
             Vault()
+
+    def test_the_iv_of_a_sealed_value_has_12_bytes(self):
+        class Kms:
+            def unwrap(self, wrapped):
+                return KEY
+
+        def b64(raw):
+            return base64.b64encode(raw).decode("ascii")
+
+        vault = Vault(kms=Kms())
+        opened = []
+        for size in range(8, 18):
+            iv = bytes(size)
+            out = AESGCM(KEY).encrypt(iv, b"secret", b"foreman-vault:v1:a")
+            sealed = {"v": 1, "alg": "A256GCM", "key": "", "iv": b64(iv), "tag": b64(out[-16:]), "data": b64(out[:-16])}
+            vault.store.set("a", json.dumps(sealed))
+            try:
+                opened.append((size, vault.reveal("a")))
+            except VaultError:
+                pass
+        self.assertEqual([(12, "secret")], opened)
+
+    def test_the_tag_of_a_sealed_value_has_16_bytes(self):
+        sealed = json.loads(NODE["sealed"])
+        out = base64.b64decode(sealed["data"]) + base64.b64decode(sealed["tag"])
+        store = MemoryVaultStore()
+        vault = Vault(key=KEY, store=store)
+        opened = []
+        for size in range(1, 18):
+            parts = {"data": out[:-size], "tag": out[-size:]}
+            texts = {name: base64.b64encode(raw).decode("ascii") for name, raw in parts.items()}
+            store.set(NODE["name"], json.dumps({**sealed, **texts}))
+            try:
+                opened.append((size, vault.reveal(NODE["name"])))
+            except VaultError:
+                pass
+        self.assertEqual([(16, NODE["secret"])], opened)
