@@ -24,7 +24,7 @@ import type {
   ResourceType,
 } from '@foreman-ts/protocol'
 import { ResourceError, checkWrite, isRegistryKind } from '@foreman-ts/registry'
-import type { RelationshipFilter, Resources } from '@foreman-ts/registry'
+import type { RecordOf, RelationshipFilter, Resources } from '@foreman-ts/registry'
 import { bearerToken } from './auth'
 import type { Action, Authenticate, Authorize, Principal } from './auth'
 import { SpanKind, SpanStatusCode } from '@opentelemetry/api'
@@ -214,8 +214,23 @@ function sessionHandlers({ resources, runtime, attachments }: HttpOptions): Type
   }
 }
 
+/**
+ * Sends a turn or a message that a route made or changed to the feed of its session, when the
+ * principal can read the session.
+ */
+async function publish(
+  { authorize, runtime }: HttpOptions,
+  record: RecordOf<'turn'> | RecordOf<'message'>,
+  sessionId: string,
+  principal: Principal,
+): Promise<void> {
+  if (!(await authorize(principal, 'read', { type: 'session', id: sessionId }))) return
+  runtime.publish(record, sessionId)
+}
+
 /** A new agent turn runs. A user turn is done at once. */
-function turnHandlers({ resources, runtime }: HttpOptions): TypeHandlers {
+function turnHandlers(options: HttpOptions): TypeHandlers {
+  const { resources, runtime } = options
   return {
     async create(body, principal, span) {
       const { sessionId, agents } = await checkTurnBody({ resources, runtime }, body, principal)
@@ -223,6 +238,7 @@ function turnHandlers({ resources, runtime }: HttpOptions): TypeHandlers {
       if (attributes['author'] === 'agent')
         await checkAgentTurn({ resources, runtime }, { sessionId, attributes, agents })
       const turn = await resources.create('turn', body)
+      await publish(options, turn, sessionId, principal)
       if (turn.attributes.author === 'agent') {
         const mode = turn.attributes.mode
         if (mode !== undefined && mode !== null) await runtime.changeMode(sessionId, mode)
@@ -232,7 +248,9 @@ function turnHandlers({ resources, runtime }: HttpOptions): TypeHandlers {
         })
         return resources.find('turn', turn.id)
       }
-      return resources.patch('turn', turn.id, { state: 'done' })
+      const done = await resources.patch('turn', turn.id, { state: 'done' })
+      await publish(options, done, sessionId, principal)
+      return done
     },
     update: () => {
       throw new ResourceError('invalid', 'A turn does not change.', '/data/attributes')
@@ -242,7 +260,8 @@ function turnHandlers({ resources, runtime }: HttpOptions): TypeHandlers {
 }
 
 /** A client adds a message only to its own user turn. */
-function messageHandlers({ resources }: HttpOptions): TypeHandlers {
+function messageHandlers(options: HttpOptions): TypeHandlers {
+  const { resources } = options
   return {
     async create(body, principal) {
       const turnId = relatedId(body, 'turn')
@@ -265,7 +284,11 @@ function messageHandlers({ resources }: HttpOptions): TypeHandlers {
           'A client adds only user messages.',
           '/data/attributes/role',
         )
-      return resources.create('message', body)
+      const message = await resources.create('message', body)
+      const session = linkageOf(turn, 'session')
+      if (session !== null && !Array.isArray(session))
+        await publish(options, message, session.id, principal)
+      return message
     },
     update: () => {
       throw new ResourceError(

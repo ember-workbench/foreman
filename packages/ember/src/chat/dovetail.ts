@@ -10,6 +10,8 @@
 //   SyncClient opens and closes the offline queue of the composer.
 // - The commands. A message is a user turn, its message and an agent turn (ADR 0027). An
 //   answer is a PATCH of the approval. A tool result is a Dovetail write of a `foreman-event`.
+//   The document of each successful create also goes to the chat session, so the new turn
+//   shows with no wait for the feed.
 //
 // This file uses only the shape of the SyncClient, so the package needs no dependency on
 // @dovetail-ts/core.
@@ -73,6 +75,10 @@ const CLOSED = new Set(['offline', 'reconnecting', 'closed'])
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/** The `type/id` key of a resource. */
+const keyOf = (resource: Record<string, unknown>): string =>
+  `${String(resource['type'])}/${String(resource['id'])}`
+
 /** The id of a to-one relationship, or null. */
 function related(resource: Record<string, unknown>, name: string): string | null {
   const relationships = resource['relationships']
@@ -96,6 +102,9 @@ export class ForemanFeed {
   /** The resources of turns that the feed did not see yet, by turn id. */
   readonly #waiting = new Map<string, Record<string, unknown>[]>()
 
+  /** The `type/id` keys of the resources that came on the feed. */
+  readonly #fromFeed = new Set<string>()
+
   /**
    * The StoreSink to give the SyncClient. Each op goes to `inner` too. The result has the
    * other members of `inner` (for example `peek`).
@@ -103,7 +112,10 @@ export class ForemanFeed {
   sink(): FeedSink
   sink<S extends FeedSink>(inner: S): S
   sink(inner?: FeedSink): FeedSink {
-    const route = (op: FeedOp) => this.#route(op)
+    const route = (op: FeedOp) => {
+      this.#remember(op)
+      this.#route(op)
+    }
     if (inner === undefined) return { apply: route }
     return new Proxy(inner, {
       get(target, key, receiver) {
@@ -127,9 +139,30 @@ export class ForemanFeed {
     return () => sinks.delete(sink)
   }
 
+  /**
+   * Gives the resources of a JSON:API document (the answer of a create) to the sinks of their
+   * session, as the feed does. A resource that also comes on the feed changes the same turn.
+   * The feed is in order, and the answer of a create can come after a newer state on the feed.
+   * Thus this gives only the resources that the feed did not give yet.
+   */
+  deliver(document: FeedDocument): void {
+    const { data, included = [] } = document
+    const isNew = (resource: unknown) => !isObject(resource) || !this.#fromFeed.has(keyOf(resource))
+    const fresh = Array.isArray(data) ? data.filter(isNew) : isNew(data) ? data : null
+    this.#route({ op: 'upsert', document: { data: fresh, included: included.filter(isNew) } })
+  }
+
   /** The chat connection of one session. */
   connection(options: ForemanConnectionOptions): ChatConnection {
     return new ForemanConnection(this, options)
+  }
+
+  /** Keeps the keys of the resources of a feed op. */
+  #remember(op: FeedOp): void {
+    if (op.op !== 'upsert') return
+    const { data, included = [] } = op.document
+    for (const resource of [...(Array.isArray(data) ? data : [data]), ...included])
+      if (isObject(resource)) this.#fromFeed.add(keyOf(resource))
   }
 
   #route(op: FeedOp): void {
@@ -364,6 +397,8 @@ class ForemanConnection implements ChatConnection {
     const data = isObject(document) ? document['data'] : undefined
     const id = isObject(data) ? data['id'] : undefined
     if (typeof id !== 'string') throw new Error(`The server gave no id for the new ${type}.`)
+    // A second defense: the turn shows with no wait for the feed of the server.
+    if (isObject(document)) this.#feed.deliver(document)
     return id
   }
 

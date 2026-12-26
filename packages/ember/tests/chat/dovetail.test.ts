@@ -502,3 +502,95 @@ describe('ForemanFeed.connection', () => {
     await expect(connection.send({ type: 'stop' })).rejects.toThrow('No agent turn runs')
   })
 })
+
+/**
+ * A fetch like the JSON:API of the server: it gives back the resource of each POST with an id
+ * and its relationships. A user turn is `done`, and an agent turn is `pending`.
+ */
+function echoFetch() {
+  let n = 0
+  return async (_url: string, init: RequestInit = {}) => {
+    const body = typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : null
+    const data = (body as { data: Record<string, unknown> }).data
+    n += 1
+    const type = String(data['type'])
+    const attributes = { ...(data['attributes'] as Record<string, unknown>) }
+    if (type === 'turn') attributes['state'] = attributes['author'] === 'user' ? 'done' : 'pending'
+    const resource = { ...data, id: `${type}-${n}`, attributes }
+    return new Response(JSON.stringify({ data: resource }), { status: 201 })
+  }
+}
+
+describe('ForemanConnection and the documents of a create', () => {
+  it('gives the document of each create to the sink of the session, with no wait for the feed', async () => {
+    const feed = new ForemanFeed()
+    const a = recorder()
+    const b = recorder()
+    const connection = feed.connection({
+      session: 's1',
+      user: 'ana',
+      client: fakeClient(),
+      fetch: echoFetch(),
+    })
+    const stop = connection.connect(a.sink)
+    feed.attach('s2', b.sink)
+    await connection.send({
+      type: 'message',
+      text: 'Hello',
+      parent: null,
+      agents: ['planner'],
+      attachments: [],
+    })
+    expect(a.got.resources.map(r => (r as { type: string; id: string }).id)).toEqual([
+      'turn-1',
+      'message-2',
+      'turn-3',
+    ])
+    expect(b.got.resources).toEqual([])
+    stop()
+  })
+
+  it('gives nothing to the sink when the server refuses the create', async () => {
+    const feed = new ForemanFeed()
+    const a = recorder()
+    const { fetch } = fakeFetch(422)
+    const connection = feed.connection({ session: 's1', user: 'ana', client: fakeClient(), fetch })
+    const stop = connection.connect(a.sink)
+    await expect(
+      connection.send({ type: 'message', text: 'Hi', parent: null, agents: [], attachments: [] }),
+    ).rejects.toThrow('No.')
+    expect(a.got.resources).toEqual([])
+    stop()
+  })
+})
+
+describe('ForemanFeed.deliver and the feed', () => {
+  it('does not put back an old state of a turn that the feed gave first', async () => {
+    const feed = new ForemanFeed()
+    const route = feed.sink()
+    const a = recorder()
+    const echo = echoFetch()
+    // The agent turn runs to its end, and the feed gives the `done` turn before the answer of
+    // the POST comes back with the `pending` turn.
+    const fetch = async (url: string, init: RequestInit = {}) => {
+      const response = await echo(url, init)
+      const document = (await response.clone().json()) as { data: Record<string, unknown> }
+      const attributes = document.data['attributes'] as Record<string, unknown>
+      if (attributes['author'] === 'agent')
+        route.apply(upsert({ ...document.data, attributes: { ...attributes, state: 'done' } }))
+      return response
+    }
+    const connection = feed.connection({ session: 's1', user: 'ana', client: fakeClient(), fetch })
+    const stop = connection.connect(a.sink)
+    await connection.send({
+      type: 'message',
+      text: 'Hello',
+      parent: null,
+      agents: ['planner'],
+      attachments: [],
+    })
+    const agentTurn = a.got.resources.filter(r => (r as { id: string }).id === 'turn-3')
+    expect(agentTurn.at(-1)).toMatchObject({ attributes: { state: 'done' } })
+    stop()
+  })
+})
