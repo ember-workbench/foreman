@@ -1,6 +1,7 @@
 // The microphone and the outputs of the browser, on Web Audio. Each one gives an amplitude
 // source through an AnalyserNode (ADR 0005). Each browser API is injected, so tests run with
 // fakes; the defaults use the APIs of the browser.
+import { onAbort } from './abort'
 import { analyserAmplitude, mediaStreamAmplitude } from './amplitude'
 import type { AmplitudeSource, AnalyserLike } from './amplitude'
 import type { PcmCapture, PcmMicrophone, PcmPlayer } from './session'
@@ -66,6 +67,26 @@ function abortError(): Error {
   return error
 }
 
+/**
+ * Makes the audio nodes of an open microphone. When a step fails, the caller gets no object to
+ * close, so this stops the microphone and closes the context.
+ */
+async function openNodes<C extends AudioContextLike, T>(
+  stream: MediaStream,
+  makeContext: () => C,
+  setup: (context: C) => T | Promise<T>,
+): Promise<T> {
+  let context: C | null = null
+  try {
+    context = makeContext()
+    return await setup(context)
+  } catch (error) {
+    stopTracks(stream)
+    void context?.close()
+    throw error
+  }
+}
+
 export interface BrowserMicrophoneOptions {
   getUserMedia?: GetUserMedia
   /** Makes the AudioContext of the level. The default is `new AudioContext()`. */
@@ -87,9 +108,11 @@ export function browserMicrophone(options: BrowserMicrophoneOptions = {}): Micro
         stopTracks(stream)
         throw abortError()
       }
-      const context = makeContext()
-      const level = mediaStreamAmplitude(context, stream)
-      const recorder = makeRecorder(stream)
+      const { context, level, recorder } = await openNodes(stream, makeContext, context => ({
+        context,
+        level: mediaStreamAmplitude(context, stream),
+        recorder: makeRecorder(stream),
+      }))
       const chunks: Blob[] = []
       const stopped = new Promise<void>(resolve =>
         recorder.addEventListener('stop', () => resolve()),
@@ -97,14 +120,22 @@ export function browserMicrophone(options: BrowserMicrophoneOptions = {}): Micro
       recorder.addEventListener('dataavailable', event => {
         if (event.data && event.data.size > 0) chunks.push(event.data)
       })
+      let closed = false
       const close = () => {
+        if (closed) return
+        closed = true
         if (recorder.state !== 'inactive') recorder.stop()
         level.close()
         stopTracks(stream)
         void context.close()
       }
       signal?.addEventListener('abort', close, { once: true })
-      recorder.start()
+      try {
+        recorder.start()
+      } catch (error) {
+        close()
+        throw error
+      }
       return {
         amplitude: level,
         async stop() {
@@ -156,8 +187,8 @@ export function browserPlayer(options: BrowserPlayerOptions = {}): AudioPlayer {
         stopped = true
         source.stop()
       }
-      signal?.addEventListener('abort', stop, { once: true })
       source.start(0)
+      onAbort(signal, stop)
       return { done, stop, amplitude }
     },
   }
@@ -192,6 +223,8 @@ export function browserPcmPlayer(options: BrowserPlayerOptions = {}): PcmPlayer 
   let nextAt = 0
   /** The time of the context when the current answer started, or null. */
   let startedAt: number | null = null
+  /** The milliseconds of the last answer, when each of its chunks played. */
+  let endedMs = 0
   return {
     get amplitude() {
       return open().amplitude
@@ -213,6 +246,7 @@ export function browserPcmPlayer(options: BrowserPlayerOptions = {}): PcmPlayer 
       playing.add(source)
       source.addEventListener('ended', () => {
         if (!playing.delete(source) || playing.size > 0) return
+        endedMs = startedAt === null ? 0 : (nextAt - startedAt) * 1000
         startedAt = null
         for (const listener of [...idle]) listener()
       })
@@ -224,9 +258,10 @@ export function browserPcmPlayer(options: BrowserPlayerOptions = {}): PcmPlayer 
       for (const source of sources) source.stop()
       nextAt = 0
       startedAt = null
+      endedMs = 0
     },
     playedMs() {
-      if (startedAt === null || !output) return 0
+      if (startedAt === null || !output) return endedMs
       return Math.max(0, (output.context.currentTime - startedAt) * 1000)
     },
     onIdle(listener) {
@@ -288,6 +323,16 @@ function browserWorklet(context: WorkletContextLike): WorkletNodeLike {
   }
 }
 
+/** Loads the worklet of the microphone into the context. */
+async function addProcessor(context: WorkletContextLike): Promise<void> {
+  const url = URL.createObjectURL(new Blob([PROCESSOR_SOURCE], { type: 'text/javascript' }))
+  try {
+    await context.audioWorklet.addModule(url)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
 export interface BrowserPcmMicrophoneOptions {
   getUserMedia?: GetUserMedia
   /** Makes the AudioContext at the sample rate of the model. The default is `new AudioContext`. */
@@ -305,23 +350,29 @@ export function browserPcmMicrophone(options: BrowserPcmMicrophoneOptions = {}):
   return {
     async start(sampleRate, onChunk): Promise<PcmCapture> {
       const stream = await getUserMedia(AUDIO)
-      const context = makeContext(sampleRate)
-      const url = URL.createObjectURL(new Blob([PROCESSOR_SOURCE], { type: 'text/javascript' }))
-      try {
-        await context.audioWorklet.addModule(url)
-      } finally {
-        URL.revokeObjectURL(url)
-      }
-      const level = mediaStreamAmplitude(context, stream)
-      const source = context.createMediaStreamSource(stream)
-      const node = makeWorklet(context)
+      const { context, level, source, node } = await openNodes(
+        stream,
+        () => makeContext(sampleRate),
+        async context => {
+          await addProcessor(context)
+          return {
+            context,
+            level: mediaStreamAmplitude(context, stream),
+            source: context.createMediaStreamSource(stream),
+            node: makeWorklet(context),
+          }
+        },
+      )
       node.port.onmessage = event => {
         if (event.data instanceof Float32Array) onChunk(floatToPcm16(event.data))
       }
       source.connect(node)
+      let stopped = false
       return {
         amplitude: level,
         stop() {
+          if (stopped) return
+          stopped = true
           node.port.onmessage = null
           source.disconnect()
           node.disconnect()

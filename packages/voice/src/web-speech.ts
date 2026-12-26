@@ -1,6 +1,7 @@
 // The Web Speech adapters: SpeechRecognition (speech to text) and speechSynthesis (text to
 // speech) of the browser. Web Audio cannot read their audio, so the amplitude is a pulse on
 // each result and on each word, unless the host gives a source.
+import { onAbort } from './abort'
 import { PulseAmplitude } from './amplitude'
 import type { AmplitudeSource } from './amplitude'
 import { Listeners } from './listeners'
@@ -80,14 +81,15 @@ export function webSpeechRecognition(options: WebSpeechRecognitionOptions = {}):
         })
       }
       recognition.onerror = event => {
-        error = event.error
+        // The browser gives `no-speech` after a time of silence. The text before it is good.
+        if (event.error !== 'no-speech') error = event.error
       }
       recognition.onend = () => {
         ended = true
         end.emit()
       }
-      signal?.addEventListener('abort', () => recognition.abort(), { once: true })
       recognition.start()
+      onAbort(signal, () => recognition.abort())
       return {
         amplitude: options.amplitude ?? pulse,
         onTranscript: listener => listeners.add(listener),
@@ -148,8 +150,8 @@ export function webSpeechSynthesis(options: WebSpeechSynthesisOptions = {}): Tex
         utterance.addEventListener('error', () => resolve())
       })
       utterance.addEventListener('boundary', () => pulse.pulse(0.8))
-      signal?.addEventListener('abort', () => synthesis.cancel(), { once: true })
       synthesis.speak(utterance)
+      onAbort(signal, () => synthesis.cancel())
       pulse.pulse(0.6)
       return { done, amplitude: pulse, stop: () => synthesis.cancel() }
     },

@@ -2,6 +2,7 @@
 // ADR 0036). The microphone sends PCM16 all the time, and the model answers with PCM16. When
 // the user speaks over the answer (barge-in), the adapter gives `interrupted`, and the host
 // stops the output.
+import { onAbort } from './abort'
 import type { AmplitudeSource } from './amplitude'
 import { Listeners } from './listeners'
 
@@ -20,7 +21,12 @@ export interface WebSocketLike {
 /** Makes a WebSocket. The default is `new WebSocket(url, protocols)`. Tests give a fake. */
 export type WebSocketFactory = (url: string, protocols?: string[]) => WebSocketLike
 
-export const browserSocket: WebSocketFactory = (url, protocols) => new WebSocket(url, protocols)
+export const browserSocket: WebSocketFactory = (url, protocols) => {
+  const socket = new WebSocket(url, protocols)
+  // Gemini Live sends binary messages. A Blob gives its text later, and not always in order.
+  socket.binaryType = 'arraybuffer'
+  return socket
+}
 
 /** An event of a realtime session. */
 export type RealtimeEvent =
@@ -112,65 +118,82 @@ export function messageText(data: unknown, use: (text: string) => void): void {
   else if (typeof Blob !== 'undefined' && data instanceof Blob) void data.text().then(use)
 }
 
+/** Gives each JSON object that the server sends to `use`. Other text gives an `error` event. */
+export function readMessage(
+  data: unknown,
+  events: Listeners<RealtimeEvent>,
+  use: (message: Json) => void,
+): void {
+  messageText(data, text => {
+    let message: unknown
+    try {
+      message = JSON.parse(text)
+    } catch {
+      return events.emit({ type: 'error', message: 'The server sent a message that is not JSON' })
+    }
+    if (isRecord(message)) use(message)
+  })
+}
+
 interface Wire {
   socket: WebSocketLike
   events: Listeners<RealtimeEvent>
   send(message: Json): void
 }
 
+interface SocketOptions {
+  factory: WebSocketFactory | undefined
+  url: string
+  protocols?: string[]
+  signal: AbortSignal | undefined
+  /** Runs when the socket opens. */
+  setup: (wire: Wire, ready: () => void) => void
+  /** Maps each message of the server. */
+  handle: (message: Json, wire: Wire, ready: () => void) => void
+}
+
+function makeWire(socket: WebSocketLike): Wire {
+  return {
+    socket,
+    events: new Listeners<RealtimeEvent>(),
+    send: message => {
+      if (socket.readyState === 1) socket.send(JSON.stringify(message))
+    },
+  }
+}
+
 /**
  * Opens the socket. `ready` decides when the session is open: at once on open, or on a
- * message. `handle` maps each message of the server.
+ * message.
  */
-function openSocket(
-  factory: WebSocketFactory,
-  url: string,
-  protocols: string[] | undefined,
-  signal: AbortSignal | undefined,
-  setup: (wire: Wire, ready: () => void) => void,
-  handle: (message: Json, wire: Wire, ready: () => void) => void,
-): Promise<Wire> {
+function openSocket(options: SocketOptions): Promise<Wire> {
+  const { factory = browserSocket, url, protocols, signal, setup, handle } = options
   return new Promise((resolve, reject) => {
     const socket = factory(url, protocols)
-    const events = new Listeners<RealtimeEvent>()
-    const wire: Wire = {
-      socket,
-      events,
-      send: message => {
-        if (socket.readyState === 1) socket.send(JSON.stringify(message))
-      },
-    }
+    const wire = makeWire(socket)
+    const { events } = wire
     let open = false
     const ready = () => {
       if (open) return
       open = true
       resolve(wire)
     }
-    signal?.addEventListener('abort', () => socket.close(), { once: true })
+    const refuse = () =>
+      reject(new Error(`The realtime session could not connect to ${url.split('?')[0]}`))
     socket.addEventListener('open', () => setup(wire, ready))
     socket.addEventListener('error', () => {
-      if (!open) reject(new Error(`The realtime session could not connect to ${url.split('?')[0]}`))
+      if (!open) refuse()
       else events.emit({ type: 'error', message: 'The realtime connection failed' })
     })
     socket.addEventListener('close', () => {
-      if (!open) reject(new Error(`The realtime session could not connect to ${url.split('?')[0]}`))
+      if (!open) refuse()
       events.emit({ type: 'close' })
       events.clear()
     })
-    socket.addEventListener('message', event => {
-      messageText(event.data, text => {
-        let message: unknown
-        try {
-          message = JSON.parse(text)
-        } catch {
-          return events.emit({
-            type: 'error',
-            message: 'The server sent a message that is not JSON',
-          })
-        }
-        if (isRecord(message)) handle(message, wire, ready)
-      })
-    })
+    socket.addEventListener('message', event =>
+      readMessage(event.data, events, message => handle(message, wire, ready)),
+    )
+    onAbort(signal, () => socket.close())
   })
 }
 
@@ -207,33 +230,37 @@ export function openAISessionUpdate(
   }
 }
 
+const transcript = (role: 'user' | 'assistant', text: unknown, final: boolean): RealtimeEvent => ({
+  type: 'transcript',
+  role,
+  text: str(text),
+  final,
+})
+
+function openAIError(error: unknown): RealtimeEvent | null {
+  if (!isRecord(error)) return { type: 'error', message: 'The server sent an error' }
+  // The server cancelled the answer itself before our `response.cancel` came.
+  if (error['code'] === 'response_cancel_not_active') return null
+  return { type: 'error', message: str(error['message']) }
+}
+
 /** The events of OpenAI Realtime that WebSocket and WebRTC map the same way. */
 export function openAIEvent(message: Json): RealtimeEvent | null {
   switch (message['type']) {
     case 'input_audio_buffer.speech_stopped':
       return { type: 'speech-stopped' }
     case 'conversation.item.input_audio_transcription.delta':
-      return { type: 'transcript', role: 'user', text: str(message['delta']), final: false }
+      return transcript('user', message['delta'], false)
     case 'conversation.item.input_audio_transcription.completed':
-      return { type: 'transcript', role: 'user', text: str(message['transcript']), final: true }
+      return transcript('user', message['transcript'], true)
     case 'response.output_audio_transcript.delta':
     case 'response.audio_transcript.delta':
-      return { type: 'transcript', role: 'assistant', text: str(message['delta']), final: false }
+      return transcript('assistant', message['delta'], false)
     case 'response.output_audio_transcript.done':
     case 'response.audio_transcript.done':
-      return {
-        type: 'transcript',
-        role: 'assistant',
-        text: str(message['transcript']),
-        final: true,
-      }
-    case 'error': {
-      const error = message['error']
-      return {
-        type: 'error',
-        message: isRecord(error) ? str(error['message']) : 'The server sent an error',
-      }
-    }
+      return transcript('assistant', message['transcript'], true)
+    case 'error':
+      return openAIError(message['error'])
     default:
       return null
   }
@@ -263,78 +290,98 @@ export interface OpenAIRealtimeOptions extends OpenAISessionOptions {
 
 const OPENAI_RATE = 24000
 
+/** The answer of one OpenAI session: what the server sent of it, and how to interrupt it. */
+class OpenAIAnswer {
+  /** The server makes the answer now, between response.created and response.done. */
+  active = false
+  /** The item of the answer audio, and the milliseconds of audio that came for it. */
+  #item: string | null = null
+  #receivedMs = 0
+  /** The item that the user interrupted. The server can still send some of its audio. */
+  #cutItem: string | null = null
+  readonly #wire: Wire
+  readonly #playedMs: (() => number) | undefined
+
+  constructor(wire: Wire, playedMs: (() => number) | undefined) {
+    this.#wire = wire
+    this.#playedMs = playedMs
+  }
+
+  interrupt(): void {
+    if (this.#item === null) return
+    if (this.active) this.#wire.send({ type: 'response.cancel' })
+    this.#wire.send({
+      type: 'conversation.item.truncate',
+      item_id: this.#item,
+      content_index: 0,
+      audio_end_ms: Math.round(Math.min(this.#playedMs?.() ?? this.#receivedMs, this.#receivedMs)),
+    })
+    this.#cutItem = this.#item
+    this.#item = null
+    this.#receivedMs = 0
+    this.active = false
+    this.#wire.events.emit({ type: 'interrupted' })
+  }
+
+  audio(message: Json): void {
+    const item = str(message['item_id'])
+    if (item !== '' && item === this.#cutItem) return
+    const pcm = decodePcm16(str(message['delta']))
+    if (item !== this.#item) {
+      this.#item = item
+      this.#receivedMs = 0
+    }
+    this.#receivedMs += (pcm.length / OPENAI_RATE) * 1000
+    this.#wire.events.emit({ type: 'audio', pcm, sampleRate: OPENAI_RATE })
+  }
+}
+
+function handleOpenAI(message: Json, { events }: Wire, answer: OpenAIAnswer): void {
+  switch (message['type']) {
+    case 'input_audio_buffer.speech_started':
+      events.emit({ type: 'speech-started' })
+      return answer.interrupt()
+    case 'response.created':
+      answer.active = true
+      return
+    case 'response.output_audio.delta':
+    case 'response.audio.delta':
+      return answer.audio(message)
+    case 'response.done':
+      answer.active = false
+      return events.emit({ type: 'response-done' })
+    default: {
+      const event = openAIEvent(message)
+      if (event) events.emit(event)
+    }
+  }
+}
+
 /** OpenAI Realtime over a WebSocket, with server voice detection and barge-in. */
 export function openAIRealtime(options: OpenAIRealtimeOptions): RealtimeVoice {
   const model = options.model ?? 'gpt-realtime'
   const url = options.url ?? `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(model)}`
   return {
     async connect({ signal, playedMs } = {}) {
-      /** The answer that the server makes now, between response.created and response.done. */
-      let responseActive = false
-      /** The item of the answer audio, and the milliseconds of audio that came for it. */
-      let audioItem: string | null = null
-      let receivedMs = 0
-
-      const interrupt = (wire: Wire) => {
-        if (audioItem === null) return
-        if (responseActive) wire.send({ type: 'response.cancel' })
-        wire.send({
-          type: 'conversation.item.truncate',
-          item_id: audioItem,
-          content_index: 0,
-          audio_end_ms: Math.round(Math.min(playedMs?.() ?? receivedMs, receivedMs)),
-        })
-        audioItem = null
-        receivedMs = 0
-        responseActive = false
-        wire.events.emit({ type: 'interrupted' })
-      }
-
-      const wire = await openSocket(
-        options.socket ?? browserSocket,
+      let answer: OpenAIAnswer | null = null
+      const answerOf = (wire: Wire) => (answer ??= new OpenAIAnswer(wire, playedMs))
+      const wire = await openSocket({
+        factory: options.socket,
         url,
-        ['realtime', `openai-insecure-api-key.${options.apiKey}`],
+        protocols: ['realtime', `openai-insecure-api-key.${options.apiKey}`],
         signal,
-        (wire, ready) => {
+        setup: (wire, ready) => {
           ready()
           wire.send(openAISessionUpdate(options, { type: 'audio/pcm', rate: OPENAI_RATE }))
         },
-        (message, wire) => {
-          const emit = (event: RealtimeEvent) => wire.events.emit(event)
-          switch (message['type']) {
-            case 'input_audio_buffer.speech_started':
-              emit({ type: 'speech-started' })
-              return interrupt(wire)
-            case 'response.created':
-              responseActive = true
-              return
-            case 'response.output_audio.delta':
-            case 'response.audio.delta': {
-              const pcm = decodePcm16(str(message['delta']))
-              const item = str(message['item_id'])
-              if (item !== audioItem) {
-                audioItem = item
-                receivedMs = 0
-              }
-              receivedMs += (pcm.length / OPENAI_RATE) * 1000
-              return emit({ type: 'audio', pcm, sampleRate: OPENAI_RATE })
-            }
-            case 'response.done':
-              responseActive = false
-              return emit({ type: 'response-done' })
-            default: {
-              const event = openAIEvent(message)
-              if (event) emit(event)
-            }
-          }
-        },
-      )
+        handle: (message, wire) => handleOpenAI(message, wire, answerOf(wire)),
+      })
       return {
         inputRate: OPENAI_RATE,
         on: listener => wire.events.add(listener),
         sendAudio: pcm => wire.send({ type: 'input_audio_buffer.append', audio: encodePcm16(pcm) }),
         sendText: text => openAIText(text).forEach(message => wire.send(message)),
-        interrupt: () => interrupt(wire),
+        interrupt: () => answerOf(wire).interrupt(),
         close: () => wire.socket.close(),
       }
     },
@@ -366,66 +413,98 @@ function sampleRate(mimeType: string): number {
   return match ? Number(match[1]) : GEMINI_OUTPUT_RATE
 }
 
+/** The first message of a Gemini Live session. */
+function geminiSetup({ voice, instructions }: GeminiLiveOptions, model: string): Json {
+  return {
+    setup: {
+      model,
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        ...(voice && {
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+        }),
+      },
+      ...(instructions && { systemInstruction: { parts: [{ text: instructions }] } }),
+      inputAudioTranscription: {},
+      outputAudioTranscription: {},
+    },
+  }
+}
+
+/** The audio data of the parts of a model turn. */
+function audioParts(turn: unknown): Json[] {
+  const parts: unknown[] = isRecord(turn) && Array.isArray(turn['parts']) ? turn['parts'] : []
+  return parts
+    .map(part => (isRecord(part) ? part['inlineData'] : null))
+    .filter(isRecord)
+    .filter(data => str(data['mimeType']).startsWith('audio/pcm'))
+}
+
+/** The turn of the model in one Gemini session. */
+class GeminiTurn {
+  /** The model sends the audio of a turn now. */
+  #active = false
+  /** The user interrupted the turn from the client: the server still sends its audio. */
+  #muted = false
+
+  interrupt(): void {
+    this.#muted = this.#active
+  }
+
+  #end(): void {
+    this.#active = false
+    this.#muted = false
+  }
+
+  #audio(turn: unknown, events: Listeners<RealtimeEvent>): void {
+    for (const data of audioParts(turn)) {
+      this.#active = true
+      if (this.#muted) continue
+      events.emit({
+        type: 'audio',
+        pcm: decodePcm16(str(data['data'])),
+        sampleRate: sampleRate(str(data['mimeType'])),
+      })
+    }
+  }
+
+  /** Maps the content that the server sent. */
+  content(content: Json, events: Listeners<RealtimeEvent>): void {
+    const input = content['inputTranscription']
+    if (isRecord(input)) events.emit(transcript('user', input['text'], false))
+    this.#audio(content['modelTurn'], events)
+    const output = content['outputTranscription']
+    if (isRecord(output)) events.emit(transcript('assistant', output['text'], false))
+    if (content['interrupted'] === true) {
+      this.#end()
+      events.emit({ type: 'speech-started' })
+      events.emit({ type: 'interrupted' })
+    }
+    if (content['turnComplete'] === true) {
+      this.#end()
+      events.emit({ type: 'response-done' })
+    }
+  }
+}
+
 /** Gemini Live over a WebSocket. The server detects barge-in and sends `interrupted`. */
 export function geminiLive(options: GeminiLiveOptions): RealtimeVoice {
   const url = options.url ?? `${GEMINI_URL}?key=${encodeURIComponent(options.apiKey ?? '')}`
   const model = options.model ?? 'models/gemini-live-2.5-flash-preview'
   return {
     async connect({ signal } = {}) {
-      const wire = await openSocket(
-        options.socket ?? browserSocket,
+      const turn = new GeminiTurn()
+      const wire = await openSocket({
+        factory: options.socket,
         url,
-        undefined,
         signal,
-        wire => {
-          wire.send({
-            setup: {
-              model,
-              generationConfig: {
-                responseModalities: ['AUDIO'],
-                ...(options.voice && {
-                  speechConfig: {
-                    voiceConfig: { prebuiltVoiceConfig: { voiceName: options.voice } },
-                  },
-                }),
-              },
-              ...(options.instructions && {
-                systemInstruction: { parts: [{ text: options.instructions }] },
-              }),
-              inputAudioTranscription: {},
-              outputAudioTranscription: {},
-            },
-          })
-        },
-        (message, wire, ready) => {
+        setup: wire => wire.send(geminiSetup(options, model)),
+        handle: (message, wire, ready) => {
           if ('setupComplete' in message) return ready()
-          const emit = (event: RealtimeEvent) => wire.events.emit(event)
           const content = message['serverContent']
-          if (!isRecord(content)) return
-          const input = content['inputTranscription']
-          if (isRecord(input))
-            emit({ type: 'transcript', role: 'user', text: str(input['text']), final: false })
-          const turn = content['modelTurn']
-          const parts = isRecord(turn) && Array.isArray(turn['parts']) ? turn['parts'] : []
-          for (const part of parts) {
-            const data = isRecord(part) ? part['inlineData'] : null
-            if (!isRecord(data) || !str(data['mimeType']).startsWith('audio/pcm')) continue
-            emit({
-              type: 'audio',
-              pcm: decodePcm16(str(data['data'])),
-              sampleRate: sampleRate(str(data['mimeType'])),
-            })
-          }
-          const output = content['outputTranscription']
-          if (isRecord(output))
-            emit({ type: 'transcript', role: 'assistant', text: str(output['text']), final: false })
-          if (content['interrupted'] === true) {
-            emit({ type: 'speech-started' })
-            emit({ type: 'interrupted' })
-          }
-          if (content['turnComplete'] === true) emit({ type: 'response-done' })
+          if (isRecord(content)) turn.content(content, wire.events)
         },
-      )
+      })
       return {
         inputRate: GEMINI_INPUT_RATE,
         on: listener => wire.events.add(listener),
@@ -439,7 +518,10 @@ export function geminiLive(options: GeminiLiveOptions): RealtimeVoice {
           wire.send({
             clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true },
           }),
-        interrupt: () => wire.events.emit({ type: 'interrupted' }),
+        interrupt: () => {
+          turn.interrupt()
+          wire.events.emit({ type: 'interrupted' })
+        },
         close: () => wire.socket.close(),
       }
     },

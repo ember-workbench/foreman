@@ -196,4 +196,95 @@ describe('openAIRealtimeWebRTC', () => {
     session.sendAudio(Int16Array.from([1, 2]))
     expect(pc.channel?.sent.length).toBe(sent)
   })
+
+  it('plays only the first remote track', async () => {
+    const { pc, remote, played, stopPlays, session } = await connect()
+    pc.remoteTrack(remote)
+    pc.remoteTrack(new FakeMediaStream())
+    expect(played).toEqual([remote])
+    session.close()
+    session.close()
+    expect(stopPlays).toEqual([remote])
+  })
+
+  it('sends nothing on a channel that closed, and gives one close', async () => {
+    const { pc, session, events } = await connect()
+    pc.channel?.close()
+    const sent = pc.channel?.sent.length
+    session.sendText('Hi')
+    session.close()
+    expect(pc.channel?.sent).toHaveLength(sent ?? -1)
+    expect(types(events)).toEqual(['close'])
+  })
+
+  it('cancels no answer before the server makes one', async () => {
+    const { pc, session } = await connect()
+    pc.channel?.receive({ type: 'session.created' })
+    session.interrupt()
+    expect(pc.channel?.sentJson().slice(1)).toEqual([{ type: 'output_audio_buffer.clear' }])
+  })
+
+  it('stops the microphone when the browser has no WebRTC', async () => {
+    const microphone = new FakeMediaStream()
+    const voice = openAIRealtimeWebRTC({
+      apiKey: 'ek_123',
+      getUserMedia: async () => microphone,
+      peerConnection: () => {
+        throw new Error('WebRTC is off')
+      },
+    })
+    await expect(voice.connect()).rejects.toThrow('WebRTC is off')
+    expect(microphone.stopped).toBe(true)
+  })
+
+  it('stops the microphone and closes the call when the level of the microphone fails', async () => {
+    const connections = FakePeerConnection.connections()
+    const microphone = new FakeMediaStream()
+    const voice = openAIRealtimeWebRTC({
+      apiKey: 'ek_123',
+      getUserMedia: async () => microphone,
+      peerConnection: connections.factory,
+      analyse: () => {
+        throw new Error('No audio context')
+      },
+    })
+    await expect(voice.connect()).rejects.toThrow('No audio context')
+    expect(microphone.stopped).toBe(true)
+    expect(connections.last?.closed).toBe(true)
+  })
+
+  it('fails when the signal aborts while the data channel opens', async () => {
+    const { voice, connections, microphone } = setup()
+    const abort = new AbortController()
+    const pending = voice.connect({ signal: abort.signal })
+    const pc = await connections.next()
+    await pc.answered()
+    abort.abort(new Error('The user left'))
+    await expect(pending).rejects.toThrow('The user left')
+    expect(pc.closed).toBe(true)
+    expect(microphone.stopped).toBe(true)
+  })
+
+  it('makes no offer when the signal aborted before the connect', async () => {
+    const { voice, connections, fetch, microphone } = setup()
+    const pending = voice.connect({ signal: AbortSignal.abort(new Error('Too late')) })
+    await expect(pending).rejects.toThrow('Too late')
+    expect(connections.last?.calls).not.toContain('createOffer')
+    expect(fetch.requests).toEqual([])
+    expect(microphone.stopped).toBe(true)
+  })
+
+  it('gives close when the signal aborts an open call', async () => {
+    const { voice, connections } = setup()
+    const abort = new AbortController()
+    const pending = voice.connect({ signal: abort.signal })
+    const pc = await connections.next()
+    await pc.answered()
+    pc.channel?.open()
+    const session = await pending
+    const events: RealtimeEvent[] = []
+    session.on(event => events.push(event))
+    abort.abort()
+    expect(types(events)).toEqual(['close'])
+  })
 })
