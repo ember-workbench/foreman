@@ -19,6 +19,12 @@ overrides:
   '@switchyard-ts/graph': 0.6.0
   '@switchyard-ts/test': 0.6.0
   '@switchyard-ts/harnessed': 0.6.0
+  # One copy of Harnessed for Foreman and Jig. Jig 0.2.0 asks for ^0.10.0. From 0.11.0, each
+  # passed `.should` check is a QUnit assertion, so a test with no check fails.
+  '@harnessed-ts/core': 0.11.0
+  '@harnessed-ts/dom': 0.11.0
+  '@harnessed-ts/mock': 0.11.0
+  '@harnessed-ts/should': 0.11.0
 
 # ember-repl (a Kolay dependency, used by docs-app) is a v2 addon with no addon-main file,
 # which the classic-compat build requires. The patch adds the standard shim.

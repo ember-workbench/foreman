@@ -27,6 +27,18 @@ export function value<T>(read: () => T | Promise<T>): ValueHarness<T> {
   return new ValueHarness(ember(), read)
 }
 
+/**
+ * Runs one case of a contract suite, and checks that it passes. A case gives nothing when it
+ * passes, and throws the check that failed.
+ */
+export async function passes(run: () => Promise<void>): Promise<void> {
+  const outcome = await run().then(
+    () => 'passed',
+    (error: unknown) => String(error),
+  )
+  await value(() => outcome).read.should.equal('passed')
+}
+
 /** The events and the result of one agent turn. */
 export interface TurnRun {
   events: AgentEvent[]

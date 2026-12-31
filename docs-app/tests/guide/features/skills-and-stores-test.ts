@@ -6,7 +6,7 @@ import { activateSkills, activeSkillsText, loadSkillRunner, skillIndex } from '@
 import { cursorRule } from '@foreman-ts/skills/cursor'
 import { skillStoreContract } from '@foreman-ts/skills/contract'
 import { indexedDbSkillStore, memorySkillStore } from '@foreman-ts/store-browser'
-import { value } from 'docs-app/tests/helpers/values'
+import { passes, value } from 'docs-app/tests/helpers/values'
 
 const pdfForms = parseSkill({
   name: 'pdf-forms',
@@ -75,6 +75,6 @@ module('Guide | features/skills-and-stores', function () {
 
 module('Guide | features/skills-and-stores | the store contract', function () {
   const create = async (seed: Parameters<typeof memorySkillStore>[0]) => memorySkillStore(seed)
-  const it = (name: string, run: () => Promise<void>) => test(name, run)
+  const it = (name: string, run: () => Promise<void>) => test(name, () => passes(run))
   for (const c of skillStoreContract({ writable: true, versions: true, create })) it(c.name, c.run)
 })

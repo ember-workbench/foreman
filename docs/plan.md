@@ -551,3 +551,7 @@ add `ember-workbench/foreman:~/dev/foreman` to `repos.txt` of the `release-workb
 - 2026-12-26 (ADR 0075): the site and the guide have the shared look of the Workbench: the dark
   page, the shared header, footer and search. The site has no light theme and no theme button.
   `guide/demo` has the header and the footer when it is not in the frame of the site.
+- 2026-12-31 (adds to ADR 0012): `@harnessed-ts/*` is 0.11.0 in the tests, and
+  `pnpm-workspace.yaml` overrides each package to one copy, because Jig 0.2.0 asks for ^0.10.0.
+  From this version, a passed `.should` check is a QUnit assertion. So the test helpers do not
+  accept a test with no check any more. The range of `@foreman-ts/test-support` does not change.
