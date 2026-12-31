@@ -134,6 +134,8 @@ class RuntimeTest < Minitest::Test
     @runtime.wait
     call = @resources.list("tool-call", { "turn" => turn["id"] }).first
     assert_equal "denied", call["attributes"]["state"]
+    denied = @events.select { |event| event["event"] == "deny" }.map { |event| event["args"] }
+    assert_equal [["Not now"]], denied
     assert_equal "done", @resources.find("turn", turn["id"])["attributes"]["state"]
   end
 

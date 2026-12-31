@@ -235,8 +235,9 @@ class ApiTest < Minitest::Test
   def test_only_the_server_makes_tool_calls_and_approvals
     status, _, json = create("tool-call", { "name" => "echo" })
     assert_equal [422, "/data/type"], [status, json["errors"][0]["source"]["pointer"]]
-    status, = create("approval", {})
-    assert_equal 422, status
+    # The attributes are the ones that the server gives, so only the type is wrong.
+    status, _, json = create("approval", { "kind" => "approval", "prompt" => "Run it?" })
+    assert_equal [422, "/data/type"], [status, json["errors"][0]["source"]["pointer"]]
   end
 
   def server_approval

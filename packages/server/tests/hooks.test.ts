@@ -41,9 +41,10 @@ describe('hooks', () => {
       },
       runTurn: fakeRunner(new FakeProvider([FakeProvider.text('Hi')])),
     })
+    // The server calls the hooks in this order, so a call of `off` comes before the call of `done`.
     for (const [name, event, enabled] of [
-      ['done', 'notification.run-done', true],
       ['off', 'notification', false],
+      ['done', 'notification.run-done', true],
     ] as const)
       expect(
         (

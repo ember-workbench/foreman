@@ -35,6 +35,17 @@ class VaultTest < Minitest::Test
     assert_equal [], vault.store.list
   end
 
+  def test_each_secret_and_each_data_key_has_a_new_iv
+    vault = H::Vault.new(key: KEY)
+    ivs = %w[a b].flat_map do |name|
+      vault.put(name, "same")
+      sealed = JSON.parse(vault.store.get(name))
+      [sealed["iv"], JSON.parse(sealed["key"])["iv"]]
+    end
+    assert_equal [12] * 4, ivs.map { |iv| iv.unpack1("m0").bytesize }
+    assert_equal 4, ivs.uniq.size
+  end
+
   def test_a_kms_hook_wraps_the_data_key
     kms = Object.new
     def kms.wrap(key) = [key.reverse].pack("m0")

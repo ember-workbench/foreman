@@ -192,7 +192,10 @@ class ApiTest(unittest.TestCase):
     def test_only_the_server_makes_tool_calls_and_approvals(self):
         status, _, data = self.create("tool-call", {"name": "echo"})
         self.assertEqual((422, "/data/type"), (status, self.pointer(data)))
-        self.assertEqual(422, self.create("approval", {})[0])
+        # The attributes are the ones that the server gives, so only the type is wrong.
+        status, _, data = self.create("approval", {"kind": "approval", "prompt": "Run it?"})
+        self.assertEqual(422, status)
+        self.assertEqual("/data/type", self.pointer(data))
 
     def server_approval(self):
         session = self.create("session", {"mode": "strict"})[2]["data"]["id"]

@@ -23,12 +23,19 @@ describe('Vault', () => {
     expect(await new Vault({ key }).reveal('missing')).toBeNull()
   })
 
-  it('uses a new IV for each secret', async () => {
+  it('uses a new IV for each secret and for each data key', async () => {
     const store = new MemoryVaultStore()
     const vault = new Vault({ key, store })
+    /** The IV of the secret, and the IV of its wrapped data key. */
+    const ivsOf = async (name: string) => {
+      const sealed = JSON.parse((await store.get(name)) ?? '{}') as { iv: string; key: string }
+      return [sealed.iv, (JSON.parse(sealed.key) as { iv: string }).iv]
+    }
     await vault.put('a', 'same')
     await vault.put('b', 'same')
-    expect(await store.get('a')).not.toBe(await store.get('b'))
+    const ivs = [...(await ivsOf('a')), ...(await ivsOf('b'))]
+    expect(ivs.map(iv => Buffer.from(iv, 'base64').byteLength)).toEqual([12, 12, 12, 12])
+    expect(new Set(ivs).size).toBe(4)
   })
 
   it('refuses a sealed value that was changed', async () => {

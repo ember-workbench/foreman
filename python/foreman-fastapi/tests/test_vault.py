@@ -37,6 +37,16 @@ class VaultTest(unittest.TestCase):
         self.assertTrue(vault.delete("openai"))
         self.assertIsNone(vault.reveal("openai"))
 
+    def test_each_secret_and_each_data_key_has_a_new_iv(self):
+        vault = Vault(key=KEY)
+        ivs = []
+        for name in ("a", "b"):
+            vault.put(name, "same")
+            sealed = json.loads(vault.store.get(name))
+            ivs += [sealed["iv"], json.loads(sealed["key"])["iv"]]
+        self.assertEqual([12] * 4, [len(base64.b64decode(iv)) for iv in ivs])
+        self.assertEqual(4, len(set(ivs)))
+
     def test_resolve_takes_vault_and_env_references(self):
         vault = Vault(key=KEY, env={"KEY": "from-env"})
         vault.put("a", "from-vault")
