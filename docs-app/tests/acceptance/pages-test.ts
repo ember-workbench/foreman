@@ -43,8 +43,10 @@ module('Acceptance | guide pages', function (hooks) {
     await visit('/getting-started/installation.md')
     await pageTitle()
     const search = (name: string) => ForemanHarness.at(ember(), role('link', { name }))
-    await search('Search this site and the Workbench').self.waitFor('visible')
-    await search('Search all the tools').self.waitFor('visible')
+    for (const name of ['Search this site and the Workbench', 'Search all the tools']) {
+      await search(name).self.waitFor('visible')
+      await search(name).should.not.be.absent()
+    }
   })
 
   test('the guide starts at the introduction', async function () {

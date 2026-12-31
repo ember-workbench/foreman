@@ -94,9 +94,14 @@ class BrokerTest(unittest.TestCase):
         broker = MemoryBroker()
         first, second = DovetailServer(broker=broker), DovetailServer(broker=broker)
         first.publish("note:1", {"data": {"type": "note", "id": "1"}})
-        _, wire = join(second, "note:1")
-        self.assertEqual(1, len(second._feeds["note:1"]["log"]))
-        self.assertIsNone(wire.take())
+        wire = Wire()
+        connection = second.connect(wire)
+        connection.receive(_hello())
+        connection.receive(json.dumps({"type": "join", "id": "j1", "room": "note:1", "since": "c0"}))
+        self.assertEqual(["welcome", "ack", "feed"], [frame["type"] for frame in wire.frames])
+        _, ack, feed = wire.frames
+        self.assertEqual(("c1", "c1"), (ack["cursor"], feed["cursor"]))
+        self.assertEqual({"type": "note", "id": "1"}, feed["ops"][0]["document"]["data"])
 
 
 class FakeConnection:

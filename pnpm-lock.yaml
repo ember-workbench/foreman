@@ -12,6 +12,10 @@ overrides:
   '@switchyard-ts/graph': 0.6.0
   '@switchyard-ts/test': 0.6.0
   '@switchyard-ts/harnessed': 0.6.0
+  '@harnessed-ts/core': 0.11.0
+  '@harnessed-ts/dom': 0.11.0
+  '@harnessed-ts/mock': 0.11.0
+  '@harnessed-ts/should': 0.11.0
 
 packageExtensionsChecksum: sha256-ar1TdysYi81PR7Qh/mHUMz/2UK11qCSawCkwnx+GO88=
 
@@ -76,14 +80,14 @@ importers:
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.16.0)
       '@harnessed-ts/core':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+        specifier: 0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
       '@harnessed-ts/dom':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(@testing-library/user-event@14.6.14(@testing-library/dom@10.4.2))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
+        specifier: 0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(@testing-library/user-event@14.6.14(@testing-library/dom@10.4.2))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
       '@harnessed-ts/should':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+        specifier: 0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.23)
@@ -346,17 +350,17 @@ importers:
         specifier: ^1.9.0
         version: 1.11.1
       '@harnessed-ts/core':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+        specifier: 0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
       '@harnessed-ts/ember':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@ember/test-helpers@5.8.1(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
+        specifier: ^0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@ember/test-helpers@5.8.1(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
       '@harnessed-ts/qunit':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(qunit@2.26.0)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
+        specifier: ^0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(qunit@2.26.0)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
       '@harnessed-ts/should':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+        specifier: 0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
       '@rollup/plugin-babel':
         specifier: ^7.1.0
         version: 7.2.0(@babel/core@7.29.17)(rollup@4.69.3)
@@ -1219,11 +1223,11 @@ importers:
         specifier: workspace:*
         version: link:../protocol
       '@harnessed-ts/core':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+        specifier: 0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
       '@harnessed-ts/should':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+        specifier: 0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
     devDependencies:
       tsup:
         specifier: ^8.5.1
@@ -1377,26 +1381,26 @@ importers:
         specifier: ^1.9.0
         version: 1.11.1
       '@harnessed-ts/core':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+        specifier: 0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
       '@harnessed-ts/dom':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(@testing-library/user-event@14.6.14(@testing-library/dom@10.4.2))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
+        specifier: 0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(@testing-library/user-event@14.6.14(@testing-library/dom@10.4.2))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
       '@harnessed-ts/ember':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@ember/test-helpers@5.8.1(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
+        specifier: ^0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@ember/test-helpers@5.8.1(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
       '@harnessed-ts/qunit':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(qunit@2.26.0)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
+        specifier: ^0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(qunit@2.26.0)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
       '@harnessed-ts/should':
-        specifier: ^0.10.0
-        version: 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+        specifier: 0.11.0
+        version: 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
       '@jig-ts/ember':
         specifier: ^0.2.0
         version: 0.2.0(@babel/core@7.29.17)(@glimmer/component@2.2.1)(@real-enums/core@2.3.0)(ember-resources@7.1.0(@glimmer/component@2.2.1)(@glint/template@1.11.1))(ember-source@7.3.1(@glimmer/component@2.2.1))
       '@jig-ts/harnessed':
         specifier: ^0.2.0
-        version: 0.2.0(34ba422ff8a8ef6dc5641083e5009c36)
+        version: 0.2.0(87384249d38374c69cc0aecd0553fcf9)
       '@jig-ts/test':
         specifier: ^0.2.0
         version: 0.2.0(@ember/test-helpers@5.8.1(@babel/core@7.29.17))(@jig-ts/ember@0.2.0(@babel/core@7.29.17)(@glimmer/component@2.2.1)(@real-enums/core@2.3.0)(ember-resources@7.1.0(@glimmer/component@2.2.1)(@glint/template@1.11.1))(ember-source@7.3.1(@glimmer/component@2.2.1)))(@real-enums/core@2.3.0)(ember-qunit@9.2.1(@ember/test-helpers@5.8.1(@babel/core@7.29.17))(qunit@2.26.0))(qunit@2.26.0)
@@ -2980,8 +2984,8 @@ packages:
   '@glint/template@1.11.1':
     resolution: {integrity: sha512-E6jqIzkgeM0wq0dRHstf0UXx68DSmK+xozh0E6JsorHLdcu+1tDW7T+Espun2zeWjBQxnUH0F6Hn7IF3CmmyGg==}
 
-  '@harnessed-ts/core@0.10.0':
-    resolution: {integrity: sha512-wTe2i68mVcXblC1G31C5yLK0siY9TId4Xpg8Z7mkXX25mIvPg+ijbF4zt0OuLGO4+AaM7GZ+e3/HqBlIBEJpTw==}
+  '@harnessed-ts/core@0.11.0':
+    resolution: {integrity: sha512-UxqUeU9tpX3ofd1rsMHT0w8RC7Riy7ewQzYjcj35TlyntUDSyInbIFBdR3KQUDch+Pbj9x/+y2qhioaRaLlF8g==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@babel/core': '>=7.24.0 <8'
@@ -3007,8 +3011,8 @@ packages:
       typescript:
         optional: true
 
-  '@harnessed-ts/dom@0.10.0':
-    resolution: {integrity: sha512-RoWZ4DsU8nW0lQyJk1MNamUM5WODUc3aXzAL01qQCasm51c6NrRK0IpKvqMydyDmv2GCvQ8gHZoBfvlsYvTl5Q==}
+  '@harnessed-ts/dom@0.11.0':
+    resolution: {integrity: sha512-O8DiiniUzOYGcju7RvIsl3DFPnv+/8PkHyTB2koelcrf8kVJE2ZwbnVul6wR/FDl/mVCb7uVsWBMpQ0VD0jHDg==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@mswjs/interceptors': '>=0.39'
@@ -3024,8 +3028,8 @@ packages:
       vitest:
         optional: true
 
-  '@harnessed-ts/ember@0.10.0':
-    resolution: {integrity: sha512-Oy4V6gbr7A1aLUyuYr5srkPwAEnzuiV/TIB20mP6Nqcis90VeI8FPv1grQrUPEcQWxw4yDWBTT1CxWwhMTKJQA==}
+  '@harnessed-ts/ember@0.11.0':
+    resolution: {integrity: sha512-dvsQZPiwEkKz0XOs6Ih3HqkHmlkWx7RPfmnM9B7ZEkzYUk7Wnj1JPeDf1uIKNpJvqAl4Ub9LXavjworatMtCQA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@ember/test-helpers': '>=5'
@@ -3035,8 +3039,8 @@ packages:
       '@mswjs/interceptors':
         optional: true
 
-  '@harnessed-ts/mock@0.10.0':
-    resolution: {integrity: sha512-TW2x0jVlKEQUEH7awMg7Q32oYdYQ+fBsEL2rmM3dGNoSDs+V4IK9MEUh7rqAJpOGtUE7icczLBX+8z/aO6F4tg==}
+  '@harnessed-ts/mock@0.11.0':
+    resolution: {integrity: sha512-XWpfTZ4lv6Gn1Czgrg+pWUVL7YxitXEFOxG5NujWo7rocMHTMP9Oorl09cqXHEzf89wktsuZKd1w/0M3EAT6Pg==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@mswjs/interceptors': '>=0.39'
@@ -3050,20 +3054,20 @@ packages:
       vitest:
         optional: true
 
-  '@harnessed-ts/qunit@0.10.0':
-    resolution: {integrity: sha512-QW8NgxTpf2rW+LjF/ieN1Ohy4Hz6g0eLb7yWq6Wqxt9Z5Ig1Zo2aTxWQy7KU/n6ANO4opUGoOuMb4LUAE29y/g==}
+  '@harnessed-ts/qunit@0.11.0':
+    resolution: {integrity: sha512-qeHGRwSx5xJDnXK/gZj9Cc5vrqRcisFviaCK0piM1oma3oAnvX/7Q4T9eqGixkixc/V3z5kK56Cy3F4Nl9zivA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       qunit: '>=2.19'
 
-  '@harnessed-ts/resolve@0.10.0':
-    resolution: {integrity: sha512-t37qM8Lzl1KZkwIActz5Q5zPDOslvBXFcejv0oaUwDFJkijTcAhrv+FlYc5ga5fob703SrH4SmIzUxuHZr8YLw==}
+  '@harnessed-ts/resolve@0.11.0':
+    resolution: {integrity: sha512-VS1YA3sBuUJ9sj4EQ15kgmFuqnyGqiW/UuXpdYE2H+PExSGubuzIGCLgbvTl7HM3DbWJ2RlKkvOSnMHJFr4gIA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@testing-library/dom': '>=10'
 
-  '@harnessed-ts/should@0.10.0':
-    resolution: {integrity: sha512-xrCD4Z2qeSWq3cPfKYocwzr7olXhFkaGOlxa8wSID4ULwv65zZS8QfmgijBGuLt70CGAzGvjrFv/wJKpSKOixA==}
+  '@harnessed-ts/should@0.11.0':
+    resolution: {integrity: sha512-F9xM/sCBP368d99DGfo0nqyWm1yCc7ju2FeK46LVt3dxu9gLvto1xnDvIoppItBnaz8JYdoJRiG3am39viH1PA==}
     engines: {node: '>=22.12.0'}
 
   '@hono/node-server@2.1.11':
@@ -3417,7 +3421,7 @@ packages:
     resolution: {integrity: sha512-o4ZIVh+Ote+7xLKv6Zed7Wl9IzEpgEXzJ3UyggXg5j5AgTF2w2kPpgN2dvwD4YJSl39VnHAQv/f1mIhV5xpH5g==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
-      '@harnessed-ts/mock': ^0.10.0
+      '@harnessed-ts/mock': 0.11.0
       '@jig-ts/ember': ^0.2.0
       '@mswjs/interceptors': '>=0.45.0'
     peerDependenciesMeta:
@@ -10882,9 +10886,9 @@ snapshots:
   '@dovetail-ts/test-support@1.0.1(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(@testing-library/user-event@14.6.14(@testing-library/dom@10.4.2))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))':
     dependencies:
       '@dovetail-ts/protocol': 1.0.1
-      '@harnessed-ts/core': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
-      '@harnessed-ts/dom': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(@testing-library/user-event@14.6.14(@testing-library/dom@10.4.2))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
-      '@harnessed-ts/should': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+      '@harnessed-ts/core': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+      '@harnessed-ts/dom': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(@testing-library/user-event@14.6.14(@testing-library/dom@10.4.2))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
+      '@harnessed-ts/should': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
       fake-indexeddb: 6.2.8
     transitivePeerDependencies:
       - '@babel/core'
@@ -11594,7 +11598,7 @@ snapshots:
 
   '@glint/template@1.11.1': {}
 
-  '@harnessed-ts/core@0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)':
+  '@harnessed-ts/core@0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)':
     optionalDependencies:
       '@babel/core': 7.29.17
       '@babel/plugin-proposal-decorators': 7.29.17(@babel/core@7.29.17)
@@ -11603,11 +11607,11 @@ snapshots:
       esbuild: 0.27.7
       typescript: 6.0.3
 
-  '@harnessed-ts/dom@0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(@testing-library/user-event@14.6.14(@testing-library/dom@10.4.2))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))':
+  '@harnessed-ts/dom@0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(@testing-library/user-event@14.6.14(@testing-library/dom@10.4.2))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))':
     dependencies:
-      '@harnessed-ts/core': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
-      '@harnessed-ts/mock': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
-      '@harnessed-ts/resolve': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(esbuild@0.27.7)(typescript@6.0.3)
+      '@harnessed-ts/core': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+      '@harnessed-ts/mock': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
+      '@harnessed-ts/resolve': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(esbuild@0.27.7)(typescript@6.0.3)
       '@testing-library/dom': 10.4.2
       '@testing-library/user-event': 14.6.14(@testing-library/dom@10.4.2)
     optionalDependencies:
@@ -11622,12 +11626,12 @@ snapshots:
       - graphql
       - typescript
 
-  '@harnessed-ts/ember@0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@ember/test-helpers@5.8.1(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))':
+  '@harnessed-ts/ember@0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@ember/test-helpers@5.8.1(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))':
     dependencies:
       '@ember/test-helpers': 5.8.1(@babel/core@7.29.17)
-      '@harnessed-ts/core': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
-      '@harnessed-ts/mock': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
-      '@harnessed-ts/resolve': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(esbuild@0.27.7)(typescript@6.0.3)
+      '@harnessed-ts/core': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+      '@harnessed-ts/mock': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
+      '@harnessed-ts/resolve': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(esbuild@0.27.7)(typescript@6.0.3)
       '@testing-library/dom': 10.4.2
     transitivePeerDependencies:
       - '@babel/core'
@@ -11640,9 +11644,9 @@ snapshots:
       - typescript
       - vitest
 
-  '@harnessed-ts/mock@0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))':
+  '@harnessed-ts/mock@0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))':
     dependencies:
-      '@harnessed-ts/core': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+      '@harnessed-ts/core': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
     optionalDependencies:
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1))
     transitivePeerDependencies:
@@ -11654,10 +11658,10 @@ snapshots:
       - esbuild
       - typescript
 
-  '@harnessed-ts/qunit@0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(qunit@2.26.0)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))':
+  '@harnessed-ts/qunit@0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(qunit@2.26.0)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))':
     dependencies:
-      '@harnessed-ts/core': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
-      '@harnessed-ts/mock': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
+      '@harnessed-ts/core': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+      '@harnessed-ts/mock': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
       qunit: 2.26.0
     transitivePeerDependencies:
       - '@babel/core'
@@ -11671,9 +11675,9 @@ snapshots:
       - typescript
       - vitest
 
-  '@harnessed-ts/resolve@0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(esbuild@0.27.7)(typescript@6.0.3)':
+  '@harnessed-ts/resolve@0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(esbuild@0.27.7)(typescript@6.0.3)':
     dependencies:
-      '@harnessed-ts/core': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+      '@harnessed-ts/core': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
       '@testing-library/dom': 10.4.2
     transitivePeerDependencies:
       - '@babel/core'
@@ -11684,9 +11688,9 @@ snapshots:
       - esbuild
       - typescript
 
-  '@harnessed-ts/should@0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)':
+  '@harnessed-ts/should@0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)':
     dependencies:
-      '@harnessed-ts/core': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+      '@harnessed-ts/core': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
     transitivePeerDependencies:
       - '@babel/core'
       - '@babel/plugin-proposal-decorators'
@@ -12008,16 +12012,16 @@ snapshots:
       - '@real-enums/core'
       - ember-resources
 
-  '@jig-ts/harnessed@0.2.0(34ba422ff8a8ef6dc5641083e5009c36)':
+  '@jig-ts/harnessed@0.2.0(87384249d38374c69cc0aecd0553fcf9)':
     dependencies:
-      '@harnessed-ts/core': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
-      '@harnessed-ts/dom': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(@testing-library/user-event@14.6.14(@testing-library/dom@10.4.2))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
+      '@harnessed-ts/core': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)
+      '@harnessed-ts/dom': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(@testing-library/dom@10.4.2)(@testing-library/user-event@14.6.14(@testing-library/dom@10.4.2))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
       '@jig-ts/core': 0.2.0
       '@jig-ts/ember': 0.2.0(@babel/core@7.29.17)(@glimmer/component@2.2.1)(@real-enums/core@2.3.0)(ember-resources@7.1.0(@glimmer/component@2.2.1)(@glint/template@1.11.1))(ember-source@7.3.1(@glimmer/component@2.2.1))
       '@testing-library/dom': 10.4.2
       '@testing-library/user-event': 14.6.14(@testing-library/dom@10.4.2)
     optionalDependencies:
-      '@harnessed-ts/mock': 0.10.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
+      '@harnessed-ts/mock': 0.11.0(@babel/core@7.29.17)(@babel/plugin-proposal-decorators@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-class-static-block@7.29.17(@babel/core@7.29.17))(@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17))(esbuild@0.27.7)(typescript@6.0.3)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(terser@5.51.4)(yaml@2.9.1)))
     transitivePeerDependencies:
       - '@babel/core'
       - '@babel/plugin-proposal-decorators'

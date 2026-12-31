@@ -164,11 +164,14 @@ describe('the JSON:API of the Node server', () => {
     const call = await send(server, 'POST', '/foreman/tool-calls', {
       body: { data: { type: 'tool-call', attributes: { name: 'x', arguments: {} } } },
     })
-    expect(call.status).toBe(422)
+    // The attributes are the ones that the server gives, so only the type is wrong.
     const approval = await send(server, 'POST', '/foreman/approvals', {
-      body: { data: { type: 'approval', attributes: {} } },
+      body: { data: { type: 'approval', attributes: { kind: 'approval', prompt: 'Run it?' } } },
     })
-    expect(approval.status).toBe(422)
+    for (const sent of [call, approval]) {
+      expect(sent.status).toBe(422)
+      expect(sent.body).toMatchObject({ errors: [{ source: { pointer: '/data/type' } }] })
+    }
   })
 
   it('gives not-found for a relationship that the type does not have', async () => {

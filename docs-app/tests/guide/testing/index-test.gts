@@ -14,7 +14,7 @@ import { agentContract } from '@foreman-ts/core/contract'
 import { contractScript } from '@foreman-ts/core/contract'
 import type { ContractContext, ContractScenario } from '@foreman-ts/core/contract'
 import { setupRenderingTest } from 'docs-app/tests/helpers'
-import { turnOf, value } from 'docs-app/tests/helpers/values'
+import { passes, turnOf, value } from 'docs-app/tests/helpers/values'
 
 const user = { id: 'ana', name: 'Ana' }
 const agents = [{ id: 'planner', name: 'Planner' }]
@@ -105,7 +105,7 @@ module('Guide | testing', function (hooks) {
 })
 
 module('Guide | testing | the agent contract', function () {
-  const it = (name: string, run: () => Promise<void>) => test(name, run)
+  const it = (name: string, run: () => Promise<void>) => test(name, () => passes(run))
   const create = (context: ContractContext) => makeAgent(context.scenario)
   for (const c of agentContract({ create })) it(c.name, c.run)
 })

@@ -82,6 +82,7 @@ describe('memory in the server', () => {
     const last = provider.requests[1]?.messages.at(-1)
     const text = last?.content.map(part => (part.type === 'text' ? part.text : '')).join('\n')
     expect(text).toContain('# Memories')
+    expect(text).toContain('- My name is Ada.')
   })
 
   it('does not use memory for an agent with config.memory false', async () => {

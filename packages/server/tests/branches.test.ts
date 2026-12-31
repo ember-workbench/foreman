@@ -247,6 +247,7 @@ describe('a tool call that the runtime checks', () => {
         await run.thinking('late', null)
       },
     })
+    const lines = machineLines(server)
     const { turn } = await agentTurn(server)
     await until(() => armed)
     const stopping = send(server, 'POST', `/foreman/turns/${turn}/stop`)
@@ -254,6 +255,8 @@ describe('a tool call that the runtime checks', () => {
     release()
     await stopping
     await server.runtime.settled(turn)
+    expect(lines()).toContain('turn cancel')
+    expect(lines()).not.toContain('token.delta')
     expect(await listOf(server, '/foreman/messages')).toEqual([])
   })
 })
@@ -414,10 +417,16 @@ describe('an approval with no turn', () => {
     const approval = await server.resources.insert('approval', {
       attributes: { kind: 'approval', prompt: 'Run?', options: ['approve', 'deny'] },
     })
+    const lines = machineLines(server)
     const sent = await send(server, 'PATCH', `/foreman/approvals/${approval.id}`, {
       body: answerBody(approval.id, 'approve'),
     })
-    expect(sent.body).toMatchObject({ data: { attributes: { state: 'answered' } } })
+    expect(sent.body).toMatchObject({
+      data: { attributes: { state: 'answered', answer: 'approve' } },
+    })
+    expect(lines()).toEqual([])
+    for (const type of ['sessions', 'turns', 'tool-calls', 'messages'])
+      expect(await listOf(server, `/foreman/${type}`), type).toEqual([])
   })
 })
 
