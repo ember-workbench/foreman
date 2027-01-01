@@ -8,5 +8,6 @@ gem "foreman-harness", path: "../foreman-harness"
 
 group :development do
   gem "minitest", ">= 5.20"
+  gem "rubocop", "~> 1.71", require: false
   gem "sqlite3", ">= 2.1"
 end

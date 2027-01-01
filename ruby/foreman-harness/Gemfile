@@ -9,4 +9,5 @@ group :development do
   # The OpenTelemetry API and SDK, for the span tests (ADR 0134). The gem does not need them.
   gem "opentelemetry-api", "~> 1.4"
   gem "opentelemetry-sdk", "~> 1.6"
+  gem "rubocop", "~> 1.71", require: false
 end
