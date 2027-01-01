@@ -142,58 +142,87 @@ module ForemanConformance
     JSON.generate(value)
   end
 
-  def placeholder(expected, actual, path, captures)
-    fail_with = ->(what) { raise Mismatch.new(path, "expected #{what}, got #{show(actual)}") }
-    number = actual.is_a?(Numeric)
-    case expected
-    when "$any" then nil
-    when "$string" then fail_with.call("a string") unless actual.is_a?(String)
-    when "$number" then fail_with.call("a number") unless number
-    when "$digits" then fail_with.call("digits") unless actual.is_a?(String) && actual.match?(/\A\d+\z/)
-    when "$time" then fail_with.call("an ISO 8601 time") unless actual.is_a?(String) && ISO_TIME.match?(actual)
-    when /\A\$prefix:/
-      prefix = expected.delete_prefix("$prefix:")
-      fail_with.call("a value that starts with #{show(prefix)}") unless actual.is_a?(String) && actual.start_with?(prefix)
-    when /\A\$capture:/
-      fail_with.call("a value to capture") unless actual.is_a?(String) || number
-      captures[expected.delete_prefix("$capture:")] = actual
-    else raise Mismatch.new(path, "unknown placeholder #{expected}")
+  # The placeholders with no argument: what each one accepts, and its name in the message.
+  SIMPLE_PLACEHOLDERS = {
+    "$any" => [->(_actual) { true }, "anything"],
+    "$string" => [->(actual) { actual.is_a?(String) }, "a string"],
+    "$number" => [->(actual) { actual.is_a?(Numeric) }, "a number"],
+    "$digits" => [->(actual) { actual.is_a?(String) && actual.match?(/\A\d+\z/) }, "digits"],
+    "$time" => [->(actual) { actual.is_a?(String) && ISO_TIME.match?(actual) }, "an ISO 8601 time"]
+  }.freeze
+
+  def placeholder?(expected)
+    expected.is_a?(String) && expected.start_with?("$") && !expected.start_with?("$$", "${")
+  end
+
+  def check_placeholder(expected, actual, path, captures)
+    if SIMPLE_PLACEHOLDERS.key?(expected)
+      accepts, what = SIMPLE_PLACEHOLDERS.fetch(expected)
+      raise Mismatch.new(path, "expected #{what}, got #{show(actual)}") unless accepts.call(actual)
+    elsif expected.start_with?("$prefix:")
+      check_prefix(expected.delete_prefix("$prefix:"), actual, path)
+    elsif expected.start_with?("$capture:")
+      capture(expected.delete_prefix("$capture:"), actual, path, captures)
+    else
+      raise Mismatch.new(path, "unknown placeholder #{expected}")
     end
   end
 
-  def check(expected, actual, path, captures)
-    if expected.is_a?(String)
-      if expected.start_with?("$$")
-        expected = expected[1..]
-      elsif expected.start_with?("$") && !expected.start_with?("${")
-        return placeholder(expected, actual, path, captures)
-      else
-        expected = interpolate(expected, captures)
-      end
-    end
-    case expected
-    when Array
-      raise Mismatch.new(path, "expected a list, got #{show(actual)}") unless actual.is_a?(Array)
-      raise Mismatch.new(path, "expected #{expected.length} items, got #{actual.length}") unless actual.length == expected.length
+  def check_prefix(prefix, actual, path)
+    return if actual.is_a?(String) && actual.start_with?(prefix)
 
+    raise Mismatch.new(path, "expected a value that starts with #{show(prefix)}, got #{show(actual)}")
+  end
+
+  def capture(name, actual, path, captures)
+    raise Mismatch.new(path, "expected a value to capture, got #{show(actual)}") unless actual.is_a?(String) || actual.is_a?(Numeric)
+
+    captures[name] = actual
+  end
+
+  # Checks a string that is not a placeholder, a number, a boolean or nil.
+  def check_plain(expected, actual, path, captures)
+    expected = expected.start_with?("$$") ? expected[1..] : interpolate(expected, captures) if expected.is_a?(String)
+    same = expected.instance_of?(actual.class) || (expected.is_a?(Numeric) && actual.is_a?(Numeric))
+    raise Mismatch.new(path, "expected #{show(expected)}, got #{show(actual)}") unless same && expected == actual
+  end
+
+  # Checks that `actual` is a list with the length of `expected`. It does not check the items.
+  def check_length(expected, actual, path)
+    raise Mismatch.new(path, "expected a list, got #{show(actual)}") unless actual.is_a?(Array)
+    return if actual.length == expected.length
+
+    raise Mismatch.new(path, "expected #{expected.length} items, got #{actual.length}")
+  end
+
+  # Checks that a field is there, or is absent. True when its value needs a check too.
+  def check_presence(item, present, path)
+    if item == "$absent"
+      raise Mismatch.new(path, "must be absent") if present
+
+      return false
+    end
+    raise Mismatch.new(path, "is missing") unless present
+
+    true
+  end
+
+  # Checks a value and all that is in it. Only this method calls itself: a helper between two
+  # levels uses more of the stack, and then a deep value fails (conformance_test.rb).
+  def check(expected, actual, path, captures)
+    if placeholder?(expected)
+      check_placeholder(expected, actual, path, captures)
+    elsif expected.is_a?(Array)
+      check_length(expected, actual, path)
       expected.each_with_index { |item, index| check(item, actual[index], join(path, index), captures) }
-    when Hash
+    elsif expected.is_a?(Hash)
       raise Mismatch.new(path, "expected an object, got #{show(actual)}") unless actual.is_a?(Hash)
 
       expected.each do |key, item|
-        present = actual.key?(key)
-        if item == "$absent"
-          raise Mismatch.new(join(path, key), "must be absent") if present
-
-          next
-        end
-        raise Mismatch.new(join(path, key), "is missing") unless present
-
-        check(item, actual[key], join(path, key), captures)
+        check(item, actual[key], join(path, key), captures) if check_presence(item, actual.key?(key), join(path, key))
       end
     else
-      same = expected.instance_of?(actual.class) || (expected.is_a?(Numeric) && actual.is_a?(Numeric))
-      raise Mismatch.new(path, "expected #{show(expected)}, got #{show(actual)}") unless same && expected == actual
+      check_plain(expected, actual, path, captures)
     end
   end
 end

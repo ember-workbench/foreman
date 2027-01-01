@@ -160,69 +160,92 @@ def _show(value):
     return json.dumps(value, separators=(",", ":"))
 
 
-def _placeholder(expected, actual, path, captures):
-    def fail(what):
-        raise Mismatch(path, f"expected {what}, got {_show(actual)}")
+# The placeholders with no argument: what each one accepts, and its name in the message.
+_SIMPLE_PLACEHOLDERS = {
+    "$any": (lambda actual: True, "anything"),
+    "$string": (lambda actual: isinstance(actual, str), "a string"),
+    "$number": (_is_number, "a number"),
+    "$digits": (lambda actual: isinstance(actual, str) and re.fullmatch(r"\d+", actual), "digits"),
+    "$time": (lambda actual: isinstance(actual, str) and ISO_TIME.match(actual), "an ISO 8601 time"),
+}
 
-    if expected == "$any":
-        return
-    if expected == "$string":
-        if not isinstance(actual, str):
-            fail("a string")
-    elif expected == "$number":
-        if not _is_number(actual):
-            fail("a number")
-    elif expected == "$digits":
-        if not (isinstance(actual, str) and re.fullmatch(r"\d+", actual)):
-            fail("digits")
-    elif expected == "$time":
-        if not (isinstance(actual, str) and ISO_TIME.match(actual)):
-            fail("an ISO 8601 time")
+
+def _check_prefix(prefix, actual, path):
+    if not (isinstance(actual, str) and actual.startswith(prefix)):
+        raise Mismatch(path, f"expected a value that starts with {_show(prefix)}, got {_show(actual)}")
+
+
+def _capture(name, actual, path, captures):
+    if not (isinstance(actual, str) or _is_number(actual)):
+        raise Mismatch(path, f"expected a value to capture, got {_show(actual)}")
+    captures[name] = actual
+
+
+def _is_placeholder(expected):
+    return isinstance(expected, str) and expected.startswith("$") and not expected.startswith(("$$", "${"))
+
+
+def _check_placeholder(expected, actual, path, captures):
+    if expected in _SIMPLE_PLACEHOLDERS:
+        accepts, what = _SIMPLE_PLACEHOLDERS[expected]
+        if not accepts(actual):
+            raise Mismatch(path, f"expected {what}, got {_show(actual)}")
     elif expected.startswith("$prefix:"):
-        prefix = expected[len("$prefix:") :]
-        if not (isinstance(actual, str) and actual.startswith(prefix)):
-            fail(f"a value that starts with {_show(prefix)}")
+        _check_prefix(expected.removeprefix("$prefix:"), actual, path)
     elif expected.startswith("$capture:"):
-        if not (isinstance(actual, str) or _is_number(actual)):
-            fail("a value to capture")
-        captures[expected[len("$capture:") :]] = actual
+        _capture(expected.removeprefix("$capture:"), actual, path, captures)
     else:
         raise Mismatch(path, f"unknown placeholder {expected}")
 
 
-def _check(expected, actual, path, captures):
+def _check_plain(expected, actual, path, captures):
+    """Checks a string that is not a placeholder, a number, a boolean or None."""
     if isinstance(expected, str):
-        if expected.startswith("$$"):
-            expected = expected[1:]
-        elif expected.startswith("$") and not expected.startswith("${"):
-            _placeholder(expected, actual, path, captures)
-            return
-        else:
-            expected = interpolate(expected, captures)
-    if isinstance(expected, list):
-        if not isinstance(actual, list):
-            raise Mismatch(path, f"expected a list, got {_show(actual)}")
-        if len(actual) != len(expected):
-            raise Mismatch(path, f"expected {len(expected)} items, got {len(actual)}")
-        for index, item in enumerate(expected):
-            _check(item, actual[index], _join(path, index), captures)
-        return
-    if isinstance(expected, dict):
-        if not isinstance(actual, dict):
-            raise Mismatch(path, f"expected an object, got {_show(actual)}")
-        for key, item in expected.items():
-            present = key in actual
-            if item == "$absent":
-                if present:
-                    raise Mismatch(_join(path, key), "must be absent")
-                continue
-            if not present:
-                raise Mismatch(_join(path, key), "is missing")
-            _check(item, actual[key], _join(path, key), captures)
-        return
+        expected = expected[1:] if expected.startswith("$$") else interpolate(expected, captures)
     same_kind = type(expected) is type(actual) or (_is_number(expected) and _is_number(actual))
     if not (same_kind and expected == actual):
         raise Mismatch(path, f"expected {_show(expected)}, got {_show(actual)}")
+
+
+def _check_length(expected, actual, path):
+    """Checks that `actual` is a list with the length of `expected`. It does not check the items."""
+    if not isinstance(actual, list):
+        raise Mismatch(path, f"expected a list, got {_show(actual)}")
+    if len(actual) != len(expected):
+        raise Mismatch(path, f"expected {len(expected)} items, got {len(actual)}")
+
+
+def _check_presence(item, present, path):
+    """Checks that a field is there, or is absent. True when its value needs a check too."""
+    if item == "$absent":
+        if present:
+            raise Mismatch(path, "must be absent")
+        return False
+    if not present:
+        raise Mismatch(path, "is missing")
+    return True
+
+
+def _check(expected, actual, path, captures):
+    """Checks a value and all that is in it.
+
+    Only this function calls itself: a helper between two levels uses more of the stack, and then
+    a deep value fails (test_conformance.py).
+    """
+    if _is_placeholder(expected):
+        _check_placeholder(expected, actual, path, captures)
+    elif isinstance(expected, list):
+        _check_length(expected, actual, path)
+        for index, item in enumerate(expected):
+            _check(item, actual[index], _join(path, index), captures)
+    elif isinstance(expected, dict):
+        if not isinstance(actual, dict):
+            raise Mismatch(path, f"expected an object, got {_show(actual)}")
+        for key, item in expected.items():
+            if _check_presence(item, key in actual, _join(path, key)):
+                _check(item, actual[key], _join(path, key), captures)
+    else:
+        _check_plain(expected, actual, path, captures)
 
 
 def match(expected, actual, captures=None):

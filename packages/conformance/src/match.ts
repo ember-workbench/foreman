@@ -48,62 +48,88 @@ export function interpolate(value: unknown, captures: Captures): unknown {
   return value
 }
 
-function placeholder(expected: string, actual: unknown, path: string, captures: Captures) {
-  const fail = (what: string) => {
-    throw new Mismatch(path, `expected ${what}, got ${show(actual)}`)
-  }
-  if (expected === '$any') return
-  if (expected === '$string') return typeof actual === 'string' ? undefined : fail('a string')
-  if (expected === '$number') return typeof actual === 'number' ? undefined : fail('a number')
-  if (expected === '$digits')
-    return typeof actual === 'string' && /^\d+$/.test(actual) ? undefined : fail('digits')
-  if (expected === '$time')
-    return typeof actual === 'string' && ISO_TIME.test(actual)
-      ? undefined
-      : fail('an ISO 8601 time')
-  if (expected.startsWith('$prefix:')) {
-    const prefix = expected.slice('$prefix:'.length)
-    return typeof actual === 'string' && actual.startsWith(prefix)
-      ? undefined
-      : fail(`a value that starts with ${JSON.stringify(prefix)}`)
-  }
-  if (expected.startsWith('$capture:')) {
-    if (typeof actual !== 'string' && typeof actual !== 'number') return fail('a value to capture')
-    captures[expected.slice('$capture:'.length)] = actual
-    return
-  }
-  throw new Mismatch(path, `unknown placeholder ${expected}`)
+/** The placeholders with no argument: what each one accepts, and its name in the message. */
+const SIMPLE_PLACEHOLDERS = new Map<string, [(actual: unknown) => boolean, string]>([
+  ['$any', [() => true, 'anything']],
+  ['$string', [actual => typeof actual === 'string', 'a string']],
+  ['$number', [actual => typeof actual === 'number', 'a number']],
+  ['$digits', [actual => typeof actual === 'string' && /^\d+$/.test(actual), 'digits']],
+  ['$time', [actual => typeof actual === 'string' && ISO_TIME.test(actual), 'an ISO 8601 time']],
+])
+
+function checkPrefix(prefix: string, actual: unknown, path: string) {
+  if (typeof actual !== 'string' || !actual.startsWith(prefix))
+    throw new Mismatch(
+      path,
+      `expected a value that starts with ${JSON.stringify(prefix)}, got ${show(actual)}`,
+    )
 }
 
+function capture(name: string, actual: unknown, path: string, captures: Captures) {
+  if (typeof actual !== 'string' && typeof actual !== 'number')
+    throw new Mismatch(path, `expected a value to capture, got ${show(actual)}`)
+  captures[name] = actual
+}
+
+const isPlaceholder = (expected: unknown): expected is string =>
+  typeof expected === 'string' && /^\$(?![${])/.test(expected)
+
+function checkPlaceholder(expected: string, actual: unknown, path: string, captures: Captures) {
+  const simple = SIMPLE_PLACEHOLDERS.get(expected)
+  if (simple) {
+    const [accepts, what] = simple
+    if (!accepts(actual)) throw new Mismatch(path, `expected ${what}, got ${show(actual)}`)
+  } else if (expected.startsWith('$prefix:'))
+    checkPrefix(expected.slice('$prefix:'.length), actual, path)
+  else if (expected.startsWith('$capture:'))
+    capture(expected.slice('$capture:'.length), actual, path, captures)
+  else throw new Mismatch(path, `unknown placeholder ${expected}`)
+}
+
+/** Checks a string that is not a placeholder, a number, a boolean or null. */
+function checkPlain(expected: unknown, actual: unknown, path: string, captures: Captures) {
+  let plain = expected
+  if (typeof expected === 'string')
+    plain = expected.startsWith('$$') ? expected.slice(1) : interpolate(expected, captures)
+  if (plain !== actual) throw new Mismatch(path, `expected ${show(plain)}, got ${show(actual)}`)
+}
+
+/** Checks that `actual` is a list with the length of `expected`. It does not check the items. */
+function checkLength(
+  expected: readonly unknown[],
+  actual: unknown,
+  path: string,
+): asserts actual is unknown[] {
+  if (!Array.isArray(actual)) throw new Mismatch(path, `expected a list, got ${show(actual)}`)
+  if (actual.length !== expected.length)
+    throw new Mismatch(path, `expected ${expected.length} items, got ${actual.length}`)
+}
+
+/** Checks that a field is there, or is absent. True when its value needs a check too. */
+function checkPresence(item: unknown, present: boolean, path: string): boolean {
+  if (item === '$absent') {
+    if (present) throw new Mismatch(path, 'must be absent')
+    return false
+  }
+  if (!present) throw new Mismatch(path, 'is missing')
+  return true
+}
+
+/**
+ * Checks a value and all that is in it. Only this function calls itself: a helper between two
+ * levels uses more of the stack, and then a deep value fails (tests/match.test.ts).
+ */
 function check(expected: unknown, actual: unknown, path: string, captures: Captures): void {
-  if (typeof expected === 'string') {
-    if (expected.startsWith('$$')) expected = expected.slice(1)
-    else if (expected.startsWith('$') && !expected.startsWith('${'))
-      return placeholder(expected, actual, path, captures)
-    else expected = interpolate(expected, captures)
-  }
-  if (Array.isArray(expected)) {
-    if (!Array.isArray(actual)) throw new Mismatch(path, `expected a list, got ${show(actual)}`)
-    if (actual.length !== expected.length)
-      throw new Mismatch(path, `expected ${expected.length} items, got ${actual.length}`)
+  if (isPlaceholder(expected)) checkPlaceholder(expected, actual, path, captures)
+  else if (Array.isArray(expected)) {
+    checkLength(expected, actual, path)
     expected.forEach((item, index) => check(item, actual[index], join(path, index), captures))
-    return
-  }
-  if (isObject(expected)) {
+  } else if (isObject(expected)) {
     if (!isObject(actual)) throw new Mismatch(path, `expected an object, got ${show(actual)}`)
-    for (const [key, item] of Object.entries(expected)) {
-      const present = Object.hasOwn(actual, key)
-      if (item === '$absent') {
-        if (present) throw new Mismatch(join(path, key), 'must be absent')
-        continue
-      }
-      if (!present) throw new Mismatch(join(path, key), 'is missing')
-      check(item, actual[key], join(path, key), captures)
-    }
-    return
-  }
-  if (expected !== actual)
-    throw new Mismatch(path, `expected ${show(expected)}, got ${show(actual)}`)
+    for (const [key, item] of Object.entries(expected))
+      if (checkPresence(item, Object.hasOwn(actual, key), join(path, key)))
+        check(item, actual[key], join(path, key), captures)
+  } else checkPlain(expected, actual, path, captures)
 }
 
 /**
