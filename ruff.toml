@@ -1,0 +1,7 @@
+# The Python files that are not in a package: packages/conformance/python. The FastAPI package has
+# the same rules in python/foreman-fastapi/pyproject.toml.
+line-length = 130
+target-version = "py311"
+
+[lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "S110", "S113", "S602", "ASYNC251"]

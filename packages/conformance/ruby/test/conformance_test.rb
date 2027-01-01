@@ -10,7 +10,8 @@ class ConformanceTest < Minitest::Test
   def test_each_case_loads_with_no_problem
     cases = ForemanConformance.all_cases
     assert_operator cases.length, :>=, 10
-    assert_equal cases.map { |c| c["id"] }.sort, cases.map { |c| c["id"] }
+    ids = cases.map { |c| c["id"] }
+    assert_equal ids.sort, ids
     cases.each { |c| assert_equal [], ForemanConformance.check_case(c), c["id"] }
   end
 
@@ -84,10 +85,10 @@ class ConformanceTest < Minitest::Test
   end
 
   def test_a_poll_step_must_be_a_boolean
-    good = { "id" => "x", "title" => "t", "covers" => ["version"],
-             "steps" => [{ "poll" => true, "request" => { "method" => "GET", "path" => "/v" }, "expect" => { "status" => 200 } }] }
+    step = { "poll" => true, "request" => { "method" => "GET", "path" => "/v" }, "expect" => { "status" => 200 } }
+    good = { "id" => "x", "title" => "t", "covers" => ["version"], "steps" => [step] }
     assert_equal [], ForemanConformance.check_case(good)
-    bad = good.merge("steps" => [good["steps"][0].merge("poll" => "yes")])
+    bad = good.merge("steps" => [step.merge("poll" => "yes")])
     assert_equal ["steps[0].poll must be a boolean"], ForemanConformance.check_case(bad)
   end
 
@@ -102,9 +103,9 @@ class ConformanceTest < Minitest::Test
     all = ForemanConformance.all_cases.map { |c| c["id"] }
     pending = ForemanConformance.pending
     ForemanConformance::SERVERS.each do |server|
-      assert_equal all - pending[server], ForemanConformance.cases_for(server).map { |c| c["id"] }
+      assert_equal(all - pending[server], ForemanConformance.cases_for(server).map { |c| c["id"] })
     end
-    assert_equal all - pending.values.flatten, ForemanConformance.cases.map { |c| c["id"] }
+    assert_equal(all - pending.values.flatten, ForemanConformance.cases.map { |c| c["id"] })
   end
 
   def test_interpolate_puts_captures_into_strings

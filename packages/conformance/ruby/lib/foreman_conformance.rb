@@ -62,21 +62,23 @@ module ForemanConformance
     problems = []
     problems << "id must be a lower-case name" unless value["id"].is_a?(String) && ID.match?(value["id"])
     problems << "title must be a string" unless value["title"].is_a?(String)
-    covers = value["covers"]
-    if covers.is_a?(Array) && !covers.empty?
-      covers.each_with_index do |part, index|
-        problems << "covers[#{index}] must be one of #{PARTS.join(', ')}" unless PARTS.include?(part)
-      end
-    else
-      problems << "covers must be a list of protocol parts"
-    end
-    steps = value["steps"]
-    if steps.is_a?(Array) && !steps.empty?
-      steps.each_with_index { |step, index| check_step(step, "steps[#{index}]", problems) }
-    else
-      problems << "steps must be a list of one or more steps"
-    end
+    check_covers(value["covers"], problems)
+    check_steps(value["steps"], problems)
     problems
+  end
+
+  def check_covers(covers, problems)
+    return problems << "covers must be a list of protocol parts" unless covers.is_a?(Array) && !covers.empty?
+
+    covers.each_with_index do |part, index|
+      problems << "covers[#{index}] must be one of #{PARTS.join(', ')}" unless PARTS.include?(part)
+    end
+  end
+
+  def check_steps(steps, problems)
+    return problems << "steps must be a list of one or more steps" unless steps.is_a?(Array) && !steps.empty?
+
+    steps.each_with_index { |step, index| check_step(step, "steps[#{index}]", problems) }
   end
 
   def check_request(request, path, problems)
@@ -175,14 +177,17 @@ module ForemanConformance
   end
 
   def capture(name, actual, path, captures)
-    raise Mismatch.new(path, "expected a value to capture, got #{show(actual)}") unless actual.is_a?(String) || actual.is_a?(Numeric)
+    fits = actual.is_a?(String) || actual.is_a?(Numeric)
+    raise Mismatch.new(path, "expected a value to capture, got #{show(actual)}") unless fits
 
     captures[name] = actual
   end
 
   # Checks a string that is not a placeholder, a number, a boolean or nil.
   def check_plain(expected, actual, path, captures)
-    expected = expected.start_with?("$$") ? expected[1..] : interpolate(expected, captures) if expected.is_a?(String)
+    if expected.is_a?(String)
+      expected = expected.start_with?("$$") ? expected[1..] : interpolate(expected, captures)
+    end
     same = expected.instance_of?(actual.class) || (expected.is_a?(Numeric) && actual.is_a?(Numeric))
     raise Mismatch.new(path, "expected #{show(expected)}, got #{show(actual)}") unless same && expected == actual
   end
