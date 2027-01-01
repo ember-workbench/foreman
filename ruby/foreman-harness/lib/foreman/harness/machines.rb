@@ -17,19 +17,20 @@ module Foreman
 
         def final? = self.class::FINAL.include?(state)
 
-        def fire(event, *args)
+        def fire(event, *)
           row = self.class::TRANSITIONS.fetch(event, []).find do |from, _to, guard|
             from.include?(state) && (guard.nil? || guard.call(self))
           end
           raise InvalidTransition, "#{self.class.name}: no #{event} from #{state}" if row.nil?
 
-          send(:"on_#{event}", *args) if respond_to?(:"on_#{event}", true)
+          send(:"on_#{event}", *) if respond_to?(:"on_#{event}", true)
           @state = row[1] || state
           self.class::ALWAYS.each { |from, to, guard| @state = to if from.include?(state) && guard.call(self) }
           state
         end
       end
 
+      # The machine of a session: who holds the next turn, and the queue of the agents.
       class Session < Base
         OPEN = %w[idle userTurn agentTurn handoff paused].freeze
         NEXT = ->(m) { m.queue.length > 1 }
@@ -94,6 +95,7 @@ module Foreman
         end
       end
 
+      # The machine of a turn: the tool calls and the answer of a person that it waits for.
       class Turn < Base
         ACTIVE = %w[pending streaming awaitingTool awaitingHuman].freeze
         TRANSITIONS = {
@@ -138,6 +140,7 @@ module Foreman
         end
       end
 
+      # The machine of a tool call: its approval, then its run.
       class ToolCall < Base
         TRANSITIONS = {
           "requestApproval" => [[%w[proposed], "awaitingApproval"]],

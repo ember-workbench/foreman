@@ -20,12 +20,15 @@ class RuntimeWiringTest < Minitest::Test
       200
     end
     posted = @posted
+    deliver = lambda do |url, _headers, body|
+      posted << [url, JSON.parse(body)]
+      [200, "{}"]
+    end
     reset_foreman do |config|
       config.vault = vault
       config.provider_for = nil
       config.webhooks = Foreman::Harness::Webhooks.new(allow: ["hooks.test"], secret: "s",
-                                                       resolver: ->(_) { ["93.184.216.34"] },
-                                                       transport: ->(url, _h, body) { posted << [url, JSON.parse(body)] && [200, "{}"] })
+                                                       resolver: ->(_) { ["93.184.216.34"] }, transport: deliver)
     end
     Foreman::Rails.install_dovetail
     Foreman::Harness::HttpProvider.singleton_class.alias_method(:original_provider_for, :provider_for)
@@ -54,6 +57,7 @@ class RuntimeWiringTest < Minitest::Test
     done = request("GET", "/foreman/turns/#{turn['data']['id']}")[2]["data"]["attributes"]
     assert_equal "done", done["state"]
     assert_equal ["sk-rails"], @sent
-    assert_equal ["https://hooks.test/done", "machine"], @posted.pop(timeout: 5).then { |url, body| [url, body["event"]["type"]] }
+    assert_equal(["https://hooks.test/done", "machine"],
+                 @posted.pop(timeout: 5).then { |url, body| [url, body["event"]["type"]] })
   end
 end

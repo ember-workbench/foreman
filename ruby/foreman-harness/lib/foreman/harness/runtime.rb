@@ -380,14 +380,14 @@ module Foreman
         attributes = { Telemetry::OPERATION_NAME => Telemetry::CHAT }
         attributes[Telemetry::REQUEST_MODEL] = model if model
         Telemetry.span(@tracer, "#{Telemetry::CHAT} #{model}".strip, :client, attributes) do |span|
-          provider.chat(request, run.cancel) do |text|
+          answer = provider.chat(request, run.cancel) do |text|
             texts << text
             @bridge&.emit(run.session_id,
                           { "type" => "token.delta", "turn" => run.turn["id"], "message" => message_id, "text" => text })
-          end.tap do |answer|
-            span.set_attribute(Telemetry::INPUT_TOKENS, answer["usage"]["inputTokens"])
-            span.set_attribute(Telemetry::OUTPUT_TOKENS, answer["usage"]["outputTokens"])
           end
+          span.set_attribute(Telemetry::INPUT_TOKENS, answer["usage"]["inputTokens"])
+          span.set_attribute(Telemetry::OUTPUT_TOKENS, answer["usage"]["outputTokens"])
+          answer
         end
       end
 
@@ -588,7 +588,8 @@ module Foreman
         turn = run.turn
         fire(run.session_id, ["tool-call", call["id"]], machine, "requestApproval")
         record = @resources.insert("approval", {
-                                     "attributes" => { "kind" => "approval", "prompt" => "Run the tool #{call['attributes']['name']}?" },
+                                     "attributes" => { "kind" => "approval",
+                                                       "prompt" => "Run the tool #{call['attributes']['name']}?" },
                                      "relationships" => { "turn" => to_one("turn", turn["id"]),
                                                           "toolCall" => to_one("tool-call", call["id"]) }
                                    })

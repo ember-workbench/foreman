@@ -20,7 +20,8 @@ class ProvidersTest < Minitest::Test
 
   REQUEST = { "model" => "m", "system" => "Be brief.",
               "messages" => [{ "role" => "user", "parts" => [{ "type" => "text", "text" => "Weather?" }] }],
-              "tools" => [{ "name" => "weather", "description" => "The weather.", "inputSchema" => { "type" => "object" } }] }.freeze
+              "tools" => [{ "name" => "weather", "description" => "The weather.",
+                            "inputSchema" => { "type" => "object" } }] }.freeze
 
   def test_anthropic_reads_thinking_text_and_tool_calls
     provider = H::AnthropicProvider.new(api_key: "k", transport: recorded("provider-anthropic/recordings/tool-use.sse"))
@@ -53,7 +54,8 @@ class ProvidersTest < Minitest::Test
     ]
     provider.chat(REQUEST.merge("messages" => messages), H::CancelSignal.new)
     assert_equal [{ "role" => "assistant", "content" => [{ "type" => "thinking", "thinking" => "t", "signature" => "s" },
-                                                         { "type" => "tool_use", "id" => "u1", "name" => "time", "input" => {} }] },
+                                                         { "type" => "tool_use", "id" => "u1", "name" => "time",
+                                                           "input" => {} }] },
                   { "role" => "user", "content" => [{ "type" => "tool_result", "tool_use_id" => "u1", "content" => "\"noon\"",
                                                       "is_error" => false }] }], @requests.first[:body]["messages"]
   end
@@ -61,7 +63,8 @@ class ProvidersTest < Minitest::Test
   def test_anthropic_errors
     provider = H::AnthropicProvider.new(api_key: "k", transport: recorded("provider-anthropic/recordings/overloaded.sse"))
     assert_raises(H::ProviderError) { provider.chat(REQUEST, H::CancelSignal.new) }
-    provider = H::AnthropicProvider.new(api_key: "k", transport: recorded("provider-anthropic/recordings/rate-limit.json", status: 429))
+    provider = H::AnthropicProvider.new(api_key: "k",
+                                        transport: recorded("provider-anthropic/recordings/rate-limit.json", status: 429))
     error = assert_raises(H::ProviderError) { provider.chat(REQUEST, H::CancelSignal.new) }
     assert_equal 429, error.status
     assert_match(/rate limit/, error.message)
@@ -87,8 +90,8 @@ class ProvidersTest < Minitest::Test
     assert_equal "Bearer k", request[:headers]["authorization"]
     assert_equal [{ "role" => "system", "content" => "Be brief." }, { "role" => "user", "content" => "Weather?" }],
                  request[:body]["messages"]
-    assert_equal [{ "type" => "function", "function" => { "name" => "weather", "description" => "The weather.",
-                                                         "parameters" => { "type" => "object" } } }], request[:body]["tools"]
+    weather = { "name" => "weather", "description" => "The weather.", "parameters" => { "type" => "object" } }
+    assert_equal [{ "type" => "function", "function" => weather }], request[:body]["tools"]
 
     deltas = []
     text = H::OpenAIProvider.new(api_key: "k", transport: recorded("provider-openai/recordings/text.sse"))
@@ -139,8 +142,10 @@ class ProvidersTest < Minitest::Test
 
   def test_a_stream_that_ends_early_is_an_error
     [[H::AnthropicProvider, cut("provider-anthropic/recordings/tool-use.sse", "event: message_delta")],
-     [H::OpenAIProvider, cut("provider-openai/recordings/tool-calls.sse", /^.*finish_reason":"tool_calls/)]].each do |type, transport|
-      error = assert_raises(H::ProviderError) { type.new(api_key: "k", transport: transport).chat(REQUEST, H::CancelSignal.new) }
+     [H::OpenAIProvider, cut("provider-openai/recordings/tool-calls.sse", /^.*finish_reason":"tool_calls/)]]
+      .each do |type, transport|
+      provider = type.new(api_key: "k", transport: transport)
+      error = assert_raises(H::ProviderError) { provider.chat(REQUEST, H::CancelSignal.new) }
       assert_equal "The provider ended the answer too early.", error.message
     end
   end
@@ -149,12 +154,16 @@ class ProvidersTest < Minitest::Test
 
   def test_tool_arguments_that_are_not_an_object_are_an_error
     ['{\"city\":', "[1]", "4"].each do |arguments|
-      openai = events(%({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"time","arguments":"#{arguments}"}}]},"finish_reason":"length"}]}))
-      anthropic = events('{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c","name":"time","input":{}}}',
-                         %({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"#{arguments}"}}),
+      call = %({"index":0,"id":"c","function":{"name":"time","arguments":"#{arguments}"}})
+      openai = events(%({"choices":[{"delta":{"tool_calls":[#{call}]},"finish_reason":"length"}]}))
+      tool_use = '{"type":"tool_use","id":"c","name":"time","input":{}}'
+      delta = %({"type":"input_json_delta","partial_json":"#{arguments}"})
+      anthropic = events(%({"type":"content_block_start","index":0,"content_block":#{tool_use}}),
+                         %({"type":"content_block_delta","index":0,"delta":#{delta}}),
                          '{"type":"message_stop"}')
       [[H::OpenAIProvider, openai], [H::AnthropicProvider, anthropic]].each do |type, transport|
-        error = assert_raises(H::ProviderError) { type.new(api_key: "k", transport: transport).chat(REQUEST, H::CancelSignal.new) }
+        provider = type.new(api_key: "k", transport: transport)
+        error = assert_raises(H::ProviderError) { provider.chat(REQUEST, H::CancelSignal.new) }
         assert_equal "The arguments of the tool time are not a JSON object.", error.message
       end
     end
@@ -163,8 +172,11 @@ class ProvidersTest < Minitest::Test
   # The answer of the Anthropic provider for the pieces of the input of a tool call, and its stop reason.
   def anthropic_call(pieces, reason, more: [])
     start = { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "t", name: "time", input: {} } }
-    deltas = pieces.map { |piece| { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: piece } } }
-    stop = [{ type: "content_block_stop", index: 0 }, *more, { type: "message_delta", delta: { stop_reason: reason } }, { type: "message_stop" }]
+    deltas = pieces.map do |piece|
+      { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: piece } }
+    end
+    stop = [{ type: "content_block_stop", index: 0 }, *more, { type: "message_delta", delta: { stop_reason: reason } },
+            { type: "message_stop" }]
     transport = events(*[start, *deltas, *stop].map { |event| JSON.generate(event) })
     H::AnthropicProvider.new(api_key: "k", transport: transport).chat(REQUEST, H::CancelSignal.new)["parts"][0]["arguments"]
   end
@@ -224,9 +236,11 @@ class ProvidersTest < Minitest::Test
 
   def test_a_request_with_no_system_and_no_tools_leaves_them_out
     request = { "model" => "m", "messages" => [] }
-    H::AnthropicProvider.new(api_key: "k", transport: recorded("provider-anthropic/recordings/text.sse")).chat(request, H::CancelSignal.new)
+    H::AnthropicProvider.new(api_key: "k", transport: recorded("provider-anthropic/recordings/text.sse"))
+                        .chat(request, H::CancelSignal.new)
     assert_equal %w[max_tokens messages model stream], @requests.first[:body].keys.sort
-    H::OpenAIProvider.new(api_key: nil, transport: recorded("provider-openai/recordings/text.sse")).chat(request, H::CancelSignal.new)
+    H::OpenAIProvider.new(api_key: nil, transport: recorded("provider-openai/recordings/text.sse"))
+                     .chat(request, H::CancelSignal.new)
     assert_equal %w[messages model stream stream_options], @requests.first[:body].keys.sort
     refute @requests.first[:headers].key?("authorization")
   end
@@ -241,7 +255,8 @@ class ProvidersTest < Minitest::Test
   end
 
   def test_anthropic_takes_the_input_of_the_first_event_and_the_error_of_the_stream
-    start = '{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c","name":"time","input":{"zone":"AST"}}}'
+    tool_use = '{"type":"tool_use","id":"c","name":"time","input":{"zone":"AST"}}'
+    start = %({"type":"content_block_start","index":0,"content_block":#{tool_use}})
     chat = ->(*bodies) { H::AnthropicProvider.new(api_key: "k", transport: events(*bodies)).chat(REQUEST, H::CancelSignal.new) }
     assert_equal({ "zone" => "AST" }, chat.call(start, '{"type":"message_stop"}')["parts"][0]["arguments"])
     error = assert_raises(H::ProviderError) { chat.call(start, '{"type":"error","error":{"message":"Overloaded"}}') }
@@ -252,8 +267,9 @@ class ProvidersTest < Minitest::Test
   end
 
   def test_openai_takes_events_in_any_order
-    provider = H::OpenAIProvider.new(api_key: "k", transport: events('{"usage":{"prompt_tokens":4}}', '{"choices":[{"finish_reason":"stop"}]}',
-                                                                     '{"choices":[{"delta":{"content":"Hi"}}]}'))
+    transport = events('{"usage":{"prompt_tokens":4}}', '{"choices":[{"finish_reason":"stop"}]}',
+                       '{"choices":[{"delta":{"content":"Hi"}}]}')
+    provider = H::OpenAIProvider.new(api_key: "k", transport: transport)
     response = provider.chat(REQUEST, H::CancelSignal.new)
     assert_equal ["stop", 4, [{ "type" => "text", "text" => "Hi" }]],
                  [response["stopReason"], response["usage"]["inputTokens"], response["parts"]]

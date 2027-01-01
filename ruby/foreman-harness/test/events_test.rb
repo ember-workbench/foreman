@@ -108,12 +108,14 @@ class EventsTest < Minitest::Test
      [{ "type" => "machine", "machine" => "turn", "id" => "t", "event" => "finish", "args" => [1] }, "args"],
      [{ "type" => "machine", "machine" => "turn", "id" => "t", "event" => "fail", "args" => [1] }, "args[0]"],
      [{ "type" => "token.delta", "turn" => "t", "message" => "m", "text" => 4 }, "text"],
-     [{ "type" => "tool.call", "toolCall" => "c", "turn" => "t", "name" => "n", "arguments" => { "a" => [{ "b" => Float::NAN }] } },
+     [{ "type" => "tool.call", "toolCall" => "c", "turn" => "t", "name" => "n",
+        "arguments" => { "a" => [{ "b" => Float::NAN }] } },
       "arguments.a[0].b"],
      [result.merge("result" => { 4 => 1 }), "result"], [result, "result"], [failure, "error"],
-     [failure.merge("error" => { "message" => 4 }), "error.message"], [result.merge("at" => 4), "at"], [result.merge("at" => "2026-12-04"), "at"],
-     [result.merge("seq" => 2**53), "seq"], [result.merge("seq" => -1), "seq"], [{ "type" => "jump" }, "type"]].each do |fields, path|
-      assert_equal [false, path], parse(fields).then { |parsed| [parsed[:ok], parsed.dig(:error, :path)] }
+     [failure.merge("error" => { "message" => 4 }), "error.message"], [result.merge("at" => 4), "at"],
+     [result.merge("at" => "2026-12-04"), "at"], [result.merge("seq" => 2**53), "seq"],
+     [result.merge("seq" => -1), "seq"], [{ "type" => "jump" }, "type"]].each do |fields, path|
+      assert_equal([false, path], parse(fields).then { |parsed| [parsed[:ok], parsed.dig(:error, :path)] })
     end
     assert parse(result.merge("result" => nil, "seq" => (2**53) - 1))[:ok]
   end

@@ -73,7 +73,7 @@ class DovetailTest < Minitest::Test
     channel.receive({ "frame" => JSON.generate({ "type" => "hello", "versions" => [1], "token" => "conformance" }) })
     channel.receive({ "frame" => JSON.generate({ "type" => "join", "id" => "j1", "room" => "session:#{@session}" }) })
     frames = connection.transmissions.filter_map { |t| t["message"] && JSON.parse(t["message"]["frame"]) }
-    assert_equal %w[welcome ack], frames.map { |f| f["type"] }
+    assert_equal(%w[welcome ack], frames.map { |f| f["type"] })
     assert_equal ["dovetail:session:#{@session}"], channel.__send__(:streams).keys
   ensure
     channel&.unsubscribe_from_channel
@@ -82,6 +82,6 @@ class DovetailTest < Minitest::Test
 
   # A worker pool that runs each job at once, on the calling thread.
   module InlinePool
-    def self.async_invoke(receiver, method, *args, connection:) = receiver.public_send(method, *args)
+    def self.async_invoke(receiver, method, *, **) = receiver.public_send(method, *)
   end
 end

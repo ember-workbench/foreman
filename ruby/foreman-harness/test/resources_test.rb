@@ -20,8 +20,8 @@ class ResourcesTest < Minitest::Test
     { "data" => data }
   end
 
-  def refused(code, pointer = nil)
-    error = assert_raises(H::ResourceError) { yield }
+  def refused(code, pointer = nil, &)
+    error = assert_raises(H::ResourceError, &)
     assert_equal code, error.code
     assert_equal pointer, error.pointer if pointer
     error
@@ -47,7 +47,7 @@ class ResourcesTest < Minitest::Test
                                      "updatedAt" => "2026-12-04T10:00:00.000Z" },
                    "relationships" => {} }, session)
     assert_equal session, @resources.find("session", "id-1")
-    assert_equal [{ op: "create", type: "session", id: "id-1" }], @changes.map { |c| c.slice(:op, :type, :id) }
+    assert_equal([{ op: "create", type: "session", id: "id-1" }], @changes.map { |c| c.slice(:op, :type, :id) })
     assert_equal session, @changes.last[:record]
   end
 
@@ -76,8 +76,9 @@ class ResourcesTest < Minitest::Test
                                      relationships: { "session" => { "data" => { "type" => "session", "id" => "nope" } } }))
     end
     turn = @resources.create("turn", body("turn", { "author" => "user", "authorId" => "u1" },
-                                          relationships: { "session" => { "data" => { "type" => "session", "id" => session["id"] } } }))
-    assert_equal [turn["id"]], @resources.list("turn", { "session" => session["id"] }).map { |t| t["id"] }
+                                          relationships: { "session" => { "data" => { "type" => "session",
+                                                                                      "id" => session["id"] } } }))
+    assert_equal([turn["id"]], @resources.list("turn", { "session" => session["id"] }).map { |t| t["id"] })
     assert_equal [], @resources.list("turn", { "session" => "other" })
   end
 

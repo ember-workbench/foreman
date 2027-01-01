@@ -6,8 +6,8 @@ class SchemaTest < Minitest::Test
   S = Foreman::Harness::Schema
   ResourceError = Foreman::Harness::ResourceError
 
-  def refused(code, pointer)
-    error = assert_raises(ResourceError) { yield }
+  def refused(code, pointer, &)
+    error = assert_raises(ResourceError, &)
     assert_equal code, error.code
     pointer.nil? ? assert_nil(error.pointer) : assert_equal(pointer, error.pointer)
     error
@@ -26,7 +26,8 @@ class SchemaTest < Minitest::Test
     when Hash
       value.each do |key, item|
         found << key
-        item.is_a?(Hash) && %w[properties $defs].include?(key) ? item.each_value { |v| keywords(v, found) } : keywords(item, found)
+        named = item.is_a?(Hash) && %w[properties $defs].include?(key)
+        named ? item.each_value { |v| keywords(v, found) } : keywords(item, found)
       end
     when Array then value.each { |item| keywords(item, found) }
     end
@@ -107,7 +108,8 @@ class SchemaTest < Minitest::Test
   def test_check_write_checks_a_relationship_identifier
     refused("invalid", "/data/relationships/livery/data") do
       S.check_write("session", { "data" => { "type" => "session",
-                                             "relationships" => { "livery" => { "data" => { "type" => "tool", "id" => "x" } } } } })
+                                             "relationships" => { "livery" => { "data" => { "type" => "tool",
+                                                                                            "id" => "x" } } } } })
     end
   end
 
@@ -157,21 +159,27 @@ class SchemaTest < Minitest::Test
   def test_the_problems_of_tool_arguments
     problem = lambda do |schema, value|
       Foreman::Harness::Schema.tool_arguments_problem("t", schema, value)
-                              &.delete_prefix("The arguments of the tool t are not valid: ")&.delete_suffix(". Correct the arguments and call the tool again.")
+                              &.delete_prefix("The arguments of the tool t are not valid: ")
+                              &.delete_suffix(". Correct the arguments and call the tool again.")
     end
     object = { "type" => "object", "required" => %w[a], "additionalProperties" => false,
                "properties" => { "a" => { "minLength" => 2 }, "b" => { "minItems" => 1, "items" => { "type" => "integer" } } } }
-    [[object, {}, 'the arguments must have the property "a"'], [object, { "a" => "xx", "c" => 1 }, 'the arguments must not have the property "c"'],
-     [object, { "a" => "x" }, "/a must NOT have fewer than 2 characters"], [object, { "a" => "xx", "b" => [] }, "/b must NOT have fewer than 1 items"],
+    [[object, {}, 'the arguments must have the property "a"'],
+     [object, { "a" => "xx", "c" => 1 }, 'the arguments must not have the property "c"'],
+     [object, { "a" => "x" }, "/a must NOT have fewer than 2 characters"],
+     [object, { "a" => "xx", "b" => [] }, "/b must NOT have fewer than 1 items"],
      [object, { "a" => "xx", "b" => [1, 1.5] }, "/b/1 must be integer"], [object, { "a" => "xx", "b" => [2.0] }, nil],
-     [{ "enum" => [1, "a", nil] }, 1.0, nil], [{ "enum" => [1] }, true, "the arguments must be equal to one of the allowed values"],
+     [{ "enum" => [1, "a", nil] }, 1.0, nil],
+     [{ "enum" => [1] }, true, "the arguments must be equal to one of the allowed values"],
      [{ "const" => [1] }, [1], nil], [{ "const" => "a" }, "b", "the arguments must be equal to constant"],
      [{ "minimum" => 3 }, 2, "the arguments must be >= 3"], [{ "type" => "robot" }, 1, "the arguments must be robot"],
      [{ "allOf" => [{ "type" => "object" }, { "required" => ["z"] }] }, {}, 'the arguments must have the property "z"'],
      [{ "oneOf" => [{ "type" => "string" }, { "type" => "null" }] }, 1, "the arguments must match exactly one schema in oneOf"],
      [{ "$ref" => "#/components/schemas/Trigger" }, { "glob" => "" }, "the arguments must match exactly one schema in oneOf"],
-     [{ "$ref" => "#/components/schemas/Trigger", "required" => ["x"] }, { "glob" => "a" }, 'the arguments must have the property "x"'],
-     [{ "$ref" => "#/$defs/none" }, 1, nil], [true, {}, nil], [nil, {}, nil], [{ "items" => {} }, [1], nil], [{}, [1], nil]].each do |schema, value, expected|
+     [{ "$ref" => "#/components/schemas/Trigger", "required" => ["x"] }, { "glob" => "a" },
+      'the arguments must have the property "x"'],
+     [{ "$ref" => "#/$defs/none" }, 1, nil], [true, {}, nil], [nil, {}, nil], [{ "items" => {} }, [1], nil],
+     [{}, [1], nil]].each do |schema, value, expected|
       actual = problem.call(schema, value)
       expected.nil? ? assert_nil(actual, schema.inspect) : assert_equal(expected, actual)
     end

@@ -58,7 +58,8 @@ module Foreman
         return @fallback_authorize ? @fallback_authorize.call(user, room, action) : false if session_id.nil?
         return false if user.nil? || @resources.get("session", session_id).nil?
 
-        @authorize.call(user, action == "join" ? "join" : "send", { "type" => "session", "id" => session_id }) ? true : false
+        verb = action == "join" ? "join" : "send"
+        @authorize.call(user, verb, { "type" => "session", "id" => session_id }) ? true : false
       end
 
       # Sends a server event to the room of a session. `body` is the event with no `v`,
@@ -199,14 +200,19 @@ module Foreman
         end
       end
 
+      # The type and the ID of a resource identifier, or nil for another value.
+      def identifier_of(item)
+        item.slice("type", "id") if item.is_a?(Hash) && item["type"].is_a?(String) && item["id"].is_a?(String)
+      end
+
       # The relationships of a resource, in the Dovetail form: only the `data` of each one.
       def relationships_of(relationships)
         relationships.each_with_object({}) do |(name, relationship), out|
           next unless relationship.is_a?(Hash)
 
           data = relationship["data"]
-          identifier = ->(item) { item.is_a?(Hash) && item["type"].is_a?(String) && item["id"].is_a?(String) ? item.slice("type", "id") : nil }
-          out[name] = { "data" => data.is_a?(Array) ? data.filter_map(&identifier) : data && identifier.call(data) }
+          links = data.is_a?(Array) ? data.filter_map { |item| identifier_of(item) } : data && identifier_of(data)
+          out[name] = { "data" => links }
         end
       end
     end

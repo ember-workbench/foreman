@@ -47,7 +47,9 @@ module Foreman
         @bridge ||= Harness::Bridge.new(resources: resources, authorize: authorize, server: -> { Dovetail::Rails.server },
                                         **@fallbacks.to_h).tap do |bridge|
           bridge.track(resources)
-          Harness::Hooks.new(resources: resources, webhooks: config.webhooks, on_error: config.on_error).attach(bridge) if config.webhooks
+          if config.webhooks
+            Harness::Hooks.new(resources: resources, webhooks: config.webhooks, on_error: config.on_error).attach(bridge)
+          end
         end
       end
 

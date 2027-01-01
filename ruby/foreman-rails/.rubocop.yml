@@ -7,8 +7,6 @@ AllCops:
 
 Style/StringLiterals:
   EnforcedStyle: double_quotes
-Style/StringLiteralsInInterpolation:
-  EnforcedStyle: double_quotes
 
 Layout/LineLength:
   Max: 130
@@ -40,3 +38,13 @@ Metrics/ParameterLists:
 Naming/FileName:
   Exclude:
     - lib/foreman-rails.rb
+
+# A name of a test ends with the HTTP status, as `gets_404`.
+Naming/VariableNumber:
+  CheckMethodNames: false
+
+# The comment at the top of a test file tells what the class tests.
+Style/Documentation:
+  Exclude:
+    - test/**/*
+    - conformance/**/*

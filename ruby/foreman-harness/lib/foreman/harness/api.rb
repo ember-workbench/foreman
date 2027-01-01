@@ -84,13 +84,11 @@ module Foreman
 
         segments = path.split("/", -1).drop(1)
         type = Resources.type_of_plural(segments[0].to_s)
-        if action_route?(segments, type)
-          return ["#{Protocol::API_BASE}/#{segments[0]}/{id}/#{segments[2]}", type]
-        end
+        return ["#{Protocol::API_BASE}/#{segments[0]}/{id}/#{segments[2]}", type] if action_route?(segments, type)
         return ["#{Protocol::API_BASE}/*", nil] if type.nil? || segments.length > 2
 
         item = segments.length == 2 && !segments[1].empty?
-        ["#{Protocol::API_BASE}/#{segments[0]}#{item ? '/{id}' : ''}", type]
+        ["#{Protocol::API_BASE}/#{segments[0]}#{'/{id}' if item}", type]
       end
 
       def handle(env, method, path)
@@ -114,9 +112,7 @@ module Foreman
       def negotiate(value)
         header = { "header" => Protocol::VERSION_HEADER }
         versions = Protocol.parse_version_header(value)
-        if versions.nil?
-          return [nil, problem("bad-request", "#{Protocol::VERSION_HEADER} must be a list of versions.", header)]
-        end
+        return [nil, problem("bad-request", "#{Protocol::VERSION_HEADER} must be a list of versions.", header)] if versions.nil?
 
         version = Protocol.negotiate_version(versions)
         return [version, nil] if version
@@ -150,7 +146,8 @@ module Foreman
       # The problem answer for a body with a wrong media type, or nil.
       def media_type_problem(env, method, segments, type)
         # A stop has no body, and an upload has the media type of its file.
-        return unless %w[POST PATCH].include?(method) && !action_route?(segments, type) && env["CONTENT_TYPE"].to_s.strip != Protocol::MEDIA_TYPE
+        return if !%w[POST PATCH].include?(method) || action_route?(segments, type)
+        return if env["CONTENT_TYPE"].to_s.strip == Protocol::MEDIA_TYPE
 
         problem("unsupported-media-type", "The body must be #{Protocol::MEDIA_TYPE}.", { "header" => "Content-Type" })
       end
@@ -235,9 +232,7 @@ module Foreman
 
         input = env["rack.input"]
         bytes = input ? input.read(@max_upload_bytes + 1).to_s : ""
-        if bytes.bytesize > @max_upload_bytes
-          return problem("invalid", "The file is larger than #{@max_upload_bytes} bytes.")
-        end
+        return problem("invalid", "The file is larger than #{@max_upload_bytes} bytes.") if bytes.bytesize > @max_upload_bytes
 
         answer(200, { "data" => present(keep_content(id, bytes)) })
       end
@@ -482,6 +477,7 @@ module Foreman
         @resources.find("approval", id)
         data = Schema.check_write("approval", body)
         raise ResourceError.new("conflict", "The id must be #{id}.", "/data/id") if data.key?("id") && data["id"] != id
+
         answer = (data["attributes"] || {})["answer"]
         answered = keep_answer(id, answer)
         approved = [true, "approve", "approved"].include?(answer)

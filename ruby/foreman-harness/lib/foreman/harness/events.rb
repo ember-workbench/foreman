@@ -124,33 +124,37 @@ module Foreman
 
         def object(value, path)
           fail(path, "must be an object") unless value.is_a?(Hash)
+
           value
         end
 
         def string(value, path)
           fail(path, "must be a string") unless value.is_a?(String)
+
           value
         end
 
         def name(value, path)
-          unless value.is_a?(String) && !value.empty? && value.length <= @limits[:max_name_length]
-            fail(path, "must be a name")
-          end
+          fail(path, "must be a name") unless value.is_a?(String) && !value.empty? && value.length <= @limits[:max_name_length]
+
           value
         end
 
         def one_of(value, choices, path)
           fail(path, "must be one of #{choices.join(', ')}") unless value.is_a?(String) && choices.include?(value)
+
           value
         end
 
         # A copy of a JSON value, within the depth limit.
         def json(value, path, depth)
           fail(path, "is nested deeper than #{@limits[:max_depth]} levels") if depth > @limits[:max_depth]
+
           case value
           when nil, String, true, false, Integer then value
           when Float
             fail(path, "must be JSON data") unless value.finite?
+
             value
           when Array then value.each_with_index.map { |item, index| json(item, join(path, index), depth + 1) }
           when Hash then json_object(value, path, depth)
@@ -162,6 +166,7 @@ module Foreman
           source = object(value, path)
           source.each_with_object({}) do |(key, item), copy|
             fail(path, "must be JSON data") unless key.is_a?(String)
+
             copy[key] = json(item, join(path, key), depth + 1)
           end
         end
@@ -169,11 +174,13 @@ module Foreman
         def event(input, from)
           source = object(input, "")
           fail("v", "must be 1") unless source["v"] == 1 && source["v"].is_a?(Integer)
+
           type = event_type(source["type"], from)
           session = name(source["session"], "session")
           seq = source["seq"]
           fail("seq", "must be a whole number, 0 or more") unless seq.is_a?(Integer) && (0..MAX_SEQ).cover?(seq)
           fail("at", "must be an ISO 8601 time") unless time?(source["at"])
+
           envelope = { "v" => 1, "session" => session, "seq" => seq, "at" => source["at"] }
           envelope.merge(body(type, source))
         end
@@ -183,6 +190,7 @@ module Foreman
           fail("type", "is not an event type") unless (SERVER_TYPES + CLIENT_TYPES).include?(type)
           fail("type", "a client cannot send #{type}") if from == :client && !CLIENT_TYPES.include?(type)
           fail("type", "the server cannot send #{type}") if from == :server && CLIENT_TYPES.include?(type)
+
           type
         end
 
@@ -225,6 +233,7 @@ module Foreman
           event = name(source["event"], "event")
           raw = source["args"]
           fail("args", "must be a list") unless raw.is_a?(Array)
+
           args = raw.each_with_index.map { |arg, index| json(arg, "args[#{index}]", 2) }
           problem = Events.check_machine_event(machine, event, args)
           fail_machine(machine, problem) if problem
@@ -234,8 +243,10 @@ module Foreman
         # Fails with the path of the field that has the problem.
         def fail_machine(machine, problem)
           fail("event", problem) if problem.start_with?("#{machine} has no event")
+
           argument = /\A(args\[\d+\]) (.*)\z/.match(problem)
           fail(argument[1], argument[2]) if argument
+
           fail("args", problem)
         end
 
@@ -244,10 +255,12 @@ module Foreman
           ok = source["ok"]
           if ok == true
             fail("result", "must be JSON data") unless source.key?("result")
+
             return { "type" => "tool.result", "toolCall" => tool_call, "ok" => true,
                      "result" => json(source["result"], "result", 2) }
           end
           fail("ok", "must be true or false") unless ok == false
+
           error = object(source["error"], "error")
           message = string(error["message"], "error.message")
           copy = { "message" => message }
@@ -258,6 +271,7 @@ module Foreman
         def presence(source)
           members = source["members"]
           fail("members", "must be a list") unless members.is_a?(Array)
+
           holder = source["holder"]
           list = members.each_with_index.map do |value, index|
             path = "members[#{index}]"
@@ -273,6 +287,7 @@ module Foreman
           event = { "type" => "tool.resume", "toolCall" => name(source["toolCall"], "toolCall"),
                     "turn" => name(source["turn"], "turn"), "approval" => name(source["approval"], "approval") }
           fail("approved", "must be true or false") unless [true, false].include?(source["approved"])
+
           event["approved"] = source["approved"]
           event["reason"] = string(source["reason"], "reason") if source.key?("reason")
           event

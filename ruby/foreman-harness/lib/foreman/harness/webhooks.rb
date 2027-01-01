@@ -136,6 +136,7 @@ module Foreman
         unless self.class.allowed_host?(uri.host, @allow)
           raise WebhookError, "The host #{uri.host} is not on the webhook allow list."
         end
+
         check_addresses(uri.hostname) unless @allow_private
         uri
       rescue URI::InvalidURIError
@@ -197,7 +198,7 @@ module Foreman
       # The enabled hooks of an event. With an error of the store, `on_error` gets it, and the
       # event goes to no hook.
       def hooks_for(event)
-        cached.select do |hook|
+        hooks.select do |hook|
           hook["attributes"]["enabled"] && self.class.matches?(hook["attributes"]["event"], event)
         end
       rescue StandardError => e
@@ -206,7 +207,7 @@ module Foreman
       end
 
       # The hook records, listed once and again only after a hook changes (not for each token).
-      def cached = @lock.synchronize { @hooks ||= @resources.list("hook") }
+      def hooks = @lock.synchronize { @hooks ||= @resources.list("hook") }
 
       def clear = @lock.synchronize { @hooks = nil }
     end

@@ -163,7 +163,7 @@ module Foreman
     class AnthropicProvider < HttpProvider
       BASE_URL = "https://api.anthropic.com"
 
-      def chat(request, cancel, &on_text)
+      def chat(request, cancel, &)
         body = { "model" => request["model"], "max_tokens" => @max_tokens, "stream" => true,
                  "messages" => request["messages"].map { |message| message_of(message) } }
         body["system"] = request["system"] if request["system"]
@@ -174,7 +174,7 @@ module Foreman
           end
         end
         headers = { "x-api-key" => @api_key, "anthropic-version" => "2023-06-01" }
-        read(body, headers, cancel, &on_text)
+        read(body, headers, cancel, &)
       end
 
       private
@@ -187,12 +187,12 @@ module Foreman
       end
 
       # Adds one event of the stream to the blocks, the usage and the stop reason.
-      def read_event(state, event, &on_text)
+      def read_event(state, event, &)
         blocks = state[:blocks]
         case event["type"]
         when "message_start" then add_usage(state[:usage], event["message"]["usage"])
         when "content_block_start" then blocks[event["index"]] = event["content_block"].merge("json" => +"")
-        when "content_block_delta" then delta(blocks[event["index"]], event["delta"], &on_text)
+        when "content_block_delta" then delta(blocks[event["index"]], event["delta"], &)
         when "message_delta"
           state[:stop_reason] = event["delta"]["stop_reason"]
           add_usage(state[:usage], event["usage"] || {})
@@ -206,7 +206,9 @@ module Foreman
         usage = state[:usage]
         blocks = state[:blocks].compact
         last = blocks.last # A block that has another one after it is whole.
-        check_not_cut(last["name"], last["json"], state[:stop_reason]) if last && last["type"] == "tool_use" && last["input"].to_h.empty?
+        if last && last["type"] == "tool_use" && last["input"].to_h.empty?
+          check_not_cut(last["name"], last["json"], state[:stop_reason])
+        end
         { "parts" => blocks.filter_map { |block| part_of(block) }, "stopReason" => state[:stop_reason],
           "usage" => { "inputTokens" => usage["input"] + usage["cacheRead"] + usage["cacheWrite"],
                        "outputTokens" => usage["output"], "cacheReadTokens" => usage["cacheRead"],
@@ -261,7 +263,7 @@ module Foreman
     class OpenAIProvider < HttpProvider
       BASE_URL = "https://api.openai.com/v1"
 
-      def chat(request, cancel, &on_text)
+      def chat(request, cancel, &)
         messages = request["system"] ? [{ "role" => "system", "content" => request["system"] }] : []
         request["messages"].each { |message| messages.concat(messages_of(message)) }
         body = { "model" => request["model"], "stream" => true, "stream_options" => { "include_usage" => true },
@@ -274,7 +276,7 @@ module Foreman
           end
         end
         headers = @api_key ? { "authorization" => "Bearer #{@api_key}" } : {}
-        read(body, headers, cancel, &on_text)
+        read(body, headers, cancel, &)
       end
 
       private

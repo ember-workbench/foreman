@@ -7,8 +7,6 @@ AllCops:
 
 Style/StringLiterals:
   EnforcedStyle: double_quotes
-Style/StringLiteralsInInterpolation:
-  EnforcedStyle: double_quotes
 
 Layout/LineLength:
   Max: 130
@@ -35,3 +33,24 @@ Metrics/ClassLength:
 Metrics/ParameterLists:
   Max: 6
   CountKeywordArgs: false
+
+# A name of a test ends with the HTTP status, as `gets_404`.
+Naming/VariableNumber:
+  CheckMethodNames: false
+
+# `on_handOff` is the handler of the event `handOff` of the protocol. `fire` finds it by that name.
+Naming/MethodName:
+  AllowedPatterns:
+    - '\Aon_'
+
+# `op` is the word of the Dovetail protocol for a change. The other names are the default.
+Naming/MethodParameterName:
+  AllowedNames: [as, at, by, cc, db, id, if, in, io, ip, of, on, os, pp, to, op]
+
+# These methods do a step. Their value tells how the step ended: they are not questions.
+Naming/PredicateMethod:
+  AllowedMethods:
+    - call
+    - wait
+    - step
+    - answer_call
