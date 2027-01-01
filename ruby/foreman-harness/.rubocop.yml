@@ -25,10 +25,12 @@ Metrics/CyclomaticComplexity:
   Max: 10
 Metrics/PerceivedComplexity:
   Max: 10
+# `Api`, `Runtime`, `Resources`, `Schema` and the event checker each have the same part as in
+# python/foreman-fastapi (ADR 0130), so a change of a rule is at the same place in the two languages.
 Metrics/ModuleLength:
-  Max: 150
+  Enabled: false
 Metrics/ClassLength:
-  Max: 150
+  Enabled: false
 # A keyword names its value at the call, so a long list of keywords is clear.
 Metrics/ParameterLists:
   Max: 6
