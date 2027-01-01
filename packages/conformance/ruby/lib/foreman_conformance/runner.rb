@@ -36,15 +36,12 @@ module ForemanConformance
 
   # Gives [:ok, captures] or [:fail, path, message].
   def check_body(expected, text, captures)
-    json = begin
-      JSON.parse(text)
-    rescue JSON::ParserError
-      return [:fail, "body", "is not JSON"]
-    end
-    result = match(expected, json, captures)
+    result = match(expected, JSON.parse(text), captures)
     return [:fail, result[:path].empty? ? "body" : "body.#{result[:path]}", result[:message]] unless result[:ok]
 
     [:ok, result[:captures]]
+  rescue JSON::ParserError
+    [:fail, "body", "is not JSON"]
   end
 
   # Gives [:ok, captures] or [:fail, path, message].

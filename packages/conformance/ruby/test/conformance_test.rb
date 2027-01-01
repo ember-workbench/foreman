@@ -39,7 +39,7 @@ class ConformanceTest < Minitest::Test
   end
 
   ForemanConformance.fixture("matcher")["cases"].each do |row|
-    define_method("test_matcher: #{row["name"]}") do
+    define_method("test_matcher: #{row['name']}") do
       result = ForemanConformance.match(row["expected"], row["actual"], row["captures"] || {})
       assert_equal row["match"], result[:ok], row["name"]
       assert_equal row["path"] || "", result[:path] unless result[:ok]
