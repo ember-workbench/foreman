@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # The workflows name each action by its commit. This keeps those commits current: one pull
+  # request a month, with no release that is less than a week old.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']
