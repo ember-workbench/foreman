@@ -8,8 +8,9 @@ import json
 import math
 import unittest
 
-from foreman_fastapi.events import parse_event
 from support import FIXTURES, fixture
+
+from foreman_fastapi.events import parse_event
 
 
 def _event(**fields):

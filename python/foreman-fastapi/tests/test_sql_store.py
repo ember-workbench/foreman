@@ -65,11 +65,18 @@ class SqlStoreTest(unittest.TestCase):
         body = '{"data":{"type":"session","attributes":{"mode":"strict","title":"Plan"}}}'
         created = client.post("/foreman/sessions", content=body, headers=headers).json()["data"]
         self.assertEqual("Plan", self.store.get("session", created["id"])["attributes"]["title"])
-        self.assertEqual("idle", client.get(f"/foreman/sessions/{created['id']}", headers=headers).json()["data"]["attributes"]["state"])
+        self.assertEqual(
+            "idle", client.get(f"/foreman/sessions/{created['id']}", headers=headers).json()["data"]["attributes"]["state"]
+        )
 
 
 def _turn(id, session):
-    return {"type": "turn", "id": id, "attributes": {}, "relationships": {"session": {"data": {"type": "session", "id": session}}}}
+    return {
+        "type": "turn",
+        "id": id,
+        "attributes": {},
+        "relationships": {"session": {"data": {"type": "session", "id": session}}},
+    }
 
 
 class QueryContract:
@@ -127,9 +134,14 @@ class PageApiTest(unittest.TestCase):
         client = TestClient(foreman.app())
         headers = {"authorization": "Bearer x", "content-type": "application/vnd.api+json"}
         for _ in range(3):
-            client.post("/foreman/sessions", content='{"data":{"type":"session","attributes":{"mode":"strict"}}}', headers=headers)
+            client.post(
+                "/foreman/sessions", content='{"data":{"type":"session","attributes":{"mode":"strict"}}}', headers=headers
+            )
         page = client.get("/foreman/sessions?page[size]=2", headers=headers).json()
-        self.assertEqual((["a", "b"], "/foreman/sessions?page%5Bsize%5D=2&page%5Bafter%5D=b"), ([r["id"] for r in page["data"]], page["links"]["next"]))
+        self.assertEqual(
+            (["a", "b"], "/foreman/sessions?page%5Bsize%5D=2&page%5Bafter%5D=b"),
+            ([r["id"] for r in page["data"]], page["links"]["next"]),
+        )
         rest = client.get(page["links"]["next"], headers=headers).json()
         self.assertEqual((["c"], None), ([r["id"] for r in rest["data"]], rest.get("links", {}).get("next")))
         self.assertEqual(3, len(client.get("/foreman/sessions", headers=headers).json()["data"]))

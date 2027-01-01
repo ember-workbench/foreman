@@ -1,9 +1,10 @@
 import json
 import unittest
 
+from support import PROTOCOL_JSON
+
 from foreman_fastapi import schema as s
 from foreman_fastapi.schema import ResourceError
-from support import PROTOCOL_JSON
 
 
 def _body(type_, attributes=None, **data):
@@ -31,9 +32,28 @@ class SchemaTest(unittest.TestCase):
 
     def test_the_checker_knows_each_keyword_of_the_schemas(self):
         known = {
-            "$ref", "$schema", "$id", "$comment", "type", "const", "enum", "maxLength", "minLength", "pattern",
-            "format", "minimum", "minItems", "items", "required", "properties", "additionalProperties", "allOf",
-            "oneOf", "readOnly", "description", "title",
+            "$ref",
+            "$schema",
+            "$id",
+            "$comment",
+            "type",
+            "const",
+            "enum",
+            "maxLength",
+            "minLength",
+            "pattern",
+            "format",
+            "minimum",
+            "minItems",
+            "items",
+            "required",
+            "properties",
+            "additionalProperties",
+            "allOf",
+            "oneOf",
+            "readOnly",
+            "description",
+            "title",
         }
         found = set()
 
@@ -88,17 +108,13 @@ class SchemaTest(unittest.TestCase):
         )
 
     def test_check_write_checks_patterns_lengths_and_formats(self):
-        self.refused(
-            "invalid", "/data/attributes/name", lambda: s.check_write("tool", _body("tool", {"name": "has space"}))
-        )
+        self.refused("invalid", "/data/attributes/name", lambda: s.check_write("tool", _body("tool", {"name": "has space"})))
         self.refused(
             "invalid",
             "/data/attributes/webhookUrl",
             lambda: s.check_write("tool", _body("tool", {"webhookUrl": "not a url"})),
         )
-        self.refused(
-            "invalid", "/data/attributes/inputSchema", lambda: s.check_write("tool", _body("tool", {"inputSchema": []}))
-        )
+        self.refused("invalid", "/data/attributes/inputSchema", lambda: s.check_write("tool", _body("tool", {"inputSchema": []})))
         s.check_write("tool", _body("tool", {"webhookUrl": "https://example.com/hook", "description": ""}))
         self.refused(
             "invalid", "/data/attributes/title", lambda: s.check_write("session", _body("session", {"title": "x" * 201}))
@@ -127,9 +143,7 @@ class SchemaTest(unittest.TestCase):
         self.refused(
             "invalid",
             "/data/relationships/livery/data",
-            lambda: s.check_write(
-                "session", _body("session", relationships={"livery": {"data": {"type": "tool", "id": "x"}}})
-            ),
+            lambda: s.check_write("session", _body("session", relationships={"livery": {"data": {"type": "tool", "id": "x"}}})),
         )
 
     def test_check_attributes_needs_each_attribute(self):
@@ -197,8 +211,7 @@ class ToolArgumentsTest(unittest.TestCase):
         )
         rules = {"type": [["string"], {"a": 1}, "string"], "enum": [-3]}
         self.assertEqual(
-            "The arguments of the tool t are not valid: the arguments must be equal to one of the allowed values"
-            + tail,
+            "The arguments of the tool t are not valid: the arguments must be equal to one of the allowed values" + tail,
             tool_arguments_problem("t", rules, "abcdef"),
         )
         self.assertIsNone(tool_arguments_problem("t", {"type": [{"a": 1}, "integer"]}, 5))

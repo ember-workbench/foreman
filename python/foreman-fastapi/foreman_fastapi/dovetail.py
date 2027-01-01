@@ -17,7 +17,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request, WebSocket
 from fastapi import Response as HttpResponse
@@ -470,9 +470,20 @@ class DovetailServer:
     """
 
     # skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
-    def __init__(self, authenticate=None, authorize=None, handle_write=None, limits=None, history=1000,
-                 awareness_timeout=30, clock=time.monotonic, on_error=None, notifications=None, broker=None,
-                 wall_clock=None):
+    def __init__(
+        self,
+        authenticate=None,
+        authorize=None,
+        handle_write=None,
+        limits=None,
+        history=1000,
+        awareness_timeout=30,
+        clock=time.monotonic,
+        on_error=None,
+        notifications=None,
+        broker=None,
+        wall_clock=None,
+    ):
         self._authenticate = authenticate
         self._authorize = authorize
         self._handle_write = handle_write
@@ -488,7 +499,7 @@ class DovetailServer:
         self._connections = {}
         self._lock = threading.RLock()
         self.notifications = notifications if notifications is not None else MemoryNotificationStore()
-        self._wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
+        self._wall_clock = wall_clock or (lambda: datetime.now(UTC))
         self._id = str(uuid.uuid4())
         self._broker = broker
         if broker is not None:
@@ -531,7 +542,7 @@ class DovetailServer:
     # The notifications (Dovetail ADR 0009 and ADR 0012).
 
     def _now(self):
-        moment = self._wall_clock().astimezone(timezone.utc)
+        moment = self._wall_clock().astimezone(UTC)
         return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
     # skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
@@ -870,7 +881,9 @@ def _add_notification_routes(router, server, prefix):
         if filter not in NOTIFICATION_FILTERS:
             return _answer(400, {"errors": [{"status": "400", "title": "Unknown filter"}]})
         limit = query.get("limit", "20")
-        page = server.notifications.list(user_id, filter, query.get("before"), int(limit) if re.fullmatch("[0-9]{1,9}", limit) else 20)
+        page = server.notifications.list(
+            user_id, filter, query.get("before"), int(limit) if re.fullmatch("[0-9]{1,9}", limit) else 20
+        )
         meta = {"next": page["next"], "unread": server.notifications.unread_count(user_id)}
         return _answer(200, {"data": page["data"], "meta": meta})
 
@@ -927,7 +940,7 @@ def _add_sse_routes(router, server, prefix):
                 while True:
                     try:
                         item = await asyncio.wait_for(sink.queue.get(), HEARTBEAT_SECONDS)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         yield ": ping\n\n"
                         continue
                     if isinstance(item, tuple):

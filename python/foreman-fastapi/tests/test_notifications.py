@@ -7,9 +7,9 @@ import unittest
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from test_dovetail import Wire, _hello
 
 from foreman_fastapi.dovetail import DovetailServer, MemoryBroker, PostgresBroker, dovetail_routes
-from test_dovetail import Wire, _hello
 
 ACTOR = {"type": "user", "id": "u2"}
 TARGET = {"type": "session", "id": "s1"}
@@ -31,8 +31,15 @@ class NotificationsTest(unittest.TestCase):
     def test_notify_stores_and_sends_to_the_user_room(self):
         _, wire = join(self.server, "user:u1")
         notification = self.server.notify("u1", verb="mentioned", actor=ACTOR, target=TARGET, attributes={"title": "Hi"})
-        self.assertEqual(("notification", "mentioned", "Hi", None), (
-            notification["type"], notification["attributes"]["verb"], notification["attributes"]["title"], notification["attributes"]["readAt"]))
+        self.assertEqual(
+            ("notification", "mentioned", "Hi", None),
+            (
+                notification["type"],
+                notification["attributes"]["verb"],
+                notification["attributes"]["title"],
+                notification["attributes"]["readAt"],
+            ),
+        )
         frame = wire.take()
         self.assertEqual(("feed", notification), (frame["type"], frame["ops"][0]["document"]["data"]))
         self.assertEqual([notification], self.server.notifications.list("u1")["data"])
@@ -58,10 +65,19 @@ class NotificationsTest(unittest.TestCase):
     def test_a_write_to_the_own_room_marks_a_notification_read(self):
         notification = self.server.notify("u1", verb="a", actor=ACTOR, target=TARGET)
         connection, wire = join(self.server, "user:u1")
-        data = {"type": "notification", "id": notification["id"], "attributes": {"readAt": "2026-12-04T10:00:00.000Z", "verb": "x"}}
-        connection.receive(json.dumps({"type": "write", "id": "w1", "room": "user:u1", "op": {"op": "upsert", "document": {"data": data}}}))
+        data = {
+            "type": "notification",
+            "id": notification["id"],
+            "attributes": {"readAt": "2026-12-04T10:00:00.000Z", "verb": "x"},
+        }
+        connection.receive(
+            json.dumps({"type": "write", "id": "w1", "room": "user:u1", "op": {"op": "upsert", "document": {"data": data}}})
+        )
         ack = wire.take()
-        self.assertEqual(("ack", "2026-12-04T10:00:00.000Z", "a"), (ack["type"], ack["document"]["data"]["attributes"]["readAt"], ack["document"]["data"]["attributes"]["verb"]))
+        self.assertEqual(
+            ("ack", "2026-12-04T10:00:00.000Z", "a"),
+            (ack["type"], ack["document"]["data"]["attributes"]["readAt"], ack["document"]["data"]["attributes"]["verb"]),
+        )
 
     def test_the_http_routes(self):
         app = FastAPI()

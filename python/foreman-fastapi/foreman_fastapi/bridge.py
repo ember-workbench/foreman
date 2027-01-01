@@ -8,7 +8,7 @@ DovetailBridge of @foreman-ts/server and the foreman-harness gem.
 
 import queue
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from . import protocol
 from .events import parse_event
@@ -80,7 +80,7 @@ class Bridge:
         self.resources = resources
         self.server = server
         self._authorize = authorize or (lambda *_: True)
-        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._clock = clock or (lambda: datetime.now(UTC))
         self._fallback_authorize = fallback_authorize
         self._fallback_write = fallback_write
         self._seq = {}

@@ -1,9 +1,11 @@
 import json
 import threading
 import unittest
+from typing import ClassVar
+
+from support import REPO
 
 from foreman_fastapi.providers import AnthropicProvider, OpenAIProvider, ProviderError
-from support import REPO
 
 RECORDINGS = REPO / "packages"
 
@@ -53,7 +55,9 @@ class AnthropicTest(unittest.TestCase):
         self.assertEqual("k", sent["headers"]["x-api-key"])
         body = sent["body"]
         self.assertEqual(("m", "Be brief.", True), (body["model"], body["system"], body["stream"]))
-        self.assertEqual({"type": "tool_use", "id": "t1", "name": "weather", "input": {"city": "X"}}, body["messages"][1]["content"][0])
+        self.assertEqual(
+            {"type": "tool_use", "id": "t1", "name": "weather", "input": {"city": "X"}}, body["messages"][1]["content"][0]
+        )
         self.assertEqual("t1", body["messages"][2]["content"][0]["tool_use_id"])
         self.assertEqual({"type": "object"}, body["tools"][0]["input_schema"])
 
@@ -82,7 +86,9 @@ class OpenAITest(unittest.TestCase):
         answer = OpenAIProvider(api_key="k", transport=transport).chat(REQUEST, threading.Event(), deltas.append)
         self.assertEqual(["Hello", " from Montréal."], deltas)
         self.assertEqual([{"type": "text", "text": "Hello from Montréal."}], answer["parts"])
-        self.assertEqual({"inputTokens": 1200, "outputTokens": 6, "cacheReadTokens": 1024, "cacheWriteTokens": 0}, answer["usage"])
+        self.assertEqual(
+            {"inputTokens": 1200, "outputTokens": 6, "cacheReadTokens": 1024, "cacheWriteTokens": 0}, answer["usage"]
+        )
         self.assertEqual("https://api.openai.com/v1/chat/completions", sent["url"])
         self.assertEqual("Bearer k", sent["headers"]["authorization"])
         messages = sent["body"]["messages"]
@@ -137,12 +143,18 @@ def _stream(*events, end="\n\n"):
 
 
 class CutAnswerTest(unittest.TestCase):
-    START = {"type": "message_start", "message": {"usage": {"input_tokens": 1}}}
-    TOOL = {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "t1", "name": "remove"}}
-    STOP = {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 2}}
+    START: ClassVar = {"type": "message_start", "message": {"usage": {"input_tokens": 1}}}
+    TOOL: ClassVar = {
+        "type": "content_block_start",
+        "index": 0,
+        "content_block": {"type": "tool_use", "id": "t1", "name": "remove"},
+    }
+    STOP: ClassVar = {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 2}}
 
     def anthropic(self, *events, **options):
-        return AnthropicProvider(transport=_stream(self.START, *events, **options)).chat(REQUEST, threading.Event(), lambda _: None)
+        return AnthropicProvider(transport=_stream(self.START, *events, **options)).chat(
+            REQUEST, threading.Event(), lambda _: None
+        )
 
     def openai(self, *events, **options):
         return OpenAIProvider(transport=_stream(*events, **options)).chat(REQUEST, threading.Event(), lambda _: None)

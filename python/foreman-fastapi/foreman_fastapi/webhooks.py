@@ -34,8 +34,17 @@ class WebhookError(Exception):
 PRIVATE_RANGES = [
     ipaddress.ip_network(range_)
     for range_ in (
-        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
-        "192.168.0.0/16", "::/128", "::1/128", "fc00::/7", "fe80::/10",
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "::/128",
+        "::1/128",
+        "fc00::/7",
+        "fe80::/10",
     )
 ]
 
@@ -67,7 +76,7 @@ def is_private_address(text):
 
 
 def _digest(secret, timestamp, body):
-    return hmac.new(secret.encode("utf-8"), f"{timestamp}.{body}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.new(secret.encode("utf-8"), f"{timestamp}.{body}".encode(), hashlib.sha256).hexdigest()
 
 
 def sign(secret, now, body):
@@ -119,7 +128,9 @@ class Webhooks:
     """
 
     # skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
-    def __init__(self, allow, secret, allow_http=False, transport=None, timeout=10, clock=time.time, resolver=resolve, allow_private=False):
+    def __init__(
+        self, allow, secret, allow_http=False, transport=None, timeout=10, clock=time.time, resolver=resolve, allow_private=False
+    ):
         """`resolver(host)` gives the addresses of a host (tests give a fake). `allow_private`
         lets a webhook on a private address through, for local development only."""
         self.allow = list(allow)

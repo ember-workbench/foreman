@@ -20,7 +20,11 @@ class Model:
 
     def chat(self, request, cancel, on_text):
         self.calls += 1
-        parts = [{"type": "tool-use", "id": "t1", "name": "add", "arguments": {}}] if self.calls == 1 else [{"type": "text", "text": "ok"}]
+        parts = (
+            [{"type": "tool-use", "id": "t1", "name": "add", "arguments": {}}]
+            if self.calls == 1
+            else [{"type": "text", "text": "ok"}]
+        )
         return {"parts": parts, "stopReason": "end", "usage": {**ZERO, "inputTokens": 7, "outputTokens": 3}}
 
 
@@ -58,19 +62,29 @@ class OtelTest(unittest.TestCase):
         session = self.post("sessions", {"type": "session", "attributes": {"mode": "strict"}})
         tool = self.post("tools", {"type": "tool", "attributes": {"name": "add", "approval": "auto"}})
         tools = {"tools": {"data": [{"type": "tool", "id": tool["id"]}]}}
-        agent = self.post("agents", {"type": "agent", "attributes": {"name": "bot", "kind": "loop", "model": "m"}, "relationships": tools})
+        agent = self.post(
+            "agents", {"type": "agent", "attributes": {"name": "bot", "kind": "loop", "model": "m"}, "relationships": tools}
+        )
         session_ref = {"session": {"data": {"type": "session", "id": session["id"]}}}
-        turn = self.post("turns", {"type": "turn", "attributes": {"author": "agent", "authorId": agent["id"]}, "relationships": session_ref})
+        turn = self.post(
+            "turns", {"type": "turn", "attributes": {"author": "agent", "authorId": agent["id"]}, "relationships": session_ref}
+        )
         self.foreman.runtime.wait(5)
         [invoke] = self.spans("invoke_agent bot")
         self.assertEqual("done", invoke.attributes["foreman.turn.state"])
-        self.assertEqual((turn["id"], session["id"]), (invoke.attributes["foreman.turn.id"], invoke.attributes["gen_ai.conversation.id"]))
+        self.assertEqual(
+            (turn["id"], session["id"]), (invoke.attributes["foreman.turn.id"], invoke.attributes["gen_ai.conversation.id"])
+        )
         chats = self.spans("chat m")
         self.assertEqual(2, len(chats))
         self.assertTrue(all(c.kind == SpanKind.CLIENT and c.parent.span_id == invoke.context.span_id for c in chats))
-        self.assertEqual((7, 3), (chats[0].attributes["gen_ai.usage.input_tokens"], chats[0].attributes["gen_ai.usage.output_tokens"]))
+        self.assertEqual(
+            (7, 3), (chats[0].attributes["gen_ai.usage.input_tokens"], chats[0].attributes["gen_ai.usage.output_tokens"])
+        )
         [tool_span] = self.spans("execute_tool add")
-        self.assertEqual(("add", "server"), (tool_span.attributes["gen_ai.tool.name"], tool_span.attributes["foreman.tool.execution"]))
+        self.assertEqual(
+            ("add", "server"), (tool_span.attributes["gen_ai.tool.name"], tool_span.attributes["foreman.tool.execution"])
+        )
         self.assertEqual(invoke.context.span_id, tool_span.parent.span_id)
 
     def test_a_failed_span_has_the_error_status(self):
@@ -78,8 +92,7 @@ class OtelTest(unittest.TestCase):
 
         tracer = TracerProvider()
         tracer.add_span_processor(SimpleSpanProcessor(self.exporter))
-        with self.assertRaises(ValueError):
-            with telemetry.span(tracer.get_tracer("t"), "x", "INTERNAL", {}):
-                raise ValueError("boom")
+        with self.assertRaises(ValueError), telemetry.span(tracer.get_tracer("t"), "x", "INTERNAL", {}):
+            raise ValueError("boom")
         [span] = self.spans("x")
         self.assertEqual((StatusCode.ERROR, "ValueError"), (span.status.status_code, span.attributes["error.type"]))

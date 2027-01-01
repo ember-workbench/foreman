@@ -1,9 +1,11 @@
 import base64
+import contextlib
 import json
 import unittest
 from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 from foreman_fastapi.vault import MemoryVaultStore, Vault, VaultError
 
 NODE = json.loads((Path(__file__).parent / "fixtures" / "vault.json").read_text())
@@ -50,7 +52,9 @@ class VaultTest(unittest.TestCase):
     def test_resolve_takes_vault_and_env_references(self):
         vault = Vault(key=KEY, env={"KEY": "from-env"})
         vault.put("a", "from-vault")
-        self.assertEqual(("from-vault", "from-env", None), (vault.resolve("vault:a"), vault.resolve("env:KEY"), vault.resolve("env:NO")))
+        self.assertEqual(
+            ("from-vault", "from-env", None), (vault.resolve("vault:a"), vault.resolve("env:KEY"), vault.resolve("env:NO"))
+        )
         with self.assertRaises(VaultError):
             vault.resolve("file:x")
 
@@ -87,10 +91,8 @@ class VaultTest(unittest.TestCase):
             out = AESGCM(KEY).encrypt(iv, b"secret", b"foreman-vault:v1:a")
             sealed = {"v": 1, "alg": "A256GCM", "key": "", "iv": b64(iv), "tag": b64(out[-16:]), "data": b64(out[:-16])}
             vault.store.set("a", json.dumps(sealed))
-            try:
+            with contextlib.suppress(VaultError):
                 opened.append((size, vault.reveal("a")))
-            except VaultError:
-                pass
         self.assertEqual([(12, "secret")], opened)
 
     def test_the_tag_of_a_sealed_value_has_16_bytes(self):
@@ -103,8 +105,6 @@ class VaultTest(unittest.TestCase):
             parts = {"data": out[:-size], "tag": out[-size:]}
             texts = {name: base64.b64encode(raw).decode("ascii") for name, raw in parts.items()}
             store.set(NODE["name"], json.dumps({**sealed, **texts}))
-            try:
+            with contextlib.suppress(VaultError):
                 opened.append((size, vault.reveal(NODE["name"])))
-            except VaultError:
-                pass
         self.assertEqual([(16, NODE["secret"])], opened)

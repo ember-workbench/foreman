@@ -9,7 +9,7 @@ import copy
 import re
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import quote
 
 from . import schema
@@ -119,9 +119,7 @@ def identifiers(value):
     data = value.get("data")
     items = data if isinstance(data, list) else ([] if data is None else [data])
     return [
-        item
-        for item in items
-        if isinstance(item, dict) and isinstance(item.get("type"), str) and isinstance(item.get("id"), str)
+        item for item in items if isinstance(item, dict) and isinstance(item.get("type"), str) and isinstance(item.get("id"), str)
     ]
 
 
@@ -131,7 +129,7 @@ def _keys(value):
 
 
 def _iso(moment):
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
 def _blank(value):
@@ -177,7 +175,7 @@ _REGISTRY_CHECKS = {
 class Resources:
     def __init__(self, store=None, clock=None, ids=None):
         self.store = store if store is not None else MemoryStore()
-        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._clock = clock or (lambda: datetime.now(UTC))
         self._ids = ids or (lambda: str(uuid.uuid4()))
         self._listeners = []
         # Each write reads the store first, so two requests at the same time would lose a change.
@@ -308,9 +306,9 @@ class Resources:
     def _registry_rules(self, record, before):
         type_, attributes = record["type"], record["attributes"]
         name = attributes.get("name")
-        if isinstance(name, str) and (before is None or before["attributes"].get("name") != name):
-            if self._name_taken(record, name):
-                raise ResourceError("conflict", f"A {type_} with the name {name} exists.", "/data/attributes/name")
+        new_name = isinstance(name, str) and (before is None or before["attributes"].get("name") != name)
+        if new_name and self._name_taken(record, name):
+            raise ResourceError("conflict", f"A {type_} with the name {name} exists.", "/data/attributes/name")
         check = _REGISTRY_CHECKS.get(type_)
         if check is not None:
             check(attributes)

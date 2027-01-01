@@ -1,11 +1,11 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from foreman_fastapi.memory_store import MemoryStore
-from foreman_fastapi.resources import Resources, path, plural, registry_kind, type_of_plural, TYPES
+from foreman_fastapi.resources import TYPES, Resources, path, plural, registry_kind, type_of_plural
 from foreman_fastapi.schema import ResourceError
 
-NOW = datetime(2026, 12, 4, 10, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC)
 
 
 def _body(type_, attributes=None, relationships=None, id=None):
@@ -79,7 +79,11 @@ class ResourcesTest(unittest.TestCase):
         session = self.resources.create("session", _body("session", {"mode": "strict"}))
         turn = self.resources.create(
             "turn",
-            _body("turn", {"author": "user", "authorId": "u1"}, relationships={"session": {"data": {"type": "session", "id": session["id"]}}}),
+            _body(
+                "turn",
+                {"author": "user", "authorId": "u1"},
+                relationships={"session": {"data": {"type": "session", "id": session["id"]}}},
+            ),
         )
         self.assertEqual((None, None, None), tuple(turn["attributes"][k] for k in ("startedAt", "endedAt", "mode")))
 
@@ -88,9 +92,7 @@ class ResourcesTest(unittest.TestCase):
 
     def test_create_refuses_an_id_that_exists(self):
         self.resources.create("tool", _body("tool", {"name": "a"}, id="t1"))
-        self.refused(
-            "conflict", "/data/id", lambda: self.resources.create("tool", _body("tool", {"name": "b"}, id="t1"))
-        )
+        self.refused("conflict", "/data/id", lambda: self.resources.create("tool", _body("tool", {"name": "b"}, id="t1")))
 
     def test_update_merges_and_counts_the_version_of_a_skill(self):
         self.resources.create("skill", _body("skill", {"name": "deploy", "description": "Deploys."}))
@@ -141,9 +143,7 @@ class ResourcesTest(unittest.TestCase):
     def test_patch_sets_read_only_attributes_for_the_server(self):
         self.resources.create("session", _body("session", {"mode": "strict"}))
         self.assertEqual("closed", self.resources.patch("session", "id-1", {"state": "closed"})["attributes"]["state"])
-        self.refused(
-            "invalid", "/data/attributes/state", lambda: self.resources.patch("session", "id-1", {"state": "lost"})
-        )
+        self.refused("invalid", "/data/attributes/state", lambda: self.resources.patch("session", "id-1", {"state": "lost"}))
 
     def test_insert_takes_trusted_data(self):
         call = self.resources.insert("tool-call", {"attributes": {"name": "echo", "state": "running"}})
