@@ -20,7 +20,7 @@ class ActiveRecordStoreTest < Minitest::Test
     @store.put(record("t2", "b"))
     assert_equal 2, Foreman::Rails::Record.where(resource_type: "tool").count
     assert_equal record("t1", "a"), @store.get("tool", "t1")
-    assert_equal %w[t1 t2], @store.list("tool").map { |r| r["id"] }
+    assert_equal(%w[t1 t2], @store.list("tool").map { |r| r["id"] })
     assert_nil @store.get("rule", "t1")
   end
 
@@ -57,11 +57,11 @@ class ActiveRecordStoreTest < Minitest::Test
     assert_equal [%w[a b c], "c"], [records.map { |r| r["id"] }, cursor]
     records, cursor = @store.query("turn", filter: { "session" => "s1" }, after: "c", limit: 3)
     assert_equal [%w[d], nil], [records.map { |r| r["id"] }, cursor]
-    assert_equal %w[e], @store.query("turn", filter: { "session" => "s2" })[0].map { |r| r["id"] }
+    assert_equal(%w[e], @store.query("turn", filter: { "session" => "s2" })[0].map { |r| r["id"] })
     @store.put(turn("a", "s2"))
-    assert_equal %w[b c d], @store.query("turn", filter: { "session" => "s1" })[0].map { |r| r["id"] }
+    assert_equal(%w[b c d], @store.query("turn", filter: { "session" => "s1" })[0].map { |r| r["id"] })
     @store.delete("turn", "e")
-    assert_equal %w[a], @store.query("turn", filter: { "session" => "s2" })[0].map { |r| r["id"] }
+    assert_equal(%w[a], @store.query("turn", filter: { "session" => "s2" })[0].map { |r| r["id"] })
     assert_equal [[], nil], @store.query("turn", filter: { "session" => "s1", "parent" => "x" })
   end
 end

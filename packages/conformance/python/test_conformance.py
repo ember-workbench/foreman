@@ -124,9 +124,7 @@ class MatcherTest(unittest.TestCase):
 
     def test_a_none_key_is_a_key(self):
         self.assertEqual({"ok": True, "captures": {}}, fc.match({None: 1}, {None: 1}))
-        self.assertEqual(
-            {"ok": False, "path": None, "message": "expected 1, got 2"}, fc.match({None: 1}, {None: 2})
-        )
+        self.assertEqual({"ok": False, "path": None, "message": "expected 1, got 2"}, fc.match({None: 1}, {None: 2}))
 
 
 def _matcher_test(row):

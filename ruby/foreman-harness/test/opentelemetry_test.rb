@@ -40,10 +40,12 @@ class OpenTelemetryTest < Minitest::Test
   def test_a_turn_makes_the_server_agent_model_and_tool_spans
     tool = @resources.insert("tool", { "attributes" => { "name" => "echo", "approval" => "auto" } })
     agent = @resources.insert("agent", { "attributes" => { "name" => "helper", "kind" => "loop", "model" => "m1" },
-                                         "relationships" => { "tools" => { "data" => [{ "type" => "tool", "id" => tool["id"] }] } } })
+                                         "relationships" => { "tools" => { "data" => [{ "type" => "tool",
+                                                                                        "id" => tool["id"] }] } } })
     session = @resources.insert("session", { "attributes" => { "mode" => "strict" } })
     post("/foreman/turns", { "data" => { "type" => "turn", "attributes" => { "author" => "agent", "authorId" => agent["id"] },
-                                         "relationships" => { "session" => { "data" => { "type" => "session", "id" => session["id"] } } } } })
+                                         "relationships" => { "session" => { "data" => { "type" => "session",
+                                                                                         "id" => session["id"] } } } } })
     spans = @exporter.finished_spans.to_h { |span| [span.name, span] }
     assert_equal ["chat m1", "execute_tool echo", "invoke_agent helper", "POST /foreman/turns"].sort, spans.keys.sort
     assert_equal :server, spans["POST /foreman/turns"].kind

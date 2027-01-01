@@ -6,10 +6,10 @@ import threading
 import unittest
 
 from fastapi.testclient import TestClient
+from support import REPO
 
 from foreman_fastapi import Foreman, RateLimiter, Resources
 from foreman_fastapi.providers import AnthropicProvider, ProviderError
-from support import REPO
 
 MEDIA = "application/vnd.api+json"
 ZERO = {"inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0, "cacheWriteTokens": 0}
@@ -141,7 +141,10 @@ class RuntimeTest(unittest.TestCase):
         denied = self.make("tool", {"name": "no", "approval": "deny"})
         _, _, _, _, body = self.agent_turn([broken_tool["id"], denied["id"]])
         self.wait()
-        states = {c["attributes"]["name"]: (c["attributes"]["state"], c["attributes"]["error"]) for c in self.listed("tool-calls", turn=body["data"]["id"])}
+        states = {
+            c["attributes"]["name"]: (c["attributes"]["state"], c["attributes"]["error"])
+            for c in self.listed("tool-calls", turn=body["data"]["id"])
+        }
         self.assertEqual(("failed", "boom"), states["broken"])
         self.assertEqual("denied", states["no"][0])
         self.assertEqual("done", self.get("turn", body["data"]["id"])["attributes"]["state"])
@@ -228,7 +231,9 @@ class RuntimeTest(unittest.TestCase):
         data = {"type": "turn", "attributes": {"author": "agent", "authorId": agent["id"]}, "relationships": relationships}
         self.assertEqual(201, self.request("POST", "/foreman/turns", {"data": data})[0])
         self.wait()
-        self.assertEqual([{"role": "assistant", "parts": [{"type": "text", "text": "Wait."}]}], self.provider.requests[1]["messages"])
+        self.assertEqual(
+            [{"role": "assistant", "parts": [{"type": "text", "text": "Wait."}]}], self.provider.requests[1]["messages"]
+        )
 
     def wait_for(self, check):
         for _ in range(200):
@@ -306,13 +311,17 @@ class RuntimeTest(unittest.TestCase):
         runtime.resume("missing", True)
         session = self.make("session", {"mode": "strict"})
         turn = self.foreman.resources.insert(
-            "turn", {"attributes": {"author": "agent", "authorId": "a"}, "relationships": {"session": _ref("session", session["id"])}}
+            "turn",
+            {"attributes": {"author": "agent", "authorId": "a"}, "relationships": {"session": _ref("session", session["id"])}},
         )
         on_turn = {"turn": _ref("turn", turn["id"])}
         call = self.foreman.resources.insert("tool-call", {"attributes": {"name": "echo"}, "relationships": on_turn})
         approval = self.foreman.resources.insert(
             "approval",
-            {"attributes": {"kind": "approval", "prompt": "Run it?"}, "relationships": {**on_turn, "toolCall": _ref("tool-call", call["id"])}},
+            {
+                "attributes": {"kind": "approval", "prompt": "Run it?"},
+                "relationships": {**on_turn, "toolCall": _ref("tool-call", call["id"])},
+            },
         )
         runtime.resume(approval["id"], True)
         self.assertEqual("proposed", self.get("tool-call", call["id"])["attributes"]["state"])
@@ -344,7 +353,7 @@ class RuntimeTest(unittest.TestCase):
         self.answer(body["data"]["id"], False)
         [call] = self.listed("tool-calls", turn=body["data"]["id"])
         self.assertEqual("denied", call["attributes"]["state"])
-        resume = [e for e in self.events if e["type"] == "tool.resume"][0]
+        resume = next(e for e in self.events if e["type"] == "tool.resume")
         self.assertEqual((False, "The user denied the tool call."), (resume["approved"], resume["reason"]))
 
     def test_a_stop_cancels_the_turn_and_the_session_goes_idle(self):
@@ -468,8 +477,19 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(401, self.client.get("/foreman/whoami").status_code)
 
     def test_an_attachment_takes_its_content_one_time(self):
-        session = self.request("POST", "/foreman/sessions", json.dumps({"data": {"type": "session", "attributes": {"mode": "strict"}}}), {"content-type": MEDIA}).json()["data"]
-        body = {"data": {"type": "attachment", "attributes": {"name": "a.txt", "mediaType": "text/plain"}, "relationships": {"session": _ref("session", session["id"])}}}
+        session = self.request(
+            "POST",
+            "/foreman/sessions",
+            json.dumps({"data": {"type": "session", "attributes": {"mode": "strict"}}}),
+            {"content-type": MEDIA},
+        ).json()["data"]
+        body = {
+            "data": {
+                "type": "attachment",
+                "attributes": {"name": "a.txt", "mediaType": "text/plain"},
+                "relationships": {"session": _ref("session", session["id"])},
+            }
+        }
         attachment = self.request("POST", "/foreman/attachments", json.dumps(body), {"content-type": MEDIA}).json()["data"]
         path = f"/foreman/attachments/{attachment['id']}/content"
         self.assertEqual(404, self.request("GET", path).status_code)
@@ -482,9 +502,22 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(409, self.request("POST", path, b"again", {"content-type": "text/plain"}).status_code)
 
     def test_an_attachment_larger_than_the_limit_gets_422(self):
-        session = self.request("POST", "/foreman/sessions", json.dumps({"data": {"type": "session", "attributes": {"mode": "strict"}}}), {"content-type": MEDIA}).json()["data"]
-        body = {"data": {"type": "attachment", "attributes": {"name": "a", "mediaType": "text/plain"}, "relationships": {"session": _ref("session", session["id"])}}}
+        session = self.request(
+            "POST",
+            "/foreman/sessions",
+            json.dumps({"data": {"type": "session", "attributes": {"mode": "strict"}}}),
+            {"content-type": MEDIA},
+        ).json()["data"]
+        body = {
+            "data": {
+                "type": "attachment",
+                "attributes": {"name": "a", "mediaType": "text/plain"},
+                "relationships": {"session": _ref("session", session["id"])},
+            }
+        }
         attachment = self.request("POST", "/foreman/attachments", json.dumps(body), {"content-type": MEDIA}).json()["data"]
-        response = self.request("POST", f"/foreman/attachments/{attachment['id']}/content", b"x" * 11, {"content-type": "text/plain"})
+        response = self.request(
+            "POST", f"/foreman/attachments/{attachment['id']}/content", b"x" * 11, {"content-type": "text/plain"}
+        )
         self.assertEqual((422, "invalid"), (response.status_code, response.json()["errors"][0]["code"]))
         self.assertEqual(404, self.request("GET", "/foreman/attachments/nope/content").status_code)

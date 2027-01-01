@@ -380,14 +380,14 @@ module Foreman
         attributes = { Telemetry::OPERATION_NAME => Telemetry::CHAT }
         attributes[Telemetry::REQUEST_MODEL] = model if model
         Telemetry.span(@tracer, "#{Telemetry::CHAT} #{model}".strip, :client, attributes) do |span|
-          provider.chat(request, run.cancel) do |text|
+          answer = provider.chat(request, run.cancel) do |text|
             texts << text
             @bridge&.emit(run.session_id,
                           { "type" => "token.delta", "turn" => run.turn["id"], "message" => message_id, "text" => text })
-          end.tap do |answer|
-            span.set_attribute(Telemetry::INPUT_TOKENS, answer["usage"]["inputTokens"])
-            span.set_attribute(Telemetry::OUTPUT_TOKENS, answer["usage"]["outputTokens"])
           end
+          span.set_attribute(Telemetry::INPUT_TOKENS, answer["usage"]["inputTokens"])
+          span.set_attribute(Telemetry::OUTPUT_TOKENS, answer["usage"]["outputTokens"])
+          answer
         end
       end
 
@@ -430,12 +430,18 @@ module Foreman
       def assistant_history(parts, results)
         thinking = parts.select { |part| part["type"] == "thinking" && part["signature"] }
         others = parts.reject { |part| %w[thinking tool-call].include?(part["type"]) }
-        uses = parts.filter_map { |part| tool_use_of(part) if part["type"] == "tool-call" && results.key?(part["toolCall"]) }
+        uses = tool_uses_of(parts, results)
         return [] if others.empty? && uses.empty?
 
         answer = [{ "role" => "assistant", "parts" => thinking + others + uses }]
         answer << { "role" => "user", "parts" => uses.map { |use| results[use["id"]] } } unless uses.empty?
         answer
+      end
+
+      # The tool-use parts of the calls that have a result.
+      def tool_uses_of(parts, results)
+        calls = parts.select { |part| part["type"] == "tool-call" && results.key?(part["toolCall"]) }
+        calls.filter_map { |part| tool_use_of(part) }
       end
 
       # The tool-use part of a tool-call part, or nil when the call is gone.
@@ -588,7 +594,8 @@ module Foreman
         turn = run.turn
         fire(run.session_id, ["tool-call", call["id"]], machine, "requestApproval")
         record = @resources.insert("approval", {
-                                     "attributes" => { "kind" => "approval", "prompt" => "Run the tool #{call['attributes']['name']}?" },
+                                     "attributes" => { "kind" => "approval",
+                                                       "prompt" => "Run the tool #{call['attributes']['name']}?" },
                                      "relationships" => { "turn" => to_one("turn", turn["id"]),
                                                           "toolCall" => to_one("tool-call", call["id"]) }
                                    })

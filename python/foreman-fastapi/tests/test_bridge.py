@@ -3,16 +3,16 @@
 import json
 import threading
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
+from test_dovetail import Wire
 
 from foreman_fastapi import Foreman, Resources
 from foreman_fastapi.bridge import Bridge, session_of_room, session_room
 from foreman_fastapi.dovetail import DovetailServer
-from test_dovetail import Wire
 
-NOW = datetime(2026, 12, 4, 10, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC)
 
 
 def _ref(type_, id):

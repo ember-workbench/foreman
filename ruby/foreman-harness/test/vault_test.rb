@@ -42,7 +42,7 @@ class VaultTest < Minitest::Test
       sealed = JSON.parse(vault.store.get(name))
       [sealed["iv"], JSON.parse(sealed["key"])["iv"]]
     end
-    assert_equal [12] * 4, ivs.map { |iv| iv.unpack1("m0").bytesize }
+    assert_equal([12] * 4, ivs.map { |iv| iv.unpack1("m0").bytesize })
     assert_equal 4, ivs.uniq.size
   end
 

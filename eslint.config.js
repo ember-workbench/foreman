@@ -1,6 +1,7 @@
 import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
 import ember from 'eslint-plugin-ember/recommended'
+import emberTemplates from 'eslint-plugin-ember/configs/template-lint-migration'
 import prettier from 'eslint-config-prettier'
 import globals from 'globals'
 
@@ -69,6 +70,21 @@ export default tseslint.config(
   },
   // The Ember packages: `.gts` needs the Ember parser. These rules do not use type information.
   ...[ember.configs.base, ember.configs.gts].map(config => ({ ...config, files: emberFiles })),
+  // The template rules of ember-template-lint, as rules of eslint-plugin-ember.
+  ...emberTemplates.map(config => ({
+    ...config,
+    files: emberFiles.map(glob => `${glob}/*.gts`),
+  })),
+  {
+    // Push to talk listens while the user holds the button, so it starts when the pointer goes down.
+    files: ['packages/ember/src/voice/voice-button.gts'],
+    rules: { 'ember/template-no-pointer-down-event-binding': 'off' },
+  },
+  {
+    // The launcher gives the focus to an element with `autofocus`. This test needs one.
+    files: ['test-app/tests/livery/launcher-test.gts'],
+    rules: { 'ember/template-no-autofocus-attribute': 'off' },
+  },
   {
     files: emberFiles.map(glob => `${glob}/*.{ts,gts}`),
     languageOptions: {

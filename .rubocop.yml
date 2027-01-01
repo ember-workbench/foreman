@@ -1,0 +1,44 @@
+# The Ruby files that are not in a gem: packages/conformance/ruby. Each gem in ruby/ has its own
+# configuration, with the same limits.
+AllCops:
+  TargetRubyVersion: 3.3
+  NewCops: enable
+  SuggestExtensions: false
+
+Style/StringLiterals:
+  EnforcedStyle: double_quotes
+
+Layout/LineLength:
+  Max: 130
+
+# A test method has the steps and the checks of one case, so the limits are for the product code.
+Metrics:
+  Exclude:
+    - packages/conformance/ruby/test/**/*
+Metrics/AbcSize:
+  Max: 35
+Metrics/MethodLength:
+  Max: 16
+Metrics/CyclomaticComplexity:
+  Max: 10
+Metrics/PerceivedComplexity:
+  Max: 10
+Metrics/ModuleLength:
+  Max: 150
+Metrics/ClassLength:
+  Max: 150
+# A keyword names its value at the call, so a long list of keywords is clear.
+Metrics/ParameterLists:
+  Max: 6
+  CountKeywordArgs: false
+
+# The comment at the top of a test file tells what the class tests.
+Style/Documentation:
+  Exclude:
+    - packages/conformance/ruby/test/**/*
+
+# `check_presence` raises for a field that is wrong. Its value tells if there is more to check.
+Naming/PredicateMethod:
+  AllowedMethods:
+    - call
+    - check_presence

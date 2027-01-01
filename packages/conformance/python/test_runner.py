@@ -6,6 +6,7 @@ the TypeScript runner (packages/conformance/src/runner.ts).
 
 import json
 import unittest
+from typing import ClassVar
 
 from foreman_conformance.runner import POLL_TRIES, client_call, run_case, run_suite
 
@@ -141,7 +142,7 @@ class RunnerTest(unittest.TestCase):
     def test_client_call_uses_a_client_of_the_httpx_kind(self):
         class Answer:
             status_code = 204
-            headers = {"x": "1"}
+            headers: ClassVar = {"x": "1"}
             text = ""
 
         class Client:

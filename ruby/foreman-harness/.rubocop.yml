@@ -1,0 +1,58 @@
+AllCops:
+  TargetRubyVersion: 3.3
+  NewCops: enable
+  SuggestExtensions: false
+  Exclude:
+    - vendor/**/*
+
+Style/StringLiterals:
+  EnforcedStyle: double_quotes
+
+Layout/LineLength:
+  Max: 130
+
+# The same limits as the other Workbench gems. A test method has the steps and the checks of one
+# case, so the limits are for the product code.
+Metrics:
+  Exclude:
+    - test/**/*
+    - conformance/**/*
+Metrics/AbcSize:
+  Max: 35
+Metrics/MethodLength:
+  Max: 16
+Metrics/CyclomaticComplexity:
+  Max: 10
+Metrics/PerceivedComplexity:
+  Max: 10
+# `Api`, `Runtime`, `Resources`, `Schema` and the event checker each have the same part as in
+# python/foreman-fastapi (ADR 0130), so a change of a rule is at the same place in the two languages.
+Metrics/ModuleLength:
+  Enabled: false
+Metrics/ClassLength:
+  Enabled: false
+# A keyword names its value at the call, so a long list of keywords is clear.
+Metrics/ParameterLists:
+  Max: 6
+  CountKeywordArgs: false
+
+# A name of a test ends with the HTTP status, as `gets_404`.
+Naming/VariableNumber:
+  CheckMethodNames: false
+
+# `on_handOff` is the handler of the event `handOff` of the protocol. `fire` finds it by that name.
+Naming/MethodName:
+  AllowedPatterns:
+    - '\Aon_'
+
+# `op` is the word of the Dovetail protocol for a change. The other names are the default.
+Naming/MethodParameterName:
+  AllowedNames: [as, at, by, cc, db, id, if, in, io, ip, of, on, os, pp, to, op]
+
+# These methods do a step. Their value tells how the step ended: they are not questions.
+Naming/PredicateMethod:
+  AllowedMethods:
+    - call
+    - wait
+    - step
+    - answer_call

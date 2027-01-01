@@ -107,7 +107,7 @@ class ApiTest < Minitest::Test
     assert_equal "/foreman/tools/#{id}", headers["location"]
     assert_equal({ "self" => "/foreman/tools/#{id}" }, json["data"]["links"])
     assert_equal "echo", request("GET", "/foreman/tools/#{id}")[2]["data"]["attributes"]["name"]
-    assert_equal [id], request("GET", "/foreman/tools")[2]["data"].map { |r| r["id"] }
+    assert_equal([id], request("GET", "/foreman/tools")[2]["data"].map { |r| r["id"] })
     status, _, json = request("PATCH", "/foreman/tools/#{id}",
                               body: { "data" => { "type" => "tool", "id" => id, "attributes" => { "approval" => "ask" } } })
     assert_equal [200, "ask"], [status, json["data"]["attributes"]["approval"]]
@@ -154,7 +154,7 @@ class ApiTest < Minitest::Test
     t1 = create("turn", { "author" => "user", "authorId" => "u1" }, relationships: { "session" => ref("session", s1) })
     create("turn", { "author" => "user", "authorId" => "u1" }, relationships: { "session" => ref("session", s2) })
     json = request("GET", "/foreman/turns?filter%5Bsession%5D=#{s1}")[2]
-    assert_equal [t1[2]["data"]["id"]], json["data"].map { |r| r["id"] }
+    assert_equal([t1[2]["data"]["id"]], json["data"].map { |r| r["id"] })
   end
 
   def test_a_user_turn_is_done_at_once_and_belongs_to_the_user
@@ -209,7 +209,8 @@ class ApiTest < Minitest::Test
     @app = Rack::URLMap.new("/foreman" => api)
     session = create("session", { "mode" => "strict" })[2]["data"]["id"]
     agent = create("agent", { "name" => "helper", "kind" => "loop" })[2]["data"]["id"]
-    json = create("turn", { "author" => "agent", "authorId" => agent }, relationships: { "session" => ref("session", session) })[2]
+    json = create("turn", { "author" => "agent", "authorId" => agent },
+                  relationships: { "session" => ref("session", session) })[2]
     assert_equal "pending", json["data"]["attributes"]["state"]
     assert_equal [[json["data"]["id"], session]], runs
   end
@@ -221,10 +222,11 @@ class ApiTest < Minitest::Test
     parts = [{ "type" => "text", "text" => "Hello" }]
     status, _, json = create("message", { "role" => "user", "parts" => parts })
     assert_equal [422, "/data/relationships/turn"], [status, json["errors"][0]["source"]["pointer"]]
-    status, = create("message", { "role" => "user", "parts" => parts }, relationships: { "turn" => ref("turn", turn) },
-                                                                          token: "other")
+    status, = create("message", { "role" => "user", "parts" => parts },
+                     relationships: { "turn" => ref("turn", turn) }, token: "other")
     assert_equal 422, status
-    status, _, json = create("message", { "role" => "assistant", "parts" => parts }, relationships: { "turn" => ref("turn", turn) })
+    status, _, json = create("message", { "role" => "assistant", "parts" => parts },
+                             relationships: { "turn" => ref("turn", turn) })
     assert_equal [422, "/data/attributes/role"], [status, json["errors"][0]["source"]["pointer"]]
     status, _, json = create("message", { "role" => "user", "parts" => parts }, relationships: { "turn" => ref("turn", turn) })
     assert_equal 201, status
@@ -255,7 +257,8 @@ class ApiTest < Minitest::Test
     @app = Rack::URLMap.new("/foreman" => api)
     approval = server_approval
     path = "/foreman/approvals/#{approval['id']}"
-    status, _, json = request("PATCH", path, body: { "data" => { "type" => "approval", "attributes" => { "answer" => "approve" } } })
+    status, _, json = request("PATCH", path,
+                              body: { "data" => { "type" => "approval", "attributes" => { "answer" => "approve" } } })
     assert_equal [200, "answered", "approve"], [status, json["data"]["attributes"]["state"], json["data"]["attributes"]["answer"]]
     assert_equal [[approval["id"], true]], answers
     status, _, json = request("PATCH", path, body: { "data" => { "type" => "approval", "attributes" => { "answer" => "deny" } } })
@@ -288,8 +291,10 @@ class ApiTest < Minitest::Test
     approval = server_approval
     turn = approval["relationships"]["turn"]["data"]["id"]
     session = @resources.get("turn", turn)["relationships"]["session"]["data"]["id"]
-    message = @resources.insert("message", { "attributes" => { "role" => "assistant" }, "relationships" => { "turn" => ref("turn", turn) } })
-    call = @resources.insert("tool-call", { "attributes" => { "name" => "echo" }, "relationships" => { "turn" => ref("turn", turn) } })
+    message = @resources.insert("message",
+                                { "attributes" => { "role" => "assistant" }, "relationships" => { "turn" => ref("turn", turn) } })
+    call = @resources.insert("tool-call",
+                             { "attributes" => { "name" => "echo" }, "relationships" => { "turn" => ref("turn", turn) } })
     assert_equal 204, request("DELETE", "/foreman/sessions/#{session}")[0]
     [["turn", turn], ["message", message["id"]], ["tool-call", call["id"]], ["approval", approval["id"]],
      ["session", session]].each { |type, id| assert_nil @resources.get(type, id), type }
@@ -313,7 +318,8 @@ class ApiTest < Minitest::Test
       { "parts" => [], "usage" => H::Resources::NO_USAGE }
     end
     @runtime = H::Runtime.new(resources: @resources, provider_for: ->(*) { provider })
-    api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } }, runtime: @runtime, on_error: ->(e) { @errors << e })
+    api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } }, runtime: @runtime,
+                     on_error: ->(e) { @errors << e })
     @app = Rack::URLMap.new("/foreman" => api)
     @agent = @resources.insert("agent", { "attributes" => { "name" => "helper", "kind" => "loop" } })["id"]
     @session = @resources.insert("session", { "attributes" => { "mode" => "strict", "state" => state } })["id"]
@@ -337,7 +343,7 @@ class ApiTest < Minitest::Test
     end
     status, _, json = agent_turn
     assert_equal [409, "session-busy"], [status, json["errors"][0]["code"]]
-    assert_equal [other["id"]], @resources.list("turn").map { |turn| turn["id"] }
+    assert_equal([other["id"]], @resources.list("turn").map { |turn| turn["id"] })
     @runtime.shutdown
   end
 
@@ -361,7 +367,8 @@ class ApiTest < Minitest::Test
     @app = Rack::URLMap.new("/foreman" => api)
     path = "/foreman/approvals/#{server_approval['id']}"
     statuses = %w[approve deny].map do |answer|
-      Thread.new { request("PATCH", path, body: { "data" => { "type" => "approval", "attributes" => { "answer" => answer } } })[0] }
+      body = { "data" => { "type" => "approval", "attributes" => { "answer" => answer } } }
+      Thread.new { request("PATCH", path, body: body)[0] }
     end.map(&:value)
     assert_equal [200, 422], statuses.sort
     assert_equal 1, answers.size
@@ -447,7 +454,8 @@ class ApiTest < Minitest::Test
 
   # The number of records of each type that a deleted session must not leave.
   def left
-    %w[session turn message tool-call approval attachment].to_h { |type| [type, @resources.list(type).size] }.select { |_, size| size.positive? }
+    sizes = %w[session turn message tool-call approval attachment].to_h { |type| [type, @resources.list(type).size] }
+    sizes.select { |_, size| size.positive? }
   end
 
   def test_the_delete_of_a_session_removes_the_turns_that_its_run_makes_during_the_delete
@@ -489,7 +497,8 @@ class ApiTest < Minitest::Test
     @resources.define_singleton_method(:delete) do |type, id|
       if type == "session"
         test.insert_message(test.insert_turn["id"])
-        insert("attachment", { "attributes" => { "name" => "a.txt", "mediaType" => "text/plain" }, "relationships" => { "session" => session } })
+        insert("attachment", { "attributes" => { "name" => "a.txt", "mediaType" => "text/plain" },
+                               "relationships" => { "session" => session } })
       end
       delete.call(type, id)
     end
@@ -537,7 +546,8 @@ class ApiTest < Minitest::Test
   # An API with a content store, and an attachment in a session.
   def attachment_in(contents)
     run_agents
-    api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } }, contents: contents, on_error: ->(e) { @errors << e })
+    api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } }, contents: contents,
+                     on_error: ->(e) { @errors << e })
     @app = Rack::URLMap.new("/foreman" => api)
     @resources.insert("attachment", { "attributes" => { "name" => "a.txt", "mediaType" => "text/plain" },
                                       "relationships" => { "session" => ref("session", @session) } })["id"]
@@ -546,7 +556,8 @@ class ApiTest < Minitest::Test
   def upload(id, bytes = "secret") = request("POST", "/foreman/attachments/#{id}/content", body: bytes)[0]
 
   def test_an_upload_that_runs_during_the_delete_leaves_no_bytes
-    left = %w[attachments sessions].product(["before the bytes", "after the bytes", "before a failure"]).reject do |target, moment|
+    moments = ["before the bytes", "after the bytes", "before a failure"]
+    left = %w[attachments sessions].product(moments).reject do |target, moment|
       @resources = H::Resources.new
       contents = H::MemoryContents.new
       id = attachment_in(contents)
@@ -614,8 +625,11 @@ class ApiTest < Minitest::Test
 
   def test_a_content_store_that_raises_for_a_missing_id_deletes_a_session_with_files
     with_file_contents do |_, id|
-      ids = [id, *Array.new(3) { @resources.insert("attachment", @resources.get("attachment", id).slice("attributes", "relationships"))["id"] }]
-      ids.drop(1).each { |other| assert_equal 200, upload(other) }
+      others = Array.new(3) do
+        copy = @resources.get("attachment", id).slice("attributes", "relationships")
+        @resources.insert("attachment", copy)["id"]
+      end
+      others.each { |other| assert_equal 200, upload(other) }
       assert_equal 204, request("DELETE", "/foreman/sessions/#{@session}")[0]
       assert_nil @resources.get("session", @session)
     end
@@ -665,7 +679,7 @@ class ApiTest < Minitest::Test
       attachment["id"]
     end
     assert_equal 204, request("DELETE", "/foreman/attachments/#{ids[0]}")[0]
-    assert_equal [nil, "bytes"], ids.map { |id| contents.get(id) }
+    assert_equal([nil, "bytes"], ids.map { |id| contents.get(id) })
     assert_equal 404, request("DELETE", "/foreman/attachments/#{ids[0]}")[0]
     request("DELETE", "/foreman/sessions/#{session}")
     assert_nil contents.get(ids[1])
@@ -678,7 +692,7 @@ class ApiTest < Minitest::Test
                                 body: %({"data":{"type":"rule","attributes":{"name":"caf\xE9"}}}))
       assert_equal [400, "bad-request"], [status, json["errors"][0]["code"]]
     end
-    assert_equal [200, []], request("GET", "/foreman/rules").values_at(0, 2).then { |code, json| [code, json["data"]] }
+    assert_equal([200, []], request("GET", "/foreman/rules").values_at(0, 2).then { |code, json| [code, json["data"]] })
     status, _, json = request("POST", "/foreman/rules", body: %({"data":{"type":"rule","attributes":{"name":"caf\u00e9"}}}).b)
     assert_equal [201, "caf\u00e9"], [status, json["data"]["attributes"]["name"]]
   end
@@ -696,23 +710,25 @@ class ApiTest < Minitest::Test
   end
 
   # An API with a bridge that keeps its events, and a content store.
-  def api_with_events(**options)
+  def api_with_events(**)
     events = []
     bridge = Object.new
     bridge.define_singleton_method(:emit) { |session, body| events << [session, body] }
     api = H::Api.new(resources: @resources, authenticate: ->(_) { { "id" => "u1" } }, bridge: bridge,
-                     authorize: ->(_, action, resource) { @refuse != [action, resource["type"]] }, **options)
+                     authorize: ->(_, action, resource) { @refuse != [action, resource["type"]] }, **)
     @app = Rack::URLMap.new("/foreman" => api)
     events
   end
 
   def test_whoami_gives_the_principal
-    assert_equal [200, { "type" => "principal", "id" => "u1" }], request("GET", "/foreman/whoami").then { |code, _, json| [code, json["data"]] }
+    assert_equal([200, { "type" => "principal", "id" => "u1" }],
+                 request("GET", "/foreman/whoami").then { |code, _, json| [code, json["data"]] })
     assert_equal 404, request("POST", "/foreman/whoami", body: {})[0]
   end
 
   def test_the_routes_that_do_not_exist
-    [%w[GET /robots/a/b], %w[GET /turns/a/stop], %w[DELETE /attachments/a/content], %w[POST /turns/a/session], %w[GET /turns/a/b/c],
+    [%w[GET /robots/a/b], %w[GET /turns/a/stop], %w[DELETE /attachments/a/content], %w[POST /turns/a/session],
+     %w[GET /turns/a/b/c],
      %w[GET /turns//session], %w[GET /turns/], %w[GET /], %w[DELETE /turns], %w[GET /robots/a]].each do |method, path|
       status, _, json = request(method, "/foreman#{path}", headers: { "CONTENT_TYPE" => MEDIA })
       assert_equal [404, "No route for #{method} /foreman#{path}."], [status, json["errors"][0]["detail"]]
@@ -760,12 +776,12 @@ class ApiTest < Minitest::Test
     api_with_events(max_upload_bytes: 4)
     path = "/foreman/attachments/#{attachment}/content"
     upload = ->(bytes) { request("POST", path, body: bytes, headers: { "CONTENT_TYPE" => "text/plain" }) }
-    assert_equal [404, "not-found"], request("GET", path).then { |code, _, json| [code, json["errors"][0]["code"]] }
+    assert_equal([404, "not-found"], request("GET", path).then { |code, _, json| [code, json["errors"][0]["code"]] })
     status, _, json = upload.call("12345")
     assert_equal [422, "The file is larger than 4 bytes."], [status, json["errors"][0]["detail"]]
     status, _, json = upload.call("1234")
     assert_equal [200, 4, path], [status, *json["data"]["attributes"].values_at("size", "url")]
-    assert_equal [409, "conflict"], upload.call("12").then { |code, _, other| [code, other["errors"][0]["code"]] }
+    assert_equal([409, "conflict"], upload.call("12").then { |code, _, other| [code, other["errors"][0]["code"]] })
     response = Rack::MockRequest.new(@app).get(path, "HTTP_AUTHORIZATION" => "Bearer x")
     assert_equal [200, "text/plain", "1234"], [response.status, response["content-type"], response.body]
   end
@@ -774,12 +790,16 @@ class ApiTest < Minitest::Test
     session = @resources.insert("session", { "attributes" => { "mode" => "strict" } })["id"]
     turn = @resources.insert("turn", { "attributes" => { "author" => "user", "authorId" => "u1" },
                                        "relationships" => { "session" => ref("session", session) } })["id"]
-    message = @resources.insert("message", { "attributes" => { "role" => "user" }, "relationships" => { "turn" => ref("turn", turn) } })["id"]
+    message = @resources.insert("message", { "attributes" => { "role" => "user" },
+                                             "relationships" => { "turn" => ref("turn", turn) } })["id"]
     tools = %w[one two].map { |name| @resources.insert("tool", { "attributes" => { "name" => name } })["id"] }
     agent = @resources.insert("agent", { "attributes" => { "name" => "a", "kind" => "loop" }, "relationships" => {
                                 "tools" => { "data" => tools.map { |id| { "type" => "tool", "id" => id } } }
                               } })["id"]
-    ids = ->(path) { request("GET", "/foreman#{path}")[2]["data"].then { |data| data.is_a?(Array) ? data.map { |r| r["id"] } : data && data["id"] } }
+    ids = lambda do |path|
+      data = request("GET", "/foreman#{path}")[2]["data"]
+      data.is_a?(Array) ? data.map { |r| r["id"] } : data && data["id"]
+    end
     assert_equal session, ids.call("/turns/#{turn}/session")
     assert_equal [message], ids.call("/turns/#{turn}/messages")
     assert_equal tools, ids.call("/agents/#{agent}/tools")
@@ -798,7 +818,8 @@ class ApiTest < Minitest::Test
     status, _, json = request("PATCH", "/foreman/tool-calls/x", body: { "data" => {} })
     assert_equal [422, "Only the server makes a tool-call."], [status, json["errors"][0]["detail"]]
     approval = server_approval["id"]
-    status, _, json = request("PATCH", "/foreman/approvals/#{approval}", body: { "data" => { "type" => "approval", "id" => "other" } })
+    status, _, json = request("PATCH", "/foreman/approvals/#{approval}",
+                              body: { "data" => { "type" => "approval", "id" => "other" } })
     assert_equal [409, "/data/id"], [status, json["errors"][0]["source"]["pointer"]]
     status, _, json = create("message", nil, relationships: { "turn" => ref("turn", "none") })
     assert_equal [422, "/data/relationships/turn"], [status, json["errors"][0]["source"]["pointer"]]
@@ -810,29 +831,33 @@ class ApiTest < Minitest::Test
     session = create("session", { "mode" => "strict" })[2]["data"]["id"]
     turn = @resources.insert("turn", { "attributes" => { "author" => "agent", "authorId" => "a1" },
                                        "relationships" => { "session" => ref("session", session) } })["id"]
-    call = @resources.insert("tool-call", { "attributes" => { "name" => "x" }, "relationships" => { "turn" => ref("turn", turn) } })["id"]
+    call = @resources.insert("tool-call",
+                             { "attributes" => { "name" => "x" }, "relationships" => { "turn" => ref("turn", turn) } })["id"]
     links = { "turn" => ref("turn", turn), "toolCall" => ref("tool-call", call) }
     ids = [links, links, links.slice("turn"), links.slice("toolCall")].map do |relationships|
-      @resources.insert("approval", { "attributes" => { "kind" => "approval", "prompt" => "?" }, "relationships" => relationships })["id"]
+      @resources.insert("approval",
+                        { "attributes" => { "kind" => "approval", "prompt" => "?" }, "relationships" => relationships })["id"]
     end
     ids.zip(%w[approve deny approve approve]) do |id, answer|
-      assert_equal 200, request("PATCH", "/foreman/approvals/#{id}", body: { "data" => { "type" => "approval", "attributes" => { "answer" => answer } } })[0]
+      assert_equal 200, request("PATCH", "/foreman/approvals/#{id}",
+                                body: { "data" => { "type" => "approval", "attributes" => { "answer" => answer } } })[0]
     end
     event = { "type" => "tool.resume", "toolCall" => call, "turn" => turn }
     assert_equal [[session, event.merge("approval" => ids[0], "approved" => true)],
-                  [session, event.merge("approval" => ids[1], "approved" => false, "reason" => "The user denied the tool call.")]], events
+                  [session,
+                   event.merge("approval" => ids[1], "approved" => false, "reason" => "The user denied the tool call.")]], events
   end
 
   def test_a_registry_write_has_its_own_rate_limit
     limits = { capacity: 1, refill_per_second: 0.001 }
     api_with_events(rate_limiter: H::RateLimiter.new(registry_writes: limits))
-    assert_equal [201, 429], %w[a b].map { |name| create("tool", { "name" => name })[0] }
+    assert_equal([201, 429], %w[a b].map { |name| create("tool", { "name" => name })[0] })
     assert_equal 201, create("session", { "mode" => "strict" })[0]
     assert_equal 200, request("GET", "/foreman/tools")[0]
   end
 
   def test_the_reason_of_a_refused_token
-    assert_equal ["The request has no bearer token.", "The server refuses the token."],
-                 [nil, "bad"].map { |token| request("GET", "/foreman/tools", token: token)[2]["errors"][0]["detail"] }
+    details = [nil, "bad"].map { |token| request("GET", "/foreman/tools", token: token)[2]["errors"][0]["detail"] }
+    assert_equal ["The request has no bearer token.", "The server refuses the token."], details
   end
 end

@@ -10,7 +10,7 @@ class MemoryStoreTest < Minitest::Test
     record["attributes"]["name"] = "changed"
     assert_equal "a", store.get("tool", "t1")["attributes"]["name"]
     store.get("tool", "t1")["attributes"]["name"] = "changed"
-    assert_equal ["a"], store.list("tool").map { |r| r["attributes"]["name"] }
+    assert_equal(["a"], store.list("tool").map { |r| r["attributes"]["name"] })
     assert_nil store.get("rule", "t1")
     assert store.delete("tool", "t1")
     refute store.delete("tool", "t1")
@@ -25,7 +25,8 @@ class MemoryStoreTest < Minitest::Test
     end
     records, cursor = store.query("turn", filter: { "session" => "s1" }, limit: 1)
     assert_equal [%w[a], "a"], [records.map { |r| r["id"] }, cursor]
-    assert_equal [%w[c], nil], store.query("turn", filter: { "session" => "s1" }, after: "a", limit: 1).then { |r, c| [r.map { |x| x["id"] }, c] }
-    assert_equal %w[a b c], store.query("turn")[0].map { |r| r["id"] }
+    records, cursor = store.query("turn", filter: { "session" => "s1" }, after: "a", limit: 1)
+    assert_equal [%w[c], nil], [records.map { |r| r["id"] }, cursor]
+    assert_equal(%w[a b c], store.query("turn")[0].map { |r| r["id"] })
   end
 end

@@ -8,13 +8,13 @@ path (PYTHONPATH=packages/conformance/python).
 
 import unittest
 
+import foreman_conformance
+import scripts
 from fastapi.testclient import TestClient
+from foreman_conformance.runner import client_call, run_case
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
-import foreman_conformance
-import scripts
-from foreman_conformance.runner import client_call, run_case
 from foreman_fastapi import Foreman, RateLimiter
 from foreman_fastapi.sql_store import SqlStore
 

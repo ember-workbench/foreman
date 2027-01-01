@@ -19,7 +19,6 @@ from .vault import Vault, VaultError
 from .webhooks import WebhookError, Webhooks
 
 __all__ = [
-    "telemetry",
     "AnthropicProvider",
     "Api",
     "Foreman",
@@ -36,4 +35,5 @@ __all__ = [
     "WebhookError",
     "Webhooks",
     "parse_event",
+    "telemetry",
 ]

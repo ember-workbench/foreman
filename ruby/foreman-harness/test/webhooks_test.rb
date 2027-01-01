@@ -11,13 +11,13 @@ class WebhooksTest < Minitest::Test
     @answer = [200, '{"ok":true}']
   end
 
-  def webhooks(**options)
+  def webhooks(**)
     transport = lambda do |url, headers, body|
       @calls << { url: url, headers: headers, body: body }
       @answer
     end
     H::Webhooks.new(allow: ["tools.example.com", "*.hooks.test", "127.0.0.1"], secret: "s3cret", transport: transport,
-                    clock: -> { NOW }, resolver: ->(_host) { ["93.184.216.34"] }, **options)
+                    clock: -> { NOW }, resolver: ->(_host) { ["93.184.216.34"] }, **)
   end
 
   # ADR 0108: a host on the allow list that resolves to a private address is refused.
@@ -87,7 +87,7 @@ class WebhooksTest < Minitest::Test
 
   def test_hooks_send_each_matching_event_to_each_enabled_hook
     resources = H::Resources.new
-    hook = ->(name, event, enabled = true) do
+    hook = lambda do |name, event, enabled = true|
       resources.insert("hook", { "attributes" => { "name" => name, "event" => event, "url" => "https://tools.example.com/#{name}",
                                                    "enabled" => enabled } })
     end
@@ -99,7 +99,7 @@ class WebhooksTest < Minitest::Test
     hooks = H::Hooks.new(resources: resources, webhooks: webhooks, spawn: ->(&work) { work.call },
                          on_error: ->(error) { errors << error })
     hooks.dispatch({ "type" => "notification", "kind" => "run-done", "title" => "Done" })
-    assert_equal %w[all done], @calls.map { |call| call[:url].split("/").last }
+    assert_equal(%w[all done], @calls.map { |call| call[:url].split("/").last })
     assert_equal({ "hook" => "all", "event" => { "type" => "notification", "kind" => "run-done", "title" => "Done" } },
                  JSON.parse(@calls.first[:body]))
     @answer = [500, ""]
@@ -184,7 +184,8 @@ class WebhooksTest < Minitest::Test
     errors = []
     resources = H::Resources.new
     resources.define_singleton_method(:list) { |*| raise "No database." }
-    hooks = H::Hooks.new(resources: resources, webhooks: webhooks, spawn: ->(&work) { work.call }, on_error: ->(e) { errors << e.message })
+    hooks = H::Hooks.new(resources: resources, webhooks: webhooks, spawn: ->(&work) { work.call },
+                         on_error: ->(e) { errors << e.message })
     hooks.dispatch({ "type" => "error" })
     H::Hooks.new(resources: resources, webhooks: webhooks).dispatch({ "type" => "error" })
     assert_equal ["No database."], errors

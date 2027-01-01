@@ -279,9 +279,7 @@ class Api:
     def _media_type_problem(call):
         content_type = (call.headers.get("content-type") or "").strip()
         if len(call.segments) <= 2 and call.method in ("POST", "PATCH") and content_type != protocol.MEDIA_TYPE:
-            return _problem(
-                "unsupported-media-type", f"The body must be {protocol.MEDIA_TYPE}.", {"header": "Content-Type"}
-            )
+            return _problem("unsupported-media-type", f"The body must be {protocol.MEDIA_TYPE}.", {"header": "Content-Type"})
         return None
 
     def _route(self, call):
@@ -357,7 +355,9 @@ class Api:
         page = dict(params)
         size, after = page.get("page[size]"), page.get("page[after]")
         if not _page_size_ok(size):
-            return _problem("bad-request", f"page[size] must be a whole number from 1 to {MAX_PAGE_SIZE}.", {"parameter": "page[size]"})
+            return _problem(
+                "bad-request", f"page[size] must be a whole number from 1 to {MAX_PAGE_SIZE}.", {"parameter": "page[size]"}
+            )
         records, next_id = self.resources.page(type_, _filters_of(params), after, None if size is None else int(size))
         body = {"data": [_present(r) for r in records]}
         if next_id is not None:
@@ -509,12 +509,10 @@ class Api:
     def _check_turn_author(self, attributes, principal):
         author_id = attributes.get("authorId")
         if attributes.get("author") == "user" and author_id != principal_id(principal):
-            raise ResourceError(
-                "invalid", "The authorId of a user turn is the id of the user.", "/data/attributes/authorId"
-            )
-        if attributes.get("author") == "agent" and isinstance(author_id, str):
-            if self.resources.get("agent", author_id) is None:
-                raise ResourceError("invalid", f"No agent has the id {author_id}.", "/data/attributes/authorId")
+            raise ResourceError("invalid", "The authorId of a user turn is the id of the user.", "/data/attributes/authorId")
+        by_agent = attributes.get("author") == "agent" and isinstance(author_id, str)
+        if by_agent and self.resources.get("agent", author_id) is None:
+            raise ResourceError("invalid", f"No agent has the id {author_id}.", "/data/attributes/authorId")
 
     def _check_turn_session(self, attributes, session):
         if session is None:
@@ -582,9 +580,7 @@ class Api:
             and turn["attributes"]["authorId"] == principal_id(principal)
         )
         if not own:
-            raise ResourceError(
-                "invalid", "A client adds a message only to its own user turn.", "/data/relationships/turn"
-            )
+            raise ResourceError("invalid", "A client adds a message only to its own user turn.", "/data/relationships/turn")
         if _attributes_of(body).get("role") != "user":
             raise ResourceError("invalid", "A client adds only user messages.", "/data/attributes/role")
         return self.resources.create("message", body)
@@ -618,7 +614,13 @@ class Api:
         reason = None if approved else runtime.DENIED
         session_id = self._session_of_turn(turn_id)
         if self._bridge is not None and session_id is not None:
-            event = {"type": "tool.resume", "toolCall": tool_call, "turn": turn_id, "approval": approval["id"], "approved": approved}
+            event = {
+                "type": "tool.resume",
+                "toolCall": tool_call,
+                "turn": turn_id,
+                "approval": approval["id"],
+                "approved": approved,
+            }
             self._bridge.emit(session_id, {**event, **({"reason": reason} if reason else {})})
         if self.runtime is not None:
             self.runtime.resume(approval["id"], approved, reason)

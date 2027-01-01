@@ -6,6 +6,7 @@ writes the new state to the resource, and sends the machine event to the room of
 The API uses it when the host gives no `run_turn` hook.
 """
 
+import contextlib
 import queue
 import threading
 import time
@@ -20,7 +21,12 @@ BUSY = ("agentTurn", "handoff")
 DENIED = "The user denied the tool call."
 RESTARTED = "The server restarted during the turn. Start a new turn to go on."
 _MACHINES = {"session": SessionMachine, "turn": TurnMachine, "tool-call": ToolCallMachine}
-_LIMITS = (("maxSteps", "steps"), ("maxInputTokens", "inputTokens"), ("maxOutputTokens", "outputTokens"), ("maxCostUsd", "costUsd"))
+_LIMITS = (
+    ("maxSteps", "steps"),
+    ("maxInputTokens", "inputTokens"),
+    ("maxOutputTokens", "outputTokens"),
+    ("maxCostUsd", "costUsd"),
+)
 
 
 class _Stopped(Exception):
@@ -442,10 +448,8 @@ class Runtime:
     def _end_timed_out(self, ctx):
         if not ctx.run.timed_out:
             return
-        try:
+        with contextlib.suppress(_Stopped):
             self._end(ctx, "The turn ran longer than the budget allows.", force=True)
-        except _Stopped:
-            pass
 
     def _loop(self, run, turn_id, session_id, agent):
         ctx = _Ctx(run, turn_id, session_id)
@@ -500,7 +504,7 @@ class Runtime:
         results = [self._tool(ctx, use, call, tools.get(use["name"])) for use, call in calls]
         request["messages"].append({"role": "user", "parts": results})
         # The model knows the ids of its tool uses; the stored message names the tool-call resources.
-        stored = [{**part, "toolCall": call["id"]} for part, (_, call) in zip(results, calls)]
+        stored = [{**part, "toolCall": call["id"]} for part, (_, call) in zip(results, calls, strict=True)]
         self._write(ctx.run, turn_id, lambda: self._message(turn_id, "tool", stored))
         return None
 
@@ -540,7 +544,12 @@ class Runtime:
             if part["type"] == "tool-call" and part["toolCall"] in results
         ]
         return [
-            {"type": "tool-use", "id": call["id"], "name": call["attributes"]["name"], "arguments": call["attributes"]["arguments"]}
+            {
+                "type": "tool-use",
+                "id": call["id"],
+                "name": call["attributes"]["name"],
+                "arguments": call["attributes"]["arguments"],
+            }
             for call in calls
             if call
         ]
@@ -569,7 +578,10 @@ class Runtime:
         message_id = str(uuid.uuid4())
         names = telemetry.GEN_AI
         model = request["model"]
-        span_attributes = {names["operation_name"]: telemetry.CHAT, names["provider_name"]: getattr(provider, "name", type(provider).__name__)}
+        span_attributes = {
+            names["operation_name"]: telemetry.CHAT,
+            names["provider_name"]: getattr(provider, "name", type(provider).__name__),
+        }
         if model:
             span_attributes[names["request_model"]] = model
 

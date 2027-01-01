@@ -9,7 +9,7 @@ class RateLimiterTest < Minitest::Test
     @now = 0.0
   end
 
-  def limiter(**options) = H::RateLimiter.new(clock: -> { @now }, **options)
+  def limiter(**) = H::RateLimiter.new(clock: -> { @now }, **)
 
   def test_a_bucket_gives_its_capacity_then_refuses_with_retry_after
     limits = limiter(per_user: { capacity: 2, refill_per_second: 0.5 })

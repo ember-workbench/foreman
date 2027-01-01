@@ -291,7 +291,10 @@ class ApiTest(unittest.TestCase):
         for name in ("a", "b", "c"):
             self.create("tool", {"name": name})
         status, _, data = self.request("GET", "/foreman/tools?page%5Bsize%5D=2")
-        self.assertEqual((200, 2, True), (status, len(data["data"]), "page%5Bafter%5D" in data["links"]["next"] or "page[after]" in data["links"]["next"]))
+        self.assertEqual(
+            (200, 2, True),
+            (status, len(data["data"]), "page%5Bafter%5D" in data["links"]["next"] or "page[after]" in data["links"]["next"]),
+        )
 
     def test_a_turn_of_a_busy_session_is_refused(self):
         session = self.create("session", {"mode": "strict"})[2]["data"]["id"]

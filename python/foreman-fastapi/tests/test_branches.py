@@ -64,7 +64,9 @@ class HistoryTest(unittest.TestCase):
     def turn(self, author="agent", state="pending"):
         author_id = self.agent if author == "agent" else "u1"
         attributes = {"author": author, "authorId": author_id, "state": state}
-        return self.resources.insert("turn", {"attributes": attributes, "relationships": {"session": _ref("session", self.session)}})
+        return self.resources.insert(
+            "turn", {"attributes": attributes, "relationships": {"session": _ref("session", self.session)}}
+        )
 
     def message(self, turn, role, *parts):
         data = {"attributes": {"role": role, "parts": list(parts)}, "relationships": {"turn": _ref("turn", turn["id"])}}
@@ -121,7 +123,9 @@ class HistoryTest(unittest.TestCase):
         self.resources.patch("session", self.session, {"state": "agentTurn"})
         call = self.call(turn, "search", call_state, tool)
         relationships = {"turn": _ref("turn", turn["id"]), "toolCall": _ref("tool-call", call)}
-        approval = self.resources.insert("approval", {"attributes": {"kind": "approval", "prompt": "?"}, "relationships": relationships})
+        approval = self.resources.insert(
+            "approval", {"attributes": {"kind": "approval", "prompt": "?"}, "relationships": relationships}
+        )
         return call, approval["id"]
 
     def test_an_orphan_call_ends_with_its_error(self):

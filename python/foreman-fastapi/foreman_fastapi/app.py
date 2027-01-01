@@ -1,5 +1,7 @@
 """Foreman for FastAPI: the HTTP API and the Dovetail routes in one APIRouter.
 
+For example:
+
     foreman = Foreman(
         authenticate=lambda token: users.get(token),        # the principal, or None
         authorize=lambda principal, action, resource: True,  # the policy hook
@@ -62,9 +64,29 @@ class Foreman:
 
     # skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
     def __init__(
-        self, authenticate, authorize=None, store=None, resources=None, rate_limiter=None, run_turn=None, on_answer=None,
-        on_error=None, clock=None, ids=None, dovetail=None, tracer=None, runtime=None, provider_for=None, tools=None,
-        webhooks=None, prices=None, max_steps=20, content_store=None, max_attachment_bytes=None, vault=None, hook_spawn=None,
+        self,
+        authenticate,
+        authorize=None,
+        store=None,
+        resources=None,
+        rate_limiter=None,
+        run_turn=None,
+        on_answer=None,
+        on_error=None,
+        clock=None,
+        ids=None,
+        dovetail=None,
+        tracer=None,
+        runtime=None,
+        provider_for=None,
+        tools=None,
+        webhooks=None,
+        prices=None,
+        max_steps=20,
+        content_store=None,
+        max_attachment_bytes=None,
+        vault=None,
+        hook_spawn=None,
     ):
         self.authenticate = authenticate
         self.authorize = authorize or (lambda *_: True)

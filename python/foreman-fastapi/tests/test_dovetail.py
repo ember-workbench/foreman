@@ -10,7 +10,6 @@ import json
 import unittest
 
 import httpx
-
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 

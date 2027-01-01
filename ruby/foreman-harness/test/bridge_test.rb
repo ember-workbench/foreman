@@ -93,10 +93,11 @@ class BridgeTest < Minitest::Test
   def test_the_bridge_sends_the_changed_resources_of_a_session_to_its_room
     @bridge.track(@resources)
     _, wire, = join
+    session = { "data" => { "type" => "session", "id" => @session["id"] } }
     turn = @resources.create("turn", { "data" => { "type" => "turn", "attributes" => { "author" => "user", "authorId" => "u1" },
-                                                   "relationships" => { "session" => { "data" => { "type" => "session", "id" => @session["id"] } } } } })
-    message = @resources.insert("message", { "attributes" => { "role" => "user" },
-                                             "relationships" => { "turn" => { "data" => { "type" => "turn", "id" => turn["id"] } } } })
+                                                   "relationships" => { "session" => session } } })
+    of_turn = { "turn" => { "data" => { "type" => "turn", "id" => turn["id"] } } }
+    message = @resources.insert("message", { "attributes" => { "role" => "user" }, "relationships" => of_turn })
     document = wire.take["ops"][0]["document"]["data"]
     assert_equal ["turn", turn["id"], "user"], [document["type"], document["id"], document["attributes"]["author"]]
     assert_equal({ "session" => { "data" => { "type" => "session", "id" => @session["id"] } } }, document["relationships"])
@@ -110,7 +111,8 @@ class BridgeTest < Minitest::Test
   def tool_result(fields = {})
     event = { "v" => 1, "session" => @session["id"], "seq" => 0, "at" => "2026-12-04T10:00:00.000Z",
               "type" => "tool.result", "toolCall" => "c1", "ok" => true, "result" => { "lat" => 1 } }.merge(fields)
-    { "op" => "upsert", "document" => { "data" => { "type" => "foreman-event", "id" => "x", "attributes" => { "event" => event } } } }
+    { "op" => "upsert",
+      "document" => { "data" => { "type" => "foreman-event", "id" => "x", "attributes" => { "event" => event } } } }
   end
 
   def write(connection, wire, op)
@@ -132,7 +134,8 @@ class BridgeTest < Minitest::Test
     waiter.join
     assert_equal "ack", ack["type"]
     assert_equal({ "ok" => true, "result" => { "lat" => 1 } }, result)
-    assert_equal({ "type" => "reject", "ref" => "w1", "status" => 409 }, write(connection, wire, tool_result).slice("type", "ref", "status"))
+    assert_equal({ "type" => "reject", "ref" => "w1", "status" => 409 },
+                 write(connection, wire, tool_result).slice("type", "ref", "status"))
   end
 
   def test_a_client_tool_that_no_client_runs_ends_with_an_error
@@ -183,7 +186,8 @@ class BridgeTest < Minitest::Test
     bridge = H::Bridge.new(resources: @resources, server: server)
     one = { "type" => "turn", "id" => "t1" }
     bridge.publish_record("s1", { "type" => "message", "id" => "m1", "attributes" => {}, "relationships" => {
-                            "turn" => { "data" => one.merge("meta" => 1) }, "none" => { "data" => nil }, "bad" => 4, "text" => { "data" => "x" },
+                            "turn" => { "data" => one.merge("meta" => 1) }, "none" => { "data" => nil }, "bad" => 4,
+                            "text" => { "data" => "x" },
                             "many" => { "data" => [one, { "type" => "turn" }, { "id" => "t2" }, 5] }
                           } })
     assert_equal [["session:s1", { "turn" => { "data" => one }, "none" => { "data" => nil }, "text" => { "data" => nil },

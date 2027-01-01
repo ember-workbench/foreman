@@ -1,6 +1,5 @@
 import hashlib
 import hmac
-import json
 import unittest
 
 from foreman_fastapi import Resources
@@ -61,9 +60,21 @@ class WebhooksTest(unittest.TestCase):
     def test_a_call_refuses_a_host_that_resolves_to_a_private_address(self):
         # ADR 0108.
         transport, sent = fake()
-        addresses = ["10.0.0.5", "127.0.0.1", "169.254.169.254", "192.168.1.1", "::1", "fe80::1", "fd00::1", "::ffff:127.0.0.1", "0.0.0.0"]
+        addresses = [
+            "10.0.0.5",
+            "127.0.0.1",
+            "169.254.169.254",
+            "192.168.1.1",
+            "::1",
+            "fe80::1",
+            "fd00::1",
+            "::ffff:127.0.0.1",
+            "0.0.0.0",
+        ]
         for address in addresses:
-            hooks = Webhooks(allow=["h.test"], secret="s", transport=transport, resolver=lambda host, a=address: ["93.184.216.34", a])
+            hooks = Webhooks(
+                allow=["h.test"], secret="s", transport=transport, resolver=lambda host, a=address: ["93.184.216.34", a]
+            )
             with self.assertRaisesRegex(WebhookError, "private, loopback or link-local", msg=address):
                 hooks.call("https://h.test/x", {})
         with self.assertRaisesRegex(WebhookError, "does not resolve"):
@@ -71,7 +82,9 @@ class WebhooksTest(unittest.TestCase):
         with self.assertRaises(WebhookError):
             Webhooks(allow=["127.0.0.1"], secret="s", transport=transport, resolver=PUBLIC).call("https://127.0.0.1/x", {})
         self.assertEqual([], sent)
-        local = Webhooks(allow=["h.test"], secret="s", transport=transport, resolver=lambda host: ["127.0.0.1"], allow_private=True)
+        local = Webhooks(
+            allow=["h.test"], secret="s", transport=transport, resolver=lambda host: ["127.0.0.1"], allow_private=True
+        )
         local.call("https://h.test/x", {})
         self.assertEqual(1, len(sent))
 
@@ -116,7 +129,10 @@ class HooksTest(unittest.TestCase):
         hooks = Hooks(resources, Client(), on_error=errors.append, spawn=lambda work: work())
         hooks.dispatch({"type": "machine", "machine": "turn"})
         self.assertEqual(
-            [("https://h.test/all", {"hook": "all", "event": {"type": "machine", "machine": "turn"}}), ("https://h.test/machines", {"hook": "machines", "event": {"type": "machine", "machine": "turn"}})],
+            [
+                ("https://h.test/all", {"hook": "all", "event": {"type": "machine", "machine": "turn"}}),
+                ("https://h.test/machines", {"hook": "machines", "event": {"type": "machine", "machine": "turn"}}),
+            ],
             calls,
         )
         self.assertEqual(1, len(errors))

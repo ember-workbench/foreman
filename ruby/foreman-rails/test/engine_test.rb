@@ -46,7 +46,7 @@ class EngineTest < Minitest::Test
   def test_the_tracer_of_the_configuration_gets_a_span_for_each_request
     spans = []
     tracer = Object.new
-    tracer.define_singleton_method(:in_span) do |name, attributes:, kind:, &block|
+    tracer.define_singleton_method(:in_span) do |name, kind:, **_attributes, &block|
       spans << [name, kind]
       block.call(Foreman::Harness::Telemetry::NoSpan.new)
     end

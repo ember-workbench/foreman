@@ -157,7 +157,10 @@ class RuntimeFailureTest(ServerCase):
         def broken(cancel, on_text):
             raise ValueError("The answer is not JSON")
 
-        for options, message in (({"provider_for": no_provider}, "The agent has no provider."), ({"chat": broken}, "The answer is not JSON")):
+        for options, message in (
+            ({"provider_for": no_provider}, "The agent has no provider."),
+            ({"chat": broken}, "The answer is not JSON"),
+        ):
             self.serve(**options)
             session_id, turn_id = self.turn()
             self.foreman.runtime.wait(5)
@@ -269,7 +272,9 @@ class ApiRaceTest(ServerCase):
         self.resources.store.slow = True
         works = [
             lambda answer=answer: self.request(
-                "PATCH", f"/approvals/{approval}", {"data": {"type": "approval", "id": approval, "attributes": {"answer": answer}}}
+                "PATCH",
+                f"/approvals/{approval}",
+                {"data": {"type": "approval", "id": approval, "attributes": {"answer": answer}}},
             )
             for answer in ("approve", "deny")
         ]
@@ -280,7 +285,9 @@ class ApiRaceTest(ServerCase):
         session_id, _ = self.turn()
 
         def patch(**attributes):
-            return self.request("PATCH", f"/sessions/{session_id}", {"data": {"type": "session", "id": session_id, "attributes": attributes}})
+            return self.request(
+                "PATCH", f"/sessions/{session_id}", {"data": {"type": "session", "id": session_id, "attributes": attributes}}
+            )
 
         status, body = patch(mode="handoff")
         self.assertEqual((422, "/data/attributes/mode"), (status, body["errors"][0]["source"]["pointer"]))
@@ -368,37 +375,40 @@ class DeleteTest(ServerCase):
         types = ("session", "turn", "message", "tool-call", "approval", "attachment")
         return {type_: len(records) for type_ in types if (records := self.resources.list(type_))}
 
+    def delete_during_the_run(self, count, earlier):
+        started, go = threading.Event(), threading.Event()
+
+        def chat(cancel, on_text):
+            started.set()
+            go.wait(5)
+            return [{"type": "text", "text": "Done."}]
+
+        self.serve(chat)
+        session_id = self.session()
+        for _ in range(earlier):
+            user = {"author": "user", "authorId": "u1", "state": "done"}
+            self.resources.insert("turn", {"attributes": user, "relationships": {"session": _ref("session", session_id)}})
+        self.turn_of(session_id, count)
+        self.assertTrue(started.wait(5))
+        listed = self.resources.list
+
+        def slow_list(type_, filter=None):
+            found = listed(type_, filter)
+            if type_ == "turn" and not go.is_set():
+                go.set()  # The run makes the turns of its next agents now.
+                self.foreman.runtime.wait(5)
+            return found
+
+        self.resources.list = slow_list
+        self.assertEqual(204, self.request("DELETE", f"/sessions/{session_id}")[0])
+        self.assertEqual({}, self.left())
+        self.assertEqual([], self.errors)
+
     def test_the_delete_of_a_session_removes_the_turns_that_its_run_makes_during_the_delete(self):
         for count in (1, 2, 3):
             for earlier in (0, 2):
                 with self.subTest(agents=count, earlier=earlier):
-                    started, go = threading.Event(), threading.Event()
-
-                    def chat(cancel, on_text):
-                        started.set()
-                        go.wait(5)
-                        return [{"type": "text", "text": "Done."}]
-
-                    self.serve(chat)
-                    session_id = self.session()
-                    for _ in range(earlier):
-                        user = {"author": "user", "authorId": "u1", "state": "done"}
-                        self.resources.insert("turn", {"attributes": user, "relationships": {"session": _ref("session", session_id)}})
-                    self.turn_of(session_id, count)
-                    self.assertTrue(started.wait(5))
-                    listed = self.resources.list
-
-                    def slow_list(type_, filter=None):
-                        found = listed(type_, filter)
-                        if type_ == "turn" and not go.is_set():
-                            go.set()  # The run makes the turns of its next agents now.
-                            self.foreman.runtime.wait(5)
-                        return found
-
-                    self.resources.list = slow_list
-                    self.assertEqual(204, self.request("DELETE", f"/sessions/{session_id}")[0])
-                    self.assertEqual({}, self.left())
-                    self.assertEqual([], self.errors)
+                    self.delete_during_the_run(count, earlier)
 
     def test_the_delete_of_a_session_removes_what_a_request_adds_during_the_delete(self):
         self.serve()
@@ -448,44 +458,50 @@ class DeleteTest(ServerCase):
         self.assertEqual(204, self.request("DELETE", f"/attachments/{attachment}")[0])
         self.assertIsNone(self.foreman.api._contents.get(attachment))
 
+    def delete_during_an_upload(self, target, when):
+        self.serve()
+        contents = self.foreman.api._contents
+        started, go = threading.Event(), threading.Event()
+        put = contents.put
+
+        def slow_put(id, media_type, data):
+            if when == "after the bytes":
+                put(id, media_type, data)
+            started.set()
+            go.wait(5)
+            if when != "after the bytes":
+                put(id, media_type, data)
+            if when == "before a failure":
+                raise OSError("The disk is slow.")
+
+        contents.put = slow_put
+        session_id = self.session()
+        data = {
+            "attributes": {"name": "a.txt", "mediaType": "text/plain"},
+            "relationships": {"session": _ref("session", session_id)},
+        }
+        id = self.resources.insert("attachment", data)["id"]
+        statuses = []
+
+        def upload():
+            path = f"/attachments/{id}/content"
+            statuses.append(self.request("POST", path, b"secret", {"content-type": "text/plain"})[0])
+
+        thread = threading.Thread(target=upload)
+        thread.start()
+        self.assertTrue(started.wait(5))
+        path = f"/attachments/{id}" if target == "attachments" else f"/sessions/{session_id}"
+        self.assertEqual(204, self.request("DELETE", path)[0])
+        go.set()
+        thread.join(5)
+        self.assertEqual([500 if when == "before a failure" else 404], statuses)
+        self.assertIsNone(contents.get(id))
+
     def test_an_upload_that_runs_during_the_delete_leaves_no_bytes(self):
         for target in ("attachments", "sessions"):
             for when in ("before the bytes", "after the bytes", "before a failure"):
                 with self.subTest(delete=target, when=when):
-                    self.serve()
-                    contents = self.foreman.api._contents
-                    started, go = threading.Event(), threading.Event()
-                    put = contents.put
-
-                    def slow_put(id, media_type, data):
-                        if when == "after the bytes":
-                            put(id, media_type, data)
-                        started.set()
-                        go.wait(5)
-                        if when != "after the bytes":
-                            put(id, media_type, data)
-                        if when == "before a failure":
-                            raise OSError("The disk is slow.")
-
-                    contents.put = slow_put
-                    session_id = self.session()
-                    data = {"attributes": {"name": "a.txt", "mediaType": "text/plain"}, "relationships": {"session": _ref("session", session_id)}}
-                    id = self.resources.insert("attachment", data)["id"]
-                    statuses = []
-
-                    def upload():
-                        path = f"/attachments/{id}/content"
-                        statuses.append(self.request("POST", path, b"secret", {"content-type": "text/plain"})[0])
-
-                    thread = threading.Thread(target=upload)
-                    thread.start()
-                    self.assertTrue(started.wait(5))
-                    path = f"/attachments/{id}" if target == "attachments" else f"/sessions/{session_id}"
-                    self.assertEqual(204, self.request("DELETE", path)[0])
-                    go.set()
-                    thread.join(5)
-                    self.assertEqual([500 if when == "before a failure" else 404], statuses)
-                    self.assertIsNone(contents.get(id))
+                    self.delete_during_an_upload(target, when)
 
     def test_an_upload_between_the_two_deletes_of_an_attachment_leaves_no_bytes(self):
         self.serve()
@@ -520,7 +536,9 @@ class DeleteTest(ServerCase):
     def test_an_upload_that_fails_keeps_the_bytes_of_an_attachment_that_is_there(self):
         self.serve()
         attachment = self.upload()
-        self.assertEqual(409, self.request("POST", f"/attachments/{attachment}/content", b"new", {"content-type": "text/plain"})[0])
+        self.assertEqual(
+            409, self.request("POST", f"/attachments/{attachment}/content", b"new", {"content-type": "text/plain"})[0]
+        )
         self.assertEqual(b"secret", self.foreman.api._contents.get(attachment)[1])
 
     def test_a_content_store_that_raises_for_a_missing_id_works(self):
@@ -530,7 +548,10 @@ class DeleteTest(ServerCase):
         self.serve(content_store=contents)
 
         def add(session_id):
-            data = {"attributes": {"name": "a.txt", "mediaType": "text/plain"}, "relationships": {"session": _ref("session", session_id)}}
+            data = {
+                "attributes": {"name": "a.txt", "mediaType": "text/plain"},
+                "relationships": {"session": _ref("session", session_id)},
+            }
             return self.resources.insert("attachment", data)["id"]
 
         with self.subTest("a file, with its bytes and before them"):
@@ -576,7 +597,16 @@ class DeleteTest(ServerCase):
 class BadInputTest(ServerCase):
     def test_a_page_size_has_only_the_digits_0_to_9(self):
         self.serve()
-        for size, status in (("1", 200), ("0010", 200), ("1000", 200), ("0", 400), ("1001", 400), ("²", 400), ("٣", 400), ("9" * 5000, 400)):
+        for size, status in (
+            ("1", 200),
+            ("0010", 200),
+            ("1000", 200),
+            ("0", 400),
+            ("1001", 400),
+            ("²", 400),
+            ("٣", 400),
+            ("9" * 5000, 400),
+        ):
             self.assertEqual(status, self.request("GET", f"/sessions?page[size]={size}")[0], size[:5])
         for limit in ("²", "9" * 5000, "x", "2"):
             self.assertEqual(200, self.request("GET", f"/dovetail/notifications?limit={limit}")[0], limit[:5])

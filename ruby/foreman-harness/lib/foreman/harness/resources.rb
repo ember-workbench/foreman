@@ -21,7 +21,7 @@ module Foreman
       }.freeze
       REGISTRY_KINDS = %w[tool rule skill agent provider mcp-server hook livery].freeze
       # A credential reference: a scheme and a name, as vault:anthropic. Never a raw key.
-      CREDENTIAL_REF = /\A[a-z][a-z0-9-]*:[A-Za-z0-9_.\/-]{1,200}\z/
+      CREDENTIAL_REF = %r{\A[a-z][a-z0-9-]*:[A-Za-z0-9_./-]{1,200}\z}
       NO_USAGE = { "inputTokens" => 0, "outputTokens" => 0, "cacheReadTokens" => 0, "cacheWriteTokens" => 0 }.freeze
 
       # The value of each writable attribute that a create body can leave out.

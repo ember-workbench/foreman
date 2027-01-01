@@ -7,7 +7,7 @@ knows only the keywords that these schemas use. The same rules as the foreman-ha
 
 import json
 import re
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 from . import protocol
@@ -62,7 +62,7 @@ def schema(name):
     return document()["schemas"][name]
 
 
-@lru_cache(maxsize=None)
+@cache
 def relationships(type_):
     """The relationships of a type: {name: {"type", "many", "read_only"}}."""
     out = {}
@@ -92,7 +92,10 @@ def tool_arguments_problem(name, rules, arguments):
         return None
     if problem is None:
         return None
-    return f"The arguments of the tool {name} are not valid: {_tool_problem(problem)}. Correct the arguments and call the tool again."
+    return (
+        f"The arguments of the tool {name} are not valid: {_tool_problem(problem)}. "
+        "Correct the arguments and call the tool again."
+    )
 
 
 def _tool_problem(problem):
@@ -154,7 +157,7 @@ def livery_problem(value):
     return f"{problem.instance or '/'} {problem.message}"
 
 
-@lru_cache(maxsize=None)
+@cache
 def _pattern(source):
     r"""A JSON Schema pattern (a JavaScript RegExp with no flags) as a Python pattern.
 

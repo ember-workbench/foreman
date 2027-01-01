@@ -5,6 +5,8 @@ that it goes to, and an optional guard. The state of a machine is the `state` at
 resource, so a machine restores from its resource. The same rules as @foreman-ts/machines.
 """
 
+from typing import ClassVar
+
 
 class InvalidTransition(Exception):
     """The machine cannot take the event in its current state."""
@@ -12,7 +14,7 @@ class InvalidTransition(Exception):
 
 class _Machine:
     # {event: [(from_states, to_state or None, guard or None), ...]}. None keeps the state.
-    TRANSITIONS = {}
+    TRANSITIONS: ClassVar = {}
     FINAL = ()
 
     def __init__(self, state):
@@ -40,7 +42,7 @@ _OPEN = ("idle", "userTurn", "agentTurn", "handoff", "paused")
 
 
 class SessionMachine(_Machine):
-    TRANSITIONS = {
+    TRANSITIONS: ClassVar = {
         "claim": [(("idle",), "userTurn", None)],
         "release": [(("userTurn",), "idle", None)],
         "submit": [(("idle", "userTurn"), "agentTurn", None)],
@@ -103,7 +105,7 @@ _ACTIVE = ("pending", "streaming", "awaitingTool", "awaitingHuman")
 
 
 class TurnMachine(_Machine):
-    TRANSITIONS = {
+    TRANSITIONS: ClassVar = {
         "stream": [(("pending",), "streaming", None)],
         "requestTool": [(("streaming", "awaitingTool"), "awaitingTool", None)],
         "receiveToolResult": [(("awaitingTool",), None, None)],
@@ -148,7 +150,7 @@ class TurnMachine(_Machine):
 
 
 class ToolCallMachine(_Machine):
-    TRANSITIONS = {
+    TRANSITIONS: ClassVar = {
         "requestApproval": [(("proposed",), "awaitingApproval", None)],
         "approve": [(("awaitingApproval",), "running", None)],
         "deny": [(("proposed", "awaitingApproval"), "denied", None)],

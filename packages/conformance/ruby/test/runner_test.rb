@@ -49,8 +49,8 @@ class RunnerTest < Minitest::Test
 
   def test_no_token_for_auth_none
     call, requests = server([[200, {}, "{}"]])
-    c = { "id" => "x", "steps" => [{ "request" => { "method" => "GET", "path" => "/v", "auth" => "none" }, "expect" => { "status" => 200 } }] }
-    ForemanConformance.run_case(c, call)
+    step = { "request" => { "method" => "GET", "path" => "/v", "auth" => "none" }, "expect" => { "status" => 200 } }
+    ForemanConformance.run_case({ "id" => "x", "steps" => [step] }, call)
     refute requests[0][:headers].key?("authorization")
   end
 
@@ -105,7 +105,7 @@ class RunnerTest < Minitest::Test
                              [200, {}, '{"data":{"id":"s1"}}']])
     report = ForemanConformance.run_suite([CASE], call, tokens: { "valid" => "mine" })
     assert_equal 1, report[:passed]
-    assert_equal ["Bearer mine", "Bearer conformance-limited"], requests.map { |r| r[:headers]["authorization"] }
+    assert_equal(["Bearer mine", "Bearer conformance-limited"], requests.map { |r| r[:headers]["authorization"] })
   end
 
   def test_run_suite_counts_the_results
@@ -113,6 +113,6 @@ class RunnerTest < Minitest::Test
                     [200, {}, '{"data":{"id":"s1"}}'], [500, {}, ""]])
     report = ForemanConformance.run_suite([CASE, CASE], call)
     assert_equal [1, 1], report.values_at(:passed, :failed)
-    assert_equal [true, false], report[:results].map { |r| r[:ok] }
+    assert_equal([true, false], report[:results].map { |r| r[:ok] })
   end
 end
