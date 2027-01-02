@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/ember",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The Ember components of Foreman: chat, thread, turns, composer, voice, livery and launcher.",
   "keywords": [
     "ember-addon",

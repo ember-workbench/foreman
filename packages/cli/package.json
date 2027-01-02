@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/cli",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The foreman CLI: manage the registry, chat in the terminal, run a dev server and a bridge, and copy the source of the components into your app (`npx @foreman-ts/cli add chat`).",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

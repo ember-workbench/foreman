@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/skills",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The Foreman skill model and JSON Schema, skill activation, the format codecs and the SkillStore interface.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

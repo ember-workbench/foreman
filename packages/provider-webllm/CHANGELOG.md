@@ -1,5 +1,13 @@
 # @foreman-ts/provider-webllm
 
+## 0.3.0
+
+### Patch Changes
+
+- @foreman-ts/core@0.3.0
+  - @foreman-ts/protocol@0.3.0
+  - @foreman-ts/provider-openai@0.3.0
+
 ## 0.2.0
 
 ### Patch Changes

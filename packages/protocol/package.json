@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/protocol",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Session event types, parseEvent (the trust boundary), JSON:API resource types, the OpenAPI document and the JSON Schemas of Foreman.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

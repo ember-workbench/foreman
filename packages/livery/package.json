@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/livery",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The livery of Foreman: the JSON Schema, the token mapping onto Joinery, and personas.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

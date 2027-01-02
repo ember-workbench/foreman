@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/server",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The Node server of Foreman: the JSON:API, sessions, the Dovetail bridge, rate limits, the secrets vault, auth hooks, webhook tools and client tools.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",
