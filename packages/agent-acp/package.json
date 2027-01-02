@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/agent-acp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "CLI agents (Claude Code, Codex, Gemini CLI) over ACP and plain stdio for Foreman. Node only.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

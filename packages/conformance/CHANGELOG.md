@@ -1,5 +1,12 @@
 # @foreman-ts/conformance
 
+## 0.3.0
+
+### Patch Changes
+
+- 9febb13: The matcher of each language has smaller functions. It gives the same results as before.
+- @foreman-ts/protocol@0.3.0
+
 ## 0.2.0
 
 ### Patch Changes

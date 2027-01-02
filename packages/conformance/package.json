@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/conformance",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The server conformance suite of Foreman: HTTP requests and JSON fixtures, so Node, Ruby and Python run the same cases.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

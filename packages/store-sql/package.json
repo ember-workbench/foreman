@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/store-sql",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Foreman skill stores on SQL with versions: SQLite (better-sqlite3), PGlite and Postgres (pg).",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

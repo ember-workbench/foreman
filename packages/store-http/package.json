@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/store-http",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Foreman skill stores on a JSON:API registry (any fetch) and on npm packages in node_modules.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

@@ -1,6 +1,6 @@
 {
   "name": "@foreman-ts/store-fs",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Foreman skill stores on a folder and on a git repository (versions from git history). Node only.",
   "license": "MIT",
   "author": "Joe Gaudet <joe@joegaudet.com>",

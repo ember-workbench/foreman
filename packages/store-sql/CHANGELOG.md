@@ -1,5 +1,11 @@
 # @foreman-ts/store-sql
 
+## 0.3.0
+
+### Patch Changes
+
+- @foreman-ts/skills@0.3.0
+
 ## 0.2.0
 
 ### Patch Changes
