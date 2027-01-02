@@ -23,8 +23,6 @@ export default tseslint.config(
       'docs-app/app/components/workbench-header.gts',
       // The Ember Workbench "Works on" kit: a copy, checked by scripts/workbench-works-on.test.mjs.
       'scripts/workbench-works-on/**',
-      // The Workbench release kit: a copy, checked by scripts/release-kit.test.mjs.
-      'scripts/release-kit/**',
       'packages/conformance/ruby/**',
       'packages/conformance/python/**',
       'test-app/config/**',

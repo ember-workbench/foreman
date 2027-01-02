@@ -58,12 +58,12 @@ test('the setup script sets trust and claims each public package with the releas
   const out = dryRun(SETUP)
   const names = publicPackages()
   assert.ok(names.length > 20, 'Foreman has more than 20 public packages')
-  const trust = out.indexOf('+ node scripts/release-kit/trust.mjs --yes')
+  const trust = out.indexOf('+ node ../release-kit/tools/trust.mjs --yes')
   assert.ok(trust >= 0, 'the setup script runs trust.mjs')
   for (const name of names) {
     assert.ok(name.startsWith('@foreman-ts/'), `${name} is in the foreman-ts scope`)
     assert.ok(
-      out.indexOf(`+ node scripts/release-kit/claim.mjs ${name} --yes`) > trust,
+      out.indexOf(`+ node ../release-kit/tools/claim.mjs ${name} --yes`) > trust,
       `the setup script claims ${name} after trust.mjs`,
     )
   }

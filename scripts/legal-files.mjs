@@ -1,7 +1,7 @@
 // The legal files of each published package: the LICENSE of the root. The root file is the only
 // copy in git. Each public package lists it in `files`. The `build:release` script runs this file,
-// so the copy is in each package before `scripts/release-kit/publish.mjs` packs it. The release
-// kit refuses a tarball without it (`npm.legalFiles` in release-kit.json). .gitignore ignores the
+// so the copy is in each package before `publish-npm` packs it. The release
+// kit refuses a tarball without it (`legal-files` in .github/workflows/release.yml). .gitignore ignores the
 // copies. scripts/legal-files.test.mjs checks each public package.
 //
 //   node scripts/legal-files.mjs
