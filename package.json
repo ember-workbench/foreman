@@ -37,7 +37,6 @@
     "clean": "rm -rf packages/*/dist packages/*/declarations packages/*/*.tsbuildinfo test-app/dist test-app/dist-jig docs-app/dist",
     "changeset": "changeset",
     "build:release": "node scripts/release-check.mjs && pnpm build && node scripts/legal-files.mjs",
-    "release": "pnpm build:release && node scripts/release-kit/publish.mjs",
     "prepack:native": "node scripts/release-check.mjs",
     "guide:build": "pnpm --filter docs-app build",
     "stories:build": "pnpm --filter test-app build:jig",

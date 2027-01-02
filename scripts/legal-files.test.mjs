@@ -73,6 +73,6 @@ test('copyLegalFiles keeps a LICENSE that the package has of its own', () => {
 })
 
 test('the release kit checks each tarball for the legal files', () => {
-  const config = JSON.parse(readFileSync(join(ROOT, 'release-kit.json'), 'utf8'))
-  assert.deepEqual(config.npm.legalFiles, LEGAL_FILES)
+  const workflow = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8')
+  assert.deepEqual(workflow.match(/legal-files: (.+)/)[1].split(' '), LEGAL_FILES)
 })

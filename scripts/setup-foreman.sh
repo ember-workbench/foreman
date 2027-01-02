@@ -8,10 +8,10 @@
 #
 # 1. Make sure that you are logged in to npm and that the npm org `foreman-ts` exists. npm has
 #    no command that makes an org, so the script stops and gives you the page to do it.
-# 2. Set trust with the release kit (scripts/release-kit/trust.mjs) on each public package that
+# 2. Set trust with the release kit (../release-kit/tools/trust.mjs) on each public package that
 #    is on npm: GitHub Actions in ember-workbench/foreman, with release.yml. trust.mjs also prints the
 #    forms for the trusted publishers of the gems and of the PyPI package.
-# 3. Claim each public package that is not on npm with scripts/release-kit/claim.mjs: a 0.0.0
+# 3. Claim each public package that is not on npm with ../release-kit/tools/claim.mjs: a 0.0.0
 #    stub, trust, and "Require 2FA and disallow tokens". npm cannot trust a name that is not on
 #    npm. The tag release then publishes the first real version through OIDC. A new trust
 #    setting expires after 2 days with no publish, so push the release tag within 2 days.
@@ -23,7 +23,7 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-# The kit scripts find release-kit.json from the current folder.
+# Install dependencies in the adjacent release-kit checkout before running this script.
 cd "$ROOT"
 REPO=ember-workbench/foreman
 ORG=foreman-ts
@@ -72,7 +72,7 @@ fi
 say "Trusted publishing on npm, PyPI and RubyGems ($REPO, .github/workflows/release.yml)"
 # Not piped: npm asks for 2FA on the TTY. A package that the kit trusted before can fail with
 # E409 (already trusted), so a failure does not stop the script.
-run node scripts/release-kit/trust.mjs --yes ||
+run node ../release-kit/tools/trust.mjs --yes ||
   echo "- trust.mjs failed for a package (E409 above means that it is already trusted)"
 
 say "Claim each name that is not on npm"
@@ -81,7 +81,7 @@ for name in $(packages); do
     echo "- $name is on npm"
     continue
   fi
-  run node scripts/release-kit/claim.mjs "$name" --yes
+  run node ../release-kit/tools/claim.mjs "$name" --yes
 done
 
 say "The site"

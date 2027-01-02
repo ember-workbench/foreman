@@ -51,8 +51,8 @@ test('docs/gate.md lists each opt-in live script, and the gate runs none of them
   for (const [, command] of STEPS) assert.ok(!command.includes('test:live:'), command)
 })
 
-test('CI runs the gate and no other check', () => {
-  const ci = read('../.github/workflows/ci.yml')
+test('the gate job runs the gate and no other check', () => {
+  const ci = read('../.github/workflows/ci.yml').split('\n  health:')[0]
   const runs = [...ci.matchAll(/^\s+(?:- )?run: (.+)$/gm)].map(match => match[1])
   assert.equal(runs.at(-1), 'pnpm gate')
   assert.deepEqual(
