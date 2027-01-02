@@ -79,25 +79,15 @@ test('each action of the release and pages workflows is pinned to a commit', () 
 test('pages.yml deploys docs/site with the guide and the stories, and publishes nothing', () => {
   const source = read('pages.yml')
   const on = block(source, 'on')
-  assert.deepEqual(childKeys(on, '  '), ['push', 'workflow_dispatch'])
+  assert.deepEqual(childKeys(on, '  '), ['push', 'workflow_dispatch', 'workflow_run'])
   assert.match(on, /branches: \[main\]/)
-  const deploy = job(source, 'deploy')
-  const order = [
-    'node scripts/vendor-link.mjs',
-    'pnpm install --frozen-lockfile',
-    'pnpm build',
-    'pnpm site:build',
-    'path: docs/site',
-  ].map(step => deploy.indexOf(step))
-  assert.ok(
-    order.every(i => i !== -1),
-    `each step is in the deploy job: ${order}`,
-  )
-  assert.deepEqual(
-    order,
-    [...order].sort((a, b) => a - b),
-  )
-  assert.doesNotMatch(deploy, /cache: pnpm/)
+  const pages = job(block(source, 'jobs'), 'pages')
+  assert.ok(pages.includes('uses: ember-workbench/release-kit/.github/workflows/pages.yml@'))
+  assert.match(pages, /build: pnpm build:pages/)
+  assert.match(pages, /directory: docs\/site/)
+  assert.match(pages, /cache: false/)
+  const { scripts } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+  assert.equal(scripts['build:pages'], 'pnpm build && pnpm site:build')
 })
 
 test('site:build puts the guide and the stories in docs/site, with the /foreman/ bases', () => {
