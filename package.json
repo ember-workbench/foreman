@@ -8,6 +8,7 @@
   },
   "license": "MIT",
   "scripts": {
+    "build:pages": "pnpm build && pnpm site:build",
     "gate": "node scripts/gate.mjs",
     "preflight": "node scripts/preflight.mjs",
     "build": "pnpm -r --workspace-concurrency=1 --filter './packages/*' run build",
